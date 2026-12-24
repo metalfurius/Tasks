@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-24-taskify-mobile-roadmap",
+  "date": "2026-12-24",
+  "impact": "update",
+  "summary": "Reconcile Taskify's implemented web features and limitations with the inspected source baseline; document the owner's approved PWA-first, personal Android APK-second roadmap and explicit validation, privacy, authorization and coverage boundaries. No product code, backend, lifecycle or deployment change.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "src/components/ui/sidebar.js",
+    "manifest.json",
+    "src/services/authService.js",
+    "src/services/firebase.js",
+    "src/services/taskService.js",
+    "src/services/historyService.js",
+    "src/services/notificationMonitor.js",
+    ".github/workflows/security.yml",
+    "https://github.com/metalfurius/Tasks/commit/b491ba0b2dceb9f26a8a159cff5c361eb89f04d7",
+    "https://github.com/metalfurius/Tasks/pull/5",
+    "https://github.com/metalfurius/Tasks/pull/4"
+  ]
+}
