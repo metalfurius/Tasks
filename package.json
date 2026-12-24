@@ -13,7 +13,7 @@
     "audit:dependencies": "npm audit --audit-level=high"
   },
   "devDependencies": {
-    "firebase-tools": "15.24.0",
+    "firebase-tools": "16.0.1",
     "jsdom": "29.1.1",
     "picomatch": "4.0.5",
     "playwright": "1.61.1"
