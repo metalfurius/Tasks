@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-24-taskify-installation-controls",
+  "date": "2026-12-24",
+  "impact": "update",
+  "summary": "First mobile installation UX slice: preserve stable Taskify manifest identity/scope and add contextual browser-owned installation controls, with honest fallback guidance and isolated real-entry regression tests. No service worker, backend, production data or Android APK/physical acceptance claimed.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "manifest.json",
+    "index.html",
+    "src/components/ui/installPrompt.js",
+    "src/components/ui/installPrompt.css",
+    "tests/browser/install-prompt.mjs"
+  ]
+}

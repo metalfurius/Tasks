@@ -2,7 +2,7 @@
 
 Taskify is a responsive task-management web application using native ES modules, CSS, Firebase Authentication and Cloud Firestore. Its current product focus is personal task management and a reliable mobile experience. The owner confirmed the next delivery order on 2026-12-24: **installable web app (PWA) first, personal Android APK second**.
 
-## Current state — source reviewed 2026-12-24
+## Published source baseline reviewed 2026-12-24
 
 The source baseline is [`b491ba0`](https://github.com/metalfurius/Tasks/commit/b491ba0b2dceb9f26a8a159cff5c361eb89f04d7) on protected `main`. PR [#6](https://github.com/metalfurius/Tasks/pull/6) integrated Project Knowledge and repaired the CI toolchain without changing product behavior. The [knowledge](https://github.com/metalfurius/Tasks/actions/runs/51567230972), [security/integrity](https://github.com/metalfurius/Tasks/actions/runs/51567230958) and [Pages deployment](https://github.com/metalfurius/Tasks/actions/runs/51567229343) workflows succeeded for that source. These are historical checks, not fresh tests of this document or proof of production acceptance.
 
@@ -56,6 +56,16 @@ Deliver one independently reviewable slice at a time. The outcome is the existin
 4. **Mobile everyday journey.** With documented browser/standalone Auth behavior, verify sign-in/out, add with and without date, complete/reopen, edit text, priority/order, search, history and confirmation for deletion in an isolated test flow. Check focus, keyboard overlap, touch targets, scrolling, visible error/loading/out-of-connection status, retry, date handling and no account-data bleed. Maintain desktop/browser behavior; don't make the placeholder modes a condition of basic installation.
 5. **Acceptance.** Run all existing gates and add tests focused on manifest/start/scope, application-entry smoke in mobile Chromium and supported WebKit, synthetic Auth state lifecycle, core journeys and security. If SW is added, test cold offline with expected truthful UI, installed launch/reload, failed update, consecutive revisions, old-cache cleanup, online recovery and no auth/private HTTP data in Cache Storage. Verify a deployed artifact against its source/revision and canonical asset responses only after an authorized publication. If the available tools can only emulate Android, mark the real installed launch/login/operation on Android as pending. The owner can confirm that final device gate without needing a developer desktop. No declaration of TF-01 acceptance on device until verified.
 
+
+#### TF-01a — Android installation controls
+
+The web app is intended to run under the canonical `/Tasks/` path. Its manifest explicitly preserves that identity (`id: /Tasks/`) and resolves start URL and scope relative to the manifest. In Chrome on Android, the compact **How to install** control explains the browser-menu route (Install app or Add to Home screen, if offered). **Install Taskify** only appears when the browser actually offers an install prompt; the app waits for your click, uses that offer once, reports cancellation or request acceptance accurately, and hides the controls on an observed installation/standalone launch.
+
+This is the first mobile installation UX slice, not a complete PWA or APK release: no service worker, offline task store, Firebase/Auth changes or background permissions are included. Browser availability, installed-device login and actual Android installation have not been certified; continue using the web app if its browser does not offer installation.
+
+`npm run test:browser` includes the mobile and desktop installation-control regression against the real HTML/manifest/assets under a local `/Tasks/` preview. The product authentication entry is deliberately isolated in this fixture; synthetic browser prompt/display-mode events test the control state machine, not physical Android installation or sign-in. Keep the existing tests and independently versioned install-control assets together.
+
+
 ### TF-02 — personal Android APK
 
 Start after the PWA baseline has been validated to its stated criteria. Use the same authoritative web core and data model; do not maintain a parallel task implementation.
@@ -99,7 +109,7 @@ All manual PRs follow [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md)
 
 Task titles, descriptions, search terms, history entries, and toast messages are rendered as text nodes. The application does not accept rich text, Markdown, or user-authored HTML.
 
-The `_headers` file is defense-in-depth for hosts that explicitly support that convention; it is not the primary fix. GitHub Pages publishes the selected repository source and does not document `_headers` as a per-file response-header configuration. The [GitHub Pages publishing documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) and [MIME-type documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site#mime-types-on-a-github-pages-site) describe the supported boundary. Live validation must therefore verify inert rendering and the actual deployed revision; missing or unavailable response headers do not make unsafe DOM construction acceptable.
+The `_headers` file is defense-in-depth for hosts that explicitly support that convention; it is not the primary fix. GitHub Pages publishes the selected repository source and does not document `_headers` as a per-file response-header configuration. The [GitHub Pages publishing documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) and [MIME-type documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site#mime-types-on-github-pages) describe the supported boundary. Live validation must therefore verify inert rendering and the actual deployed revision; missing or unavailable response headers do not make unsafe DOM construction acceptable.
 
 At the 2026-07-23 audit, the Pages API reported the legacy `main`-root deployment at `https://codeoverdose.es/Tasks/`. A synthetic `HEAD` request returned `200`, `X-Frame-Options: SAMEORIGIN`, and no `Content-Security-Policy`; the committed `_headers` values were therefore not treated as an effective GitHub Pages control.
 
