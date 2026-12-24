@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-24-ci-dependency-baseline",
+  "date": "2026-12-24",
+  "impact": "update",
+  "summary": "Actualiza la herramienta de CI Firebase CLI a la línea 16 y documenta Java 25 para el emulador, conservando la auditoría y las pruebas existentes.",
+  "documents": ["README.md"],
+  "evidence": ["https://github.com/firebase/firebase-tools/releases/tag/v16.0.0"]
+}

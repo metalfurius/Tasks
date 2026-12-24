@@ -15,6 +15,12 @@ A modern, responsive task management web application with multiple views, themes
 
 ## Usage
 
+For local validation, use Node.js 24 and the pinned dependencies from `npm ci`.
+The Firestore emulator suite requires Java 25 with Firebase CLI 16. CI uses that
+same baseline. Run `npm run check`, `npm run audit:dependencies`,
+`npm run test:browser`, and `npm run test:emulator` for the corresponding gates.
+The CLI upgrade changes development tooling; it does not deploy backend rules or application data.
+
 1. Sign in using your Google account
 2. Add new tasks with optional due dates
 3. Manage tasks across different views (Home, Calendar, Kanban)
