@@ -138,8 +138,18 @@ try {
     assert.match(await mobile.locator('#taskify-install-help').textContent(), /Add to Home screen, if available/);
     const visibleHelp = await mobile.locator(help).boundingBox();
     const viewport = mobile.viewportSize();
+    const layout = await mobile.evaluate(() => ({
+        documentWidth: document.documentElement.scrollWidth,
+        windowWidth: innerWidth,
+        visualWidth: visualViewport?.width,
+        visualScale: visualViewport?.scale,
+        buttonMinHeight: getComputedStyle(document.querySelector('#taskify-install-help-button')).minHeight
+    }));
+    const geometry = JSON.stringify({ visibleHelp, viewport, layout });
+    console.log('Mobile install control geometry: ' + geometry);
     assert.ok(visibleHelp.height >= 44 && visibleHelp.x >= 0 &&
-        visibleHelp.x + visibleHelp.width <= viewport.width + 1, 'Usable mobile touch target');
+        visibleHelp.x + visibleHelp.width <= viewport.width + 1, 'Usable mobile touch target: ' + geometry);
+    assert.ok(layout.documentWidth <= viewport.width + 1, 'Mobile app must not overflow horizontally: ' + geometry);
     await mobile.locator(help).click();
     assert.equal(await mobile.locator('#taskify-install-help').isVisible(), false);
 

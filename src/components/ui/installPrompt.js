@@ -46,6 +46,7 @@ export function initInstallPrompt(win = window, doc = document) {
     async function onInstallClick() {
         if (!offeredPrompt || prompting || installedInThisPage || isStandalone()) return;
         const offer = offeredPrompt;
+        const hadFocusAtActivation = doc.activeElement === installButton;
         // An offer is single use; another attempt needs a new browser event.
         offeredPrompt = null;
         prompting = true;
@@ -74,7 +75,8 @@ export function initInstallPrompt(win = window, doc = document) {
             }
         } finally {
             prompting = false;
-            const hadFocus = doc.activeElement === installButton;
+            const hadFocus = doc.activeElement === installButton ||
+                (hadFocusAtActivation && doc.activeElement === doc.body);
             render();
             // Keep keyboard users oriented when the consumed prompt button disappears.
             if (hadFocus && installButton.hidden && !panel.hidden) helpButton.focus();

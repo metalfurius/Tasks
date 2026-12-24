@@ -3,7 +3,7 @@
   "id": "2026-12-24-taskify-installation-controls",
   "date": "2026-12-24",
   "impact": "update",
-  "summary": "First mobile installation UX slice: preserve stable Taskify manifest identity/scope and add contextual browser-owned installation controls, with honest fallback guidance and isolated real-entry regression tests. No service worker, backend, production data or Android APK/physical acceptance claimed.",
+  "summary": "First functional web installation UX slice: stable manifest identity/scope and contextual browser-owned installation controls with honest fallback and isolated entry tests. Record the owner's revised roadmap: complete pending web functionality and mobile quality before a conditional APK decision. No SW, backend/data changes or physical Android acceptance claimed.",
   "documents": [
     "README.md"
   ],
