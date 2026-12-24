@@ -1,0 +1,74 @@
+/* Taskify installation controls, scoped so task/auth layout is unchanged. */
+.taskify-install {
+    width: 100%;
+    max-width: 550px;
+    box-sizing: border-box;
+    margin: 0 auto var(--spacing-md);
+    padding: var(--spacing-sm) var(--spacing-md);
+    background: var(--container-bg);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+}
+.taskify-install[hidden], .taskify-install [hidden] {
+    display: none !important;
+}
+.taskify-install-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: var(--spacing-sm);
+}
+.taskify-install-actions button {
+    box-sizing: border-box;
+    min-height: 48px;
+    min-width: 48px;
+    max-width: 100%;
+    padding: var(--spacing-sm) var(--spacing-md);
+    color: var(--text);
+    background: var(--input-bg);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-md);
+    box-shadow: none;
+    font-size: .95rem;
+    overflow-wrap: anywhere;
+    transition: background-color .2s ease;
+    transform: none;
+}
+.taskify-install-actions button:hover,
+.taskify-install-actions button:active {
+    transform: none;
+    box-shadow: none;
+}
+.taskify-install-actions button:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+}
+.taskify-install-actions button:disabled {
+    cursor: wait;
+    opacity: .65;
+    transform: none;
+}
+.taskify-install-help p, .taskify-install-status {
+    margin: var(--spacing-sm) 0 0;
+    font-size: .95rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
+.taskify-install-status:empty {
+    margin: 0;
+}
+
+/* The existing mobile containers use width:100% plus padding. Keep the two
+   direct app cards and app shell within the viewport to prevent overflow/zoom
+   from shrinking usable targets, including the installation guidance. */
+@media (max-width: 600px) {
+    .app-container,
+    .main-content,
+    .main-content > .container {
+        box-sizing: border-box;
+        min-width: 0;
+        max-width: 100%;
+    }
+}

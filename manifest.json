@@ -31,5 +31,7 @@
   "theme_color": "#7c5dfa",
   "background_color": "#ffffff",
   "display": "standalone",
-  "start_url": "./"
+  "start_url": "./",
+  "id": "/Tasks/",
+  "scope": "./"
 }
