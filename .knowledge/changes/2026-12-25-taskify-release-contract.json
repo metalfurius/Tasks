@@ -1,0 +1,16 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-25-taskify-release-contract",
+  "date": "2026-12-25",
+  "impact": "update",
+  "summary": "Adds deterministic first-party runtime revision and exact-source publication contract before the functional backlog.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "scripts/release-integrity.mjs",
+    "tests/unit/release-integrity.test.js",
+    "site-revision.json",
+    "package.json"
+  ]
+}

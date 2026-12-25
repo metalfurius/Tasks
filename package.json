@@ -3,14 +3,16 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node --test tests/unit/rendering-security.test.js tests/unit/source-sink-ratchet.test.js tests/unit/realtime-state.test.js tests/unit/data-deletion.test.js",
+    "test": "node --test tests/unit/rendering-security.test.js tests/unit/source-sink-ratchet.test.js tests/unit/realtime-state.test.js tests/unit/data-deletion.test.js tests/unit/release-integrity.test.js",
     "lint": "node scripts/check-js-syntax.mjs",
     "check:sinks": "node scripts/check-sinks.mjs",
     "check:integrity": "node scripts/check-static-integrity.mjs",
-    "check": "npm run lint && npm test && npm run check:sinks && npm run check:integrity",
+    "check": "npm run lint && npm test && npm run check:sinks && npm run check:integrity && npm run release:check",
     "test:browser": "node tests/browser/rendering-security.mjs && node tests/browser/data-erasure.mjs && node tests/browser/install-prompt.mjs",
     "test:emulator": "node scripts/run-emulator-test.mjs",
-    "audit:dependencies": "npm audit --audit-level=high"
+    "audit:dependencies": "npm audit --audit-level=high",
+    "release:check": "node scripts/release-integrity.mjs",
+    "release:write": "node scripts/release-integrity.mjs --write"
   },
   "devDependencies": {
     "firebase-tools": "16.0.1",

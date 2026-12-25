@@ -39,7 +39,8 @@ The 2026-12-24 knowledge refresh initially ordered PWA then APK; the owner subse
 | --- | --- | --- |
 | TF-00 | Refresh technical knowledge and make the roadmap truthful | Source reviewed; roadmap documented |
 | TF-01a | Contextual web installation controls for Android | Current first bounded slice; not full PWA acceptance |
-| TF-04a | Real calendar and date/task navigation | Next |
+| TF-01c | Reliable canonical delivery, exact Pages revision and bounded cache reconciliation | Next, before calendar; edge contract first, client updater separate |
+| TF-04a | Real calendar and date/task navigation | Planned after reliable delivery |
 | TF-04b | Real Kanban view and touch/keyboard task operations | Planned |
 | TF-04c | Actual EN/ES/FR localization | Planned |
 | TF-03 | Durable offline task data and mutation reconciliation | Planned; owner/data isolation and security gate |
@@ -151,3 +152,11 @@ This project is licensed for personal and educational use only.
 - [SortableJS](https://github.com/SortableJS/Sortable) for drag-and-drop functionality
 - [Google Fonts](https://fonts.google.com/) for typography
 - All contributors and testers who have helped improve this project
+
+## TF-01c — reliable canonical publication
+
+Owner priority 2026-12-24: reliable updates before Calendar/Kanban. The first edge-delivery slice introduces a deterministic [site-revision.json](site-revision.json), the `taskify-release` HTML marker and `npm run release:check` in blocking `npm run check`. After changing any HTML, manifest, CSS, JS or icon, run `npm run release:write` and commit both regenerated metadata and HTML with the final source; two reviewers approve that exact final SHA. Generation is idempotent, hashes the entire first-party runtime tree and validates local HTML/import/CSS/icon references, while inventorying (not caching or verifying) external Firebase/Sortable/Google dependencies. Existing static-integrity revision pins remain enforced.
+
+The private-data-free release contract is consumed by the existing Gym delivery control plane's fixed `tasks` target. Publication acceptance requires current Tasks main SHA, latest successful `github-pages` deployment of that exact SHA, a rule and URL-only purge limited to `https://codeoverdose.es/Tasks/`, then two complete canonical no-query sweeps matching checkout metadata, HTML marker/normalized shell and every first-party asset hash. Gym keeps its existing credential in its production environment: no copied secret, new permission, user command or sign-in is part of this contract. The coordinated Gym integration must be reviewed and live-verified separately; this manifest alone does not claim canonical freshness.
+
+This cut does not install a service worker, cache Auth/Firestore or user data, reload an active session, implement offline support, or prove physical Android installation. Already-open/browser-cached clients are not forcibly upgraded by an edge purge; a later client-updater slice must preserve edits and state before activating a complete verified release. CDN-normalized HTML is compared structurally by the control plane; non-HTML assets must match exact SHA-256 bytes. A stale canonical entry is a failed publication, not a successful delivery merely because CI is green.
