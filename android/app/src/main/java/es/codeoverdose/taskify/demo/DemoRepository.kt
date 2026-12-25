@@ -1,5 +1,6 @@
 package es.codeoverdose.taskify.demo
 
+import java.io.IOException
 import java.util.UUID
 
 interface TaskStore {
@@ -7,7 +8,9 @@ interface TaskStore {
     fun write(content: String)
 }
 
-/** Save before returning. A process-wide gate also protects AtomicFile across repository instances. */
+class SaveConfirmationException(cause: Exception? = null) : IOException("Reload local state before continuing", cause)
+
+/** Confirm saved contents before returning. The process-wide gate protects all AtomicFile users. */
 class DemoRepository(
     private val store: TaskStore,
     private val owner: String = DEMO_OWNER,
@@ -15,20 +18,34 @@ class DemoRepository(
     private val now: () -> TaskInstant = { TaskInstant.now() },
 ) {
     companion object { private val gate = Any() }
+    private var unconfirmedSave = false
+    private fun readTasks(): List<TaskRecord> = store.read()?.let { TaskCodec.decode(it, owner) } ?: emptyList()
 
     fun list(): List<TaskRecord> = synchronized(gate) {
-        store.read()?.let { TaskCodec.decode(it, owner) } ?: emptyList()
+        val tasks = readTasks()
+        unconfirmedSave = false
+        tasks
+    }
+
+    private fun persist(updated: List<TaskRecord>): List<TaskRecord> {
+        val encoded = TaskCodec.encode(updated)
+        try {
+            store.write(encoded)
+            if (store.read() != encoded) throw IOException("Stored task contents differ")
+        } catch (error: Exception) {
+            unconfirmedSave = true
+            throw SaveConfirmationException(error)
+        }
+        return updated
     }
 
     fun create(text: String): List<TaskRecord> = synchronized(gate) {
-        val updated = TaskOperations.add(list(), owner, newId(), text, now())
-        store.write(TaskCodec.encode(updated))
-        updated
+        if (unconfirmedSave) throw SaveConfirmationException()
+        persist(TaskOperations.add(readTasks(), owner, newId(), text, now()))
     }
 
     fun setCompleted(id: String, completed: Boolean): List<TaskRecord> = synchronized(gate) {
-        val updated = TaskOperations.setCompleted(list(), owner, id, completed)
-        store.write(TaskCodec.encode(updated))
-        updated
+        if (unconfirmedSave) throw SaveConfirmationException()
+        persist(TaskOperations.setCompleted(readTasks(), owner, id, completed))
     }
 }

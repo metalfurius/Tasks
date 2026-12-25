@@ -63,7 +63,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             } catch (_: DemoLimitException) {
                 mutableState.value = before.copy(busy = false, error = R.string.limit_error, saved = false)
             } catch (_: Exception) {
-                mutableState.value = before.copy(busy = false, error = R.string.save_error, saved = false)
+                mutableState.value = before.copy(loaded = false, busy = false, error = R.string.save_error, saved = false)
             }
         }
     }

@@ -10,10 +10,19 @@ class DemoRepositoryTest {
     private class MemoryStore : TaskStore {
         var content: String? = null
         var fail = false
-        override fun read() = content
+        var discardWrite = false
+        var failReadAfterCommit = false
+        var failRead = false
+        var writes = 0
+        override fun read(): String? {
+            if (failRead) throw IOException("Synthetic read-back failure")
+            return content
+        }
         override fun write(content: String) {
+            writes += 1
             if (fail) throw IOException("Synthetic write failure")
-            this.content = content
+            if (!discardWrite) this.content = content
+            if (failReadAfterCommit) failRead = true
         }
     }
     @Test fun createCompleteReopenAndColdRepositoryRead() {
@@ -70,5 +79,32 @@ class DemoRepositoryTest {
         } finally {
             executor.shutdownNow()
         }
+    }
+    @Test fun silentlyDiscardedWriteCannotReportSuccessOrBeAutomaticallyReplayed() {
+        val store = MemoryStore()
+        val repository = DemoRepository(store, newId = { "unconfirmed" })
+        store.discardWrite = true
+        assertThrows(SaveConfirmationException::class.java) { repository.create("No confirmada") }
+        val writes = store.writes
+        assertThrows(SaveConfirmationException::class.java) { repository.create("No repetir") }
+        assertEquals(writes, store.writes)
+        store.discardWrite = false
+        assertTrue(repository.list().isEmpty())
+        assertEquals(1, repository.create("Confirmada después de recarga").size)
+    }
+    @Test fun committedButUnreadableWriteIsUncertainUntilExplicitReload() {
+        val store = MemoryStore().apply { failReadAfterCommit = true }
+        val repository = DemoRepository(store, newId = { "committed" })
+        assertThrows(SaveConfirmationException::class.java) { repository.create("Guardada pero sin confirmar") }
+        assertNotNull(store.content)
+        assertThrows(SaveConfirmationException::class.java) { repository.setCompleted("committed", true) }
+        assertEquals(1, store.writes)
+        store.failReadAfterCommit = false
+        store.failRead = false
+        val reloaded = repository.list()
+        assertEquals("committed", reloaded.single().id)
+        assertFalse(reloaded.single().completed)
+        assertTrue(repository.setCompleted("committed", true).single().completed)
+        assertEquals(2, store.writes)
     }
 }
