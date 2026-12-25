@@ -14,7 +14,7 @@ The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desk
 **Label: Taskify · Prueba. Package: es.codeoverdose.taskify.demo.** It is deliberately separate from the future production application ID. Do not enter important real tasks: nothing is uploaded, but uninstalling or clearing this sandbox removes its local data. No demo data is migrated to the real app implicitly.
 
 ## Build and CI
-Pinned baseline: Gradle **8.11.1** (official distribution SHA-256 `f397b287023acdba1e9f6fc5ea72d22dd63669d59ed4a289a29b1a76eee151c6`), JDK **17**, AGP **8.9.2**, Kotlin/Compose compiler **2.1.20**, Compose BOM **2025.04.01**, Android compile/target **35**, min **26**. This is an intentionally pinned stable toolchain, not a claim that these are the latest releases.
+Pinned baseline: Gradle **9.6.0** (official distribution SHA-256 `bbaeb2fef8710818cf0e261201dab964c572f92b942812df0c3620d62a529a01`), JDK **21** (JVM bytecode 17), AGP **9.5.3**, AGP built-in Kotlin / Compose compiler **2.2.10**, Compose BOM **2026.12.00**, Android compile/target **37**, min **26**. Android SDK platform/system image is the stable **37.0** package, build tools **37.0.0**, command-line tools **24.0 / 17093898**. Activity **1.13.1**, Lifecycle **2.11.1**, AndroidX runner **1.7.0** / JUnit integration **1.3.0** are pinned. This is a verified stable toolchain baseline, not a promise that versions never change.
 
 The [native CI](../.github/workflows/android.yml) downloads the official Gradle distribution and verifies the committed checksum before executing it. No generated or invented wrapper binary is committed. From an SDK/JDK-equipped machine, use that exact installed Gradle distribution:
 
@@ -43,4 +43,4 @@ The repository serializes before reporting a successful save. AtomicFile prevent
 
 **PWA investment is frozen**, not destructively removed. Existing manifest/install controls remain to preserve published identity and release-integrity checks. No service worker/offline-web expansion or TWA/Capacitor work is planned under the new decision.
 
-Sources: [AGP 8.9](https://developer.android.com/build/releases/agp-8-9-0-release-notes), [Compose BOM](https://developer.android.com/develop/ui/compose/bom), [Firebase Google auth](https://firebase.google.com/docs/auth/android/google-signin), [Android signing](https://developer.android.com/studio/publish/app-signing), [GitHub public-runner billing](https://docs.github.com/en/actions/concepts/billing-and-usage).
+Sources: [AGP 9.5 compatibility](https://developer.android.com/build/releases/agp-9-5-0-release-notes), [Compose BOM](https://developer.android.com/develop/ui/compose/bom), [Firebase Google auth](https://firebase.google.com/docs/auth/android/google-signin), [Android signing](https://developer.android.com/studio/publish/app-signing), [GitHub public-runner billing](https://docs.github.com/en/actions/concepts/billing-and-usage).

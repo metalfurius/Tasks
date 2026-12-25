@@ -7,27 +7,28 @@ interface TaskStore {
     fun write(content: String)
 }
 
-/** Each mutation is saved before returning; failures cannot replace the UI's previous state. */
+/** Save before returning. A process-wide gate also protects AtomicFile across repository instances. */
 class DemoRepository(
     private val store: TaskStore,
     private val owner: String = DEMO_OWNER,
     private val newId: () -> String = { UUID.randomUUID().toString() },
     private val now: () -> TaskInstant = { TaskInstant.now() },
 ) {
-    @Synchronized
-    fun list(): List<TaskRecord> = store.read()?.let { TaskCodec.decode(it, owner) } ?: emptyList()
+    companion object { private val gate = Any() }
 
-    @Synchronized
-    fun create(text: String): List<TaskRecord> {
-        val updated = TaskOperations.add(list(), owner, newId(), text, now())
-        store.write(TaskCodec.encode(updated))
-        return updated
+    fun list(): List<TaskRecord> = synchronized(gate) {
+        store.read()?.let { TaskCodec.decode(it, owner) } ?: emptyList()
     }
 
-    @Synchronized
-    fun setCompleted(id: String, completed: Boolean): List<TaskRecord> {
+    fun create(text: String): List<TaskRecord> = synchronized(gate) {
+        val updated = TaskOperations.add(list(), owner, newId(), text, now())
+        store.write(TaskCodec.encode(updated))
+        updated
+    }
+
+    fun setCompleted(id: String, completed: Boolean): List<TaskRecord> = synchronized(gate) {
         val updated = TaskOperations.setCompleted(list(), owner, id, completed)
         store.write(TaskCodec.encode(updated))
-        return updated
+        updated
     }
 }

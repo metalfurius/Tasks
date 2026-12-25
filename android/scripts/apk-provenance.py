@@ -11,8 +11,8 @@ apk = root / "app/build/outputs/apk/debug/app-debug.apk"
 output = root / "app/build/evidence"
 output.mkdir(parents=True, exist_ok=True)
 sdk = pathlib.Path(os.environ["ANDROID_HOME"])
-apksigner = sdk / "build-tools/35.0.0/apksigner"
-aapt = sdk / "build-tools/35.0.0/aapt"
+apksigner = sdk / "build-tools/37.0.0/apksigner"
+aapt = sdk / "build-tools/37.0.0/aapt"
 badging = subprocess.check_output([str(aapt), "dump", "badging", str(apk)], text=True)
 permissions = subprocess.check_output([str(aapt), "dump", "permissions", str(apk)], text=True)
 for permission in ["android.permission.INTERNET", "android.permission.REQUEST_INSTALL_PACKAGES", "android.permission.POST_NOTIFICATIONS", "android.permission.READ_EXTERNAL_STORAGE", "android.permission.WRITE_EXTERNAL_STORAGE"]:

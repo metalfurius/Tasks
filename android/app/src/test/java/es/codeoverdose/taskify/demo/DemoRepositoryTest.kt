@@ -1,6 +1,8 @@
 package es.codeoverdose.taskify.demo
 
 import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -51,5 +53,22 @@ class DemoRepositoryTest {
         repeat(MAX_DEMO_TASKS) { repository.create("Tarea número " + it) }
         assertThrows(DemoLimitException::class.java) { repository.create("Una tarea más") }
         assertEquals(MAX_DEMO_TASKS, repository.list().size)
+    }
+    @Test fun concurrentRepositoryInstancesCannotOverwriteEachOther() {
+        val store = MemoryStore()
+        val executor = Executors.newFixedThreadPool(4)
+        try {
+            val futures = (1..40).map { index ->
+                executor.submit {
+                    DemoRepository(store, newId = { "concurrent-" + index }).create("Tarea concurrente " + index)
+                }
+            }
+            futures.forEach { it.get(15, TimeUnit.SECONDS) }
+            val tasks = DemoRepository(store).list()
+            assertEquals(40, tasks.size)
+            assertEquals(40, tasks.map { it.id }.distinct().size)
+        } finally {
+            executor.shutdownNow()
+        }
     }
 }
