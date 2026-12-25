@@ -22,29 +22,50 @@ class TaskifyJourneyTest {
     private fun waitFor(tag: String) = compose.waitUntil(10000) {
         compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
     }
+    private fun scrollTo(matcher: SemanticsMatcher) {
+        compose.onNodeWithTag("task-list").performScrollToNode(matcher)
+    }
     @Test fun actualEntryCreatesCompletesReopensAndSurvivesRecreation() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
+            compose.waitUntil(10000) {
+                compose.onAllNodes(hasTestTag("draft") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+            }
+            scrollTo(hasTestTag("empty"))
             waitFor("empty")
-            compose.onNodeWithText("PRUEBA LOCAL · SIN CUENTA").assertExists()
+            scrollTo(hasText("PRUEBA LOCAL · SIN CUENTA"))
+            compose.onNodeWithText("PRUEBA LOCAL · SIN CUENTA").assertIsDisplayed()
+            scrollTo(hasTestTag("draft"))
             compose.onNodeWithTag("draft").performTextInput("ab")
-            compose.onNodeWithTag("add").performScrollTo().performClick()
+            scrollTo(hasTestTag("add"))
+            compose.onNodeWithTag("add").performClick()
+            scrollTo(hasTestTag("error"))
             waitFor("error")
+            compose.onNodeWithTag("error").assertIsDisplayed()
+            scrollTo(hasTestTag("draft"))
             compose.onNodeWithTag("draft").performTextClearance()
             val title = "<b>Tarea sintética Android</b>"
             compose.onNodeWithTag("draft").performTextInput(title)
-            compose.onNodeWithTag("add").performScrollTo().performClick()
+            scrollTo(hasTestTag("add"))
+            compose.onNodeWithTag("add").performClick()
             compose.waitUntil(10000) { DemoRepository(AtomicTaskStore(context.filesDir)).list().size == 1 }
-            compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithContentDescription("Completar tarea: " + title).performScrollTo().performClick()
+            scrollTo(hasText(title))
+            compose.onNodeWithText(title).assertIsDisplayed()
+            scrollTo(hasContentDescription("Completar tarea: " + title))
+            compose.onNodeWithContentDescription("Completar tarea: " + title).performClick()
             compose.waitUntil(10000) { DemoRepository(AtomicTaskStore(context.filesDir)).list().single().completed }
-            compose.onNodeWithTag("completed").performScrollTo().performClick()
-            compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
-            compose.onNodeWithContentDescription("Volver a pendiente: " + title).performScrollTo().performClick()
+            scrollTo(hasTestTag("completed"))
+            compose.onNodeWithTag("completed").performClick()
+            scrollTo(hasText(title))
+            compose.onNodeWithText(title).assertIsDisplayed()
+            scrollTo(hasContentDescription("Volver a pendiente: " + title))
+            compose.onNodeWithContentDescription("Volver a pendiente: " + title).performClick()
             compose.waitUntil(10000) { !DemoRepository(AtomicTaskStore(context.filesDir)).list().single().completed }
-            compose.onNodeWithTag("pending").performScrollTo().performClick()
+            scrollTo(hasTestTag("pending"))
+            compose.onNodeWithTag("pending").performClick()
             scenario.recreate()
-            compose.waitUntil(10000) { compose.onAllNodesWithText(title).fetchSemanticsNodes().size == 1 }
-            compose.onNodeWithText(title).performScrollTo().assertIsDisplayed()
+            scrollTo(hasText(title))
+            compose.onAllNodesWithText(title).assertCountEquals(1)
+            compose.onNodeWithText(title).assertIsDisplayed()
             assertEquals(title, DemoRepository(AtomicTaskStore(context.filesDir)).list().single().text)
             val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
             val image = InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot()
@@ -58,8 +79,10 @@ class TaskifyJourneyTest {
         val file = File(context.filesDir, "taskify-demo-v1.json")
         file.writeText("{invalid")
         ActivityScenario.launch(MainActivity::class.java).use {
+            scrollTo(hasTestTag("error"))
             waitFor("error")
             compose.onNodeWithTag("empty").assertDoesNotExist()
+            scrollTo(hasTestTag("add"))
             compose.onNodeWithTag("add").assertIsNotEnabled()
             assertEquals("{invalid", file.readText())
         }

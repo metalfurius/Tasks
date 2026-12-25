@@ -17,6 +17,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -75,8 +77,18 @@ private fun TaskifyDemo(
                     supportingText = { Text(stringResource(R.string.draft_hint)) },
                     modifier = Modifier.fillMaxWidth().testTag("draft"),
                     enabled = state.loaded && !state.busy,
+                    isError = state.error == R.string.invalid_error,
                     minLines = 1, maxLines = 3,
                 )
+                state.error?.let { error ->
+                    Text(
+                        stringResource(error), color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.testTag("error").semantics { liveRegion = LiveRegionMode.Polite },
+                    )
+                    if (!state.loaded) Button(onClick = reload, modifier = Modifier.heightIn(min = 48.dp)) {
+                        Text(stringResource(R.string.retry))
+                    }
+                }
                 Button(
                     onClick = { create(draft) { draft = "" } },
                     enabled = state.loaded && !state.busy,
@@ -101,12 +113,6 @@ private fun TaskifyDemo(
         if (state.busy) item {
             Text(stringResource(if (state.loaded) R.string.saving else R.string.loading), Modifier.testTag("busy"))
         }
-        state.error?.let { error -> item {
-            Text(stringResource(error), color = MaterialTheme.colorScheme.error, modifier = Modifier.testTag("error"))
-            if (!state.loaded) Button(onClick = reload, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text(stringResource(R.string.retry))
-            }
-        } }
         if (state.saved && !state.busy) item {
             Text(stringResource(R.string.saved), style = MaterialTheme.typography.labelMedium)
         }

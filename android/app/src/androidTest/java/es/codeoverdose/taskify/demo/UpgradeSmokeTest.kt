@@ -25,12 +25,13 @@ class UpgradeSmokeTest {
             assertTrue(repository.list().single { it.id == "upgrade-fixture" }.completed)
         }
         ActivityScenario.launch(MainActivity::class.java).use {
-            compose.waitUntil(10000) { compose.onAllNodesWithTag("completed").fetchSemanticsNodes().isNotEmpty() }
-            compose.onNodeWithTag("completed").performScrollTo().performClick()
             compose.waitUntil(10000) {
-                compose.onAllNodesWithText("Persistencia entre APK de prueba").fetchSemanticsNodes().isNotEmpty()
+                compose.onAllNodes(hasTestTag("draft") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
             }
-            compose.onNodeWithText("Persistencia entre APK de prueba").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("task-list").performScrollToNode(hasTestTag("completed"))
+            compose.onNodeWithTag("completed").performClick()
+            compose.onNodeWithTag("task-list").performScrollToNode(hasText("Persistencia entre APK de prueba"))
+            compose.onNodeWithText("Persistencia entre APK de prueba").assertIsDisplayed()
         }
     }
 }
