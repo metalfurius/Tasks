@@ -4,7 +4,9 @@ plugins {
 }
 android {
     namespace = "es.codeoverdose.taskify.demo"
-    compileSdk = 37
+    compileSdk {
+        version = release(37) { minorApiLevel = 1 }
+    }
     buildToolsVersion = "37.0.0"
     defaultConfig {
         applicationId = "es.codeoverdose.taskify.demo"
