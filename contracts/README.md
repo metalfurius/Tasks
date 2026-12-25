@@ -1,0 +1,20 @@
+# Shared task contract — synthetic projection v1
+
+This is a test contract between the existing web client and the native sandbox. It is **not a new Firestore schema, import/export endpoint, migration, authentication substitute or network adapter**.
+
+| Field | Existing semantics / projection |
+| --- | --- |
+| `id` | Firestore document ID as a view/projection field; do not write it as a new production schema field. Stable during complete/reopen. |
+| `userId` | Existing authenticated Firebase UID in production. Fixtures use clearly synthetic owners only; never infer authorization from this client field. |
+| `text` | Literal Unicode, 3–500 UTF-16 code units as the current JS/Kotlin length rule; no HTML execution/translation. |
+| `completed` | Boolean, not an additional Kanban status. |
+| `order` | Finite numeric ordering. New pending task: max pending order (floor 0) + 1000. Changed completion state: min target-state order − 1. Deterministic fixture ID tie break. |
+| `timestamp` | Existing created-at Firestore instant projected as `{seconds, nanoseconds}`. Android demo uses its local clock; production creation must retain the existing server timestamp semantics. |
+| `dueDate` | Same instant projection or explicit null. Date grouping uses the chosen local time zone, not naive UTC ISO date slicing. |
+| `priority` | Preserve existing priority; demo creates `none`. |
+
+`task-v1-fixtures.json` contains eight synthetic records: seven owner-A tasks, one owner-B task for isolation, null dates, a literal markup-looking title and a beyond-five-items due task. The due instant **2026-12-31T23:15:00Z** is **2027-01-01 00:15 Europe/Madrid**. No real user content or API snapshots are included.
+
+Kotlin's strict codec is for the local sandbox only, with schemaVersion 1, duplicate/foreign-owner rejection and bounded file size. A future Firebase adapter must read actual SDK timestamps, preserve unknown server fields by field-scoped updates, and test account ownership, history, ordering and errors against emulators before production connection.
+
+The JS contract test hydrates fixture timestamps and invokes the existing web `Validator.task` and `applySnapshotChanges`; it does not replace web source or claim an actual Android-to-web synchronization round trip. Changing this fixture cannot bypass the existing independent client checks.

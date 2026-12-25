@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-25-taskify-native-foundation",
+  "date": "2026-12-25",
+  "impact": "update",
+  "summary": "Starts owner-approved Kotlin/Compose Android-first local sandbox while preserving the desktop web runtime; freezes new PWA investment.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "contracts/README.md",
+    "contracts/task-v1-fixtures.json",
+    ".github/workflows/android.yml",
+    "tests/unit/native-contract.test.js",
+    "scripts/check-pages-isolation.mjs",
+    "_config.yml"
+  ]
+}

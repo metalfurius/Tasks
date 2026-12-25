@@ -1,0 +1,14 @@
+# Keep the existing branch-root GitHub Pages web entry; never publish native tooling or fixtures.
+exclude:
+  - android
+  - contracts
+  - tests
+  - scripts
+  - node_modules
+  - .github
+  - .knowledge
+  - .idea
+  - package.json
+  - package-lock.json
+  - AGENTS.md
+  - CONTRIBUTING.md
