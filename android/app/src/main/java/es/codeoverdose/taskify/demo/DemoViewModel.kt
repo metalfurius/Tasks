@@ -26,7 +26,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
     init { reload() }
 
     fun reload() {
-        mutableState.value = mutableState.value.copy(busy = true, error = null)
+        mutableState.value = mutableState.value.copy(busy = true, error = null, saved = false)
         viewModelScope.launch {
             try {
                 val tasks = withContext(Dispatchers.IO) { repository.list() }
@@ -41,7 +41,7 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
 
     fun create(text: String, onSaved: () -> Unit) {
         if (text.trim().length !in 3..500) {
-            mutableState.value = mutableState.value.copy(error = R.string.invalid_error)
+            mutableState.value = mutableState.value.copy(error = R.string.invalid_error, saved = false)
             return
         }
         mutate({ repository.create(text) }, onSaved)
@@ -61,9 +61,9 @@ class DemoViewModel(application: Application) : AndroidViewModel(application) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: DemoLimitException) {
-                mutableState.value = before.copy(busy = false, error = R.string.limit_error)
+                mutableState.value = before.copy(busy = false, error = R.string.limit_error, saved = false)
             } catch (_: Exception) {
-                mutableState.value = before.copy(busy = false, error = R.string.save_error)
+                mutableState.value = before.copy(busy = false, error = R.string.save_error, saved = false)
             }
         }
     }

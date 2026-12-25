@@ -12,13 +12,13 @@ object TaskCodec {
     }
     private fun instant(value: Any): TaskInstant {
         val item = value as? JSONObject ?: error("Expected timestamp")
-        require(item.keySet() == setOf("seconds", "nanoseconds"))
+        require(item.keys().asSequence().toSet() == setOf("seconds", "nanoseconds"))
         val nanos = long(item.get("nanoseconds"))
         require(nanos in 0..999999999L)
         return TaskInstant(long(item.get("seconds")), nanos.toInt())
     }
     fun decodeTask(item: JSONObject): TaskRecord {
-        require(item.keySet() == fields) { "Unexpected task fields" }
+        require(item.keys().asSequence().toSet() == fields) { "Unexpected task fields" }
         val order = item.get("order") as? Number ?: error("Expected numeric order")
         return TaskRecord(
             id = item.get("id") as? String ?: error("Expected id"),
@@ -42,7 +42,7 @@ object TaskCodec {
     fun decode(content: String, owner: String): List<TaskRecord> {
         require(content.toByteArray(Charsets.UTF_8).size <= 1024 * 1024) { "Local file too large" }
         val envelope = JSONObject(content)
-        require(envelope.keySet() == setOf("schemaVersion", "tasks"))
+        require(envelope.keys().asSequence().toSet() == setOf("schemaVersion", "tasks"))
         require(long(envelope.get("schemaVersion")) == 1L)
         val array = envelope.getJSONArray("tasks")
         require(array.length() <= MAX_DEMO_TASKS)
