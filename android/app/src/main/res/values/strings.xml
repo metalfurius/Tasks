@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Taskify · Prueba</string>
+    <string name="title">Taskify nativo</string>
+    <string name="demo_badge">PRUEBA LOCAL · SIN CUENTA</string>
+    <string name="demo_detail">Estas tareas se guardan solo en este dispositivo. No son tus tareas de Google ni se sincronizan con la web.</string>
+    <string name="draft_label">Nueva tarea de prueba</string>
+    <string name="add">Añadir tarea</string>
+    <string name="draft_hint">Entre 3 y 500 caracteres</string>
+    <string name="pending">Pendientes</string>
+    <string name="completed">Completadas</string>
+    <string name="empty">Todavía no hay tareas de prueba.</string>
+    <string name="loading">Cargando tareas locales…</string>
+    <string name="saving">Guardando en este dispositivo…</string>
+    <string name="saved">Guardado localmente · sin sincronización</string>
+    <string name="retry">Recargar tareas locales</string>
+    <string name="load_error">No se pueden leer las tareas locales. No se han borrado ni reemplazado.</string>
+    <string name="save_error">No se pudo confirmar el guardado. La vista puede estar desactualizada. Recarga las tareas locales antes de continuar.</string>
+    <string name="invalid_error">Escribe entre 3 y 500 caracteres para crear una tarea.</string>
+    <string name="limit_error">Esta prueba admite hasta 200 tareas locales.</string>
+    <string name="complete_task">Completar tarea: %1$s</string>
+    <string name="reopen_task">Volver a pendiente: %1$s</string>
+    <string name="build_label">Prototipo Android independiente · v%1$s</string>
+</resources>

@@ -1,0 +1,48 @@
+# Taskify native Android — AN-01 local sandbox
+
+The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desktop web client**, on 2026-12-25. This module is the first reversible vertical slice, not a wrapper or a production replacement.
+
+## What this slice does
+- Native launcher, Compose task list, create, complete and reopen.
+- A persistent, atomic, app-private **local demonstration store**, with explicit loading/error/empty and failed-save behavior.
+- Text remains literal; 3–500-character tasks, bounded 200-item sandbox.
+- Shared synthetic task-field fixtures verified independently by Kotlin and the **actual existing web** validation/state helpers.
+- Android unit, lint, actual-entry emulator UI, process-death and same-job debug-APK upgrade checks.
+- No INTERNET/account/notification/storage/installer permissions, Firebase dependency, analytics, production data, web synchronization, real authentication or external account.
+- Existing desktop web runtime and manifest remain byte-identical; Jekyll excludes native sources, fixtures, tests and tooling.
+
+**Label: Taskify · Prueba. Package: es.codeoverdose.taskify.demo.** It is deliberately separate from the future production application ID. Do not enter important real tasks: nothing is uploaded, but uninstalling or clearing this sandbox removes its local data. No demo data is migrated to the real app implicitly.
+
+## Build and CI
+Pinned baseline: Gradle **9.6.0** (official distribution SHA-256 `bbaeb2fef8710818cf0e261201dab964c572f92b942812df0c3620d62a529a01`), JDK **21** (JVM bytecode 17), AGP **9.5.3**, AGP built-in Kotlin / Compose compiler **2.2.10**, Compose BOM **2026.12.00**, Android compile **37.1** / target **37**, min **26**. Android SDK compile platform is **37.1** (required by Compose 1.13.1); the UI/upgrade test system image is stable **36**, distinct from the compile/target SDK, build tools **37.0.0**, command-line tools **24.0 / 17093898** (the emulator action uses the same pinned `latest` alias). Activity **1.13.1**, Lifecycle **2.11.1**, AndroidX runner **1.7.0** / JUnit integration **1.3.0** are pinned. This is a verified stable toolchain baseline, not a promise that versions never change.
+
+The [native CI](../.github/workflows/android.yml) downloads the official Gradle distribution and verifies the committed checksum before executing it. No generated or invented wrapper binary is committed. From an SDK/JDK-equipped machine, use that exact installed Gradle distribution:
+
+```text
+gradle -p android --no-daemon :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
+gradle -p android --no-daemon :app:connectedDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true -Pandroid.testInstrumentationRunnerArguments.class=es.codeoverdose.taskify.demo.TaskifyJourneyTest
+bash android/scripts/check-upgrade.sh
+python3 android/scripts/apk-provenance.py
+```
+
+The emulator uses the Pixel 2 x86_64 profile, KVM, 2048 MB RAM, a cold boot and the supported `swangle` software GPU backend. ADB starts before the VM. API 37.0's first hosted attempt stayed offline until the 600-second boot timeout **before any app test ran**; that is not evidence of an app crash or UI success. The CI keeps the app/test APKs installed deliberately so the same-job screenshot and in-place upgrade checks can run. Physical Android and API 37 runtime acceptance remain separate from an API 36 emulator pass.
+
+The existing `npm ci`, `npm run check`, browser, dependency-audit, Firestore-emulator and knowledge-impact checks remain required. Native checks **supplement**, never replace, those gates. Standard GitHub-hosted Linux runners only; no paid runner, billing activation or Play account.
+
+CI uploads only the debug APK, public provenance/checksum and synthetic test evidence with 7-day retention. The APK is signed with an **ephemeral CI debug key**: not a release, not a stable cross-run signing identity. The two-version test proves `adb install -r` preservation **within one run with one key** only. A later signed-production update path, secure stable signing ownership and Android-consent behavior remain separate acceptance gates. Never publish a keystore or APK through Pages.
+
+## Data contract and safety
+See [the shared field contract](../contracts/README.md). Tests preserve IDs, owner, order, literal task text, null dates, nanoseconds and local date boundaries. This proves compatible **synthetic projections**, not network synchronization. The Android sandbox cannot connect to the web/Firebase and cannot change an existing account.
+
+The repository serializes across instances and confirms exact persisted content before reporting a successful save. AtomicFile is finalized before a separate byte-for-byte read-back (outside the rollback path); the repository also verifies its store contract. A discarded write or failed post-commit read is **unconfirmed**, never described as a guaranteed rollback. Mutations are fenced until an explicit successful local reload; the draft and last confirmed view remain, with no automatic create replay. Corrupt/foreign/duplicate data is an error, not silently cleared or described as empty. Backup and transfer are disabled for the sandbox. Retry does not overwrite a failed load.
+
+## Next independently reviewed slices
+1. Supported Android Google authentication and Firebase adapter **designed first**: confirm same project/UID, app registration/certificate configuration, owner isolation, concurrent writes/history/deletion semantics, schema compatibility and bounded free quotas. No production configuration, rules or real-data writes without scoped authorization.
+2. Stable production application ID/signing custody and reproducible signed artifacts; two-APK upgrades preserving synthetic state. Do not reuse or promise the sandbox's ephemeral signing identity.
+3. Real per-account offline/reconnect and explicit pending vs confirmed state, account-switch/logout cleanup, conflict/deletion and failure recovery.
+4. Calendar/Kanban/localization on Android and compatible desktop operations using shared contracts; Android-only widgets/reminders need not be duplicated on PC. Background notification/alarm permissions and timing limits need their own design.
+5. Full native core and desktop regression, installed-device acceptance and recovery. Physical Android and real Google sign-in are not demonstrated by an emulator.
+
+**PWA investment is frozen**, not destructively removed. Existing manifest/install controls remain to preserve published identity and release-integrity checks. No service worker/offline-web expansion or TWA/Capacitor work is planned under the new decision.
+
+Sources: [AGP 9.5 compatibility](https://developer.android.com/build/releases/agp-9-5-0-release-notes), [Compose BOM](https://developer.android.com/develop/ui/compose/bom), [Firebase Google auth](https://firebase.google.com/docs/auth/android/google-signin), [Android signing](https://developer.android.com/studio/publish/app-signing), [GitHub public-runner billing](https://docs.github.com/en/actions/concepts/billing-and-usage).

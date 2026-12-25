@@ -1,6 +1,10 @@
 # Taskify
 
-Taskify is a responsive task-management web application using native ES modules, CSS, Firebase Authentication and Cloud Firestore. Its current product focus is completing the web application's missing features and making them reliable on mobile. The owner updated the priority on 2026-12-24: finish the current web installation-control slice, then **complete and validate the pending web functionality before deciding whether an Android APK is useful**. APK packaging is deferred, not an automatic next phase.
+Taskify is now **Android-first with a maintained desktop web client**. The owner explicitly chose native **Kotlin + Jetpack Compose**, desktop web as the secondary client, and no further PWA investment on 2026-12-25. This supersedes the earlier web-first/conditional-APK sequence. The existing web application stays available; its installation controls and manifest are preserved, not destructively removed.
+
+The first native slice is an isolated [local Android sandbox](android/README.md): native list/create/complete/reopen with atomic local persistence, shared synthetic field-contract tests and emulator/build evidence. **It has no account, network, Firebase production connection or web synchronization.** Its separate package and visible demonstration label prevent confusion with the current web product. Do not treat a debug APK as the complete app or move real tasks into it.
+
+The intended production clients will share Firebase identity, documents and compatible task behavior, not necessarily UI code or every device-specific feature. Adding actual Android authentication/configuration, production synchronization, signing ownership and account-safe offline behavior are subsequent scoped acceptance gates.
 
 ## Published source baseline reviewed 2026-12-24
 
@@ -17,7 +21,7 @@ The source baseline is [`b491ba0`](https://github.com/metalfurius/Tasks/commit/b
 | Reminders | [Notification monitor](src/services/notificationMonitor.js) is foreground, in-page toast/timer behavior. It is not Android background or push notifications. |
 | PWA | [Manifest](manifest.json) has a standalone display and 192/512 px icons; the entry references it. No service worker or service-worker registration exists on the baseline. Installability, standalone navigation and cold/offline/update behavior are not yet accepted. |
 | Offline / data | Firestore is initialized with a cache size setting and long polling; the code does not establish durable, per-account offline task storage or a reconciled offline mutation queue. Do not infer persistence from the comment or from a reconnect fixture. |
-| Native Android | No Gradle/Kotlin/Capacitor/native APK implementation or signed APK in the baseline. |
+| Native Android | Initial Kotlin/Compose local sandbox in [android/](android/README.md), with a separate demo ID and no production connection. Native build/emulator evidence is distinct from physical-device or real-account acceptance. |
 | Deployment | Documented canonical URL: [https://codeoverdose.es/Tasks/](https://codeoverdose.es/Tasks/), GitHub Pages behind the existing proxy. Last successful Pages workflow does not prove the canonical response or an installed client matches this source. |
 
 The active project and technical source links are tracked in [Project Knowledge](https://github.com/metalfurius/project-knowledge/blob/main/projects/Tasks/README.md) (private hub; optional for local validation). The central status reports knowledge coverage separately from production acceptance.
@@ -33,21 +37,21 @@ The active project and technical source links are tracked in [Project Knowledge]
 
 This is the single ordered roadmap and delivery queue, not a list of already-shipped features. Statuses: **next** = prioritized development slice; **planned** = prioritized subsequent scope, requiring criteria and narrow PRs; **design gate** = design first, with separate approval where access/data/backend/new permissions would change; **deferred** = no automatic execution; **accepted** = exact source, tests and required acceptance evidence available. Publication and physical-device acceptance are separate from code review or CI.
 
-The 2026-12-24 knowledge refresh initially ordered PWA then APK; the owner subsequently prioritized completing the missing web functionality and quality before reconsidering any APK. This table supersedes that earlier sequence without rewriting historical knowledge records.
+**Latest owner decision, 2026-12-25:** Android native is the primary application, desktop web remains maintained, and new PWA investment is frozen. Start native now rather than completing the whole web app before rewriting it. Preserve the existing web entry, data model, publication safeguards and previous tests. The following order supersedes both earlier PWA→APK and web-first/conditional-APK sequences; historical records remain immutable.
 
 | Priority | Outcome | Status |
 | --- | --- | --- |
-| TF-00 | Refresh technical knowledge and make the roadmap truthful | Source reviewed; roadmap documented |
-| TF-01a | Contextual web installation controls for Android | Current first bounded slice; not full PWA acceptance |
-| TF-01c | Reliable canonical delivery, exact Pages revision and bounded cache reconciliation | Next, before calendar; edge contract first, client updater separate |
-| TF-04a | Real calendar and date/task navigation | Planned after reliable delivery |
-| TF-04b | Real Kanban view and touch/keyboard task operations | Planned |
-| TF-04c | Actual EN/ES/FR localization | Planned |
-| TF-03 | Durable offline task data and mutation reconciliation | Planned; owner/data isolation and security gate |
-| TF-05a | Collaboration with explicit shared-task model and authorization | Design gate, then separately approved access/backend changes |
-| TF-05b | Reliable, useful reminders and notification behavior | Design gate; separate permission/platform/cost decisions |
-| TF-01b | Mobile usability, coherent PWA shell/update and complete quality evidence | Planned after the functional backlog |
-| TF-02 | Personal Android APK based on the shared web application | Deferred; reconsider only after working web product and explicit owner decision |
+| TF-00 | Truthful knowledge, roadmap and cross-client contracts | Maintained with each slice |
+| TF-01a / TF-01c | Existing web installation controls and reliable canonical delivery | Preserve existing source and evidence; not Android-native acceptance |
+| AN-01 | Kotlin/Compose local list/create/complete/reopen sandbox, atomic local save, shared fixtures, build/emulator checks | Current first bounded native slice; no real account or sync |
+| AN-02 | Supported Android Google identity and compatible Firebase adapter | Design/authorization gate for production app registration/configuration; emulator-first |
+| AN-03 | Stable native signing, two-APK upgrades, account-safe offline/sync and recovery | Planned in separately testable slices; never expose signing material |
+| TF-04a / TF-04b | Native calendar and Kanban, compatible desktop task operations | Planned after native core and data/identity validation |
+| TF-04c | Actual EN/ES/FR localization across supported core clients | Planned |
+| TF-03 | Per-account durable data, conflicts/replay/deletion and honest pending state | Native-first; separate retention/backend gates where applicable |
+| TF-05a / TF-05b | Collaboration and Android reminders/widgets | Design gates for access/backend/notification permissions |
+| TF-01b | Further mobile-web/PWA/offline-shell expansion | Frozen; preserve existing web identity and regression |
+| TF-02 | Old TWA/Capacitor packaging proposal | Superseded by native Android; not an active workstream |
 
 The roadmap is advanced in independently reviewable functional slices, small or large as warranted, with a concrete usable improvement, tests and evidence. No recurring run should invent features beyond this queue or deliver documentation alone as if it were a functional improvement. Reconcile actual branches/PRs, unfinished work and owner decisions before choosing the next safe slice. If a prerequisite or approval blocks it, advance an authorized independent slice rather than weakening a boundary or claiming acceptance.
 
@@ -78,23 +82,19 @@ Deliver a per-account durable local cache and explicit completeness/pending stat
 - **TF-05a Collaboration:** define shared-task ownership/roles, invitations, membership changes, access revocation, conflict/audit/cleanup and authorization model. Do not confuse the current per-owner realtime state with collaboration. Implement only isolated synthetic/locally testable parts until any necessary shared-data model, access or Firestore rules changes have separate explicit approval and emulator/security validation. No sharing real user content, creating external invitations or deploying backend changes as part of routine automation.
 - **TF-05b Reminders:** improve the existing foreground reminders against defined due-date/time-zone, active account, lifecycle, deduplication, retry and cancellation behavior. Treat reliable background or OS/push reminders separately, since they require supported platform, permission, privacy and zero-additional-cost feasibility decisions. Do not promise closed-app delivery or request new permissions automatically.
 
-### TF-01b — polished, tested mobile web application and PWA quality
+### Native delivery — Android primary, desktop compatible
 
-The installed web experience is useful if it follows real task workflows with honest network state and safe updates; preserve the initial TF-01a controls and identity.
+See [android/README.md](android/README.md) for the ordered native cuts, toolchain, commands, isolated test artifact and known limitations. [The shared field contract](contracts/README.md) records existing IDs/owner/timestamp/null/date/order behavior without changing the server schema. Contracts and synthetic fixtures supplement actual cross-client and emulator tests; they are not a claim of synchronization.
 
-1. **Baseline and constraints.** Audit the actual canonical HTTPS entry and manifest/icon URLs, Firebase configuration and Auth behavior without exposing configuration values, browser installation criteria, viewport/keyboard/touch behavior, existing dependency/revision contract and free test tooling. Bind observations to exact source and deployment; separate inspection, emulated browser evidence and physical device acceptance. Do not assume a service worker alone determines Android installability.
-2. **Installability and identity.** Verify stable manifest identity, start URL and scope below canonical `/Tasks/`, usable standard/maskable icon treatment, standalone launch and contextual guidance. Preserve the URL and account/data model; verify launch and reload in scope.
-3. **Coherent shell / safe update.** If a service worker is introduced, limit its scope to Taskify and cache only an explicit allowlist of public versioned static assets, with release identity and cache transition rules. Keep the full local module graph and any required external public dependencies coherent; account for unavailable CDN assets. Never cache Auth, tokens, Firestore/network API responses, personalized records or cross-origin auth callbacks in a service worker. Do not intercept writes. Stage updates until required assets are available; prevent partial/mixed releases, clear only Taskify-owned obsolete caches when safe, and document recovery/rollback. In an offline shell, distinguish data actually available under TF-03's approved contract from missing/incomplete data or pending writes; no false server-confirmed states.
-4. **Mobile everyday journey.** Verify actual supported browser/standalone Auth behavior, sign-in/out, add with and without date, complete/reopen, edit text, priority/order, search, history, calendar, Kanban, locale switching, reminders and deletion confirmations in an isolated full app flow; collaboration only within its approved model. Validate focus, keyboard overlap, touch targets, responsive layouts, scrolling, visible error/loading/offline state, retries, date handling and no account-data bleed. Maintain desktop/browser behavior; Auth redirect changes need their own approved handler/storage validation rather than a blind fallback.
-5. **Acceptance.** Run existing gates and focused end-to-end tests for the real product entry, manifest/start/scope, Android Chromium and supported WebKit, synthetic Auth state lifecycle, accepted core/new journeys, security and offline behavior. If SW introduced, test offline cold startup, installed launch/reload, failed update, consecutive revisions, old-cache cleanup, online recovery and no auth/private HTTP data in Cache Storage. Verify each authorized published artifact against source/revision and canonical responses. If available tools only emulate Android, mark the real installed launch/login/operation on Android as pending; the owner can confirm that final device gate without a developer desktop. Do not declare mobile/PWA complete or decide APK is necessary based solely on CI.
+AN-01 is deliberately local-only: no production Firebase configuration, Google login, internet permission or real task import. Data is app-private, atomic and bounded; corrupt state is an error, not silently replaced. The visible demo ID/label and ephemeral CI debug signing identity are not the eventual production application identity.
 
-### TF-02 — personal Android APK (deferred, conditional)
+Subsequent native work must use a supported Google/Credential Manager/Firebase flow, preserve the same authorized backend/UID and test account isolation, session changes, pending writes, concurrent changes, history, ordering and erasure before real data. Backend rules, app registration/certificate configuration, new permissions, notifications or privacy changes remain separately scoped design/authorization gates. Never use unsupported embedded-WebView OAuth.
 
-Do not start this work automatically. Reassess only after the web functionality and mobile quality have been accepted; the owner must explicitly decide that APK packaging brings additional value. If approved, use the same authoritative web core and data model; do not maintain a parallel task implementation.
+Release signing must be stable and kept outside the repository/logs. A same-job debug update verifies only that isolated test path; it does not guarantee cross-run or unattended installed updates. Test native builds and two-version state preservation, documented Android update requirements, synthetic/emulator journeys and rollback before delivering a production signed artifact. No store publication, paid account, billing, user-device installation or security-control reduction is authorized by routine implementation.
 
-1. **Choose packaging from evidence.** Compare free tooling routes such as a Trusted Web Activity (whose verified origin may need Digital Asset Links at the canonical origin) and a local Android wrapper around shared web assets. A choice is not made yet: decide from install/update behavior, supported Google/Firebase Auth integration, origin, offline/security constraints, and actual required access. Do not silently change the origin's root website or add authentication/hosting configuration. Never rely on Google OAuth inside an unsupported embedded WebView; use a supported browser/system/native authentication flow and validate redirect/return, sign-out and account isolation before selecting an implementation. For the web entry, changing popup to redirect requires storage-partitioning/handler-origin validation, not a blind fallback. A Trusted Web Activity requires a matching origin association (including the APK signing identity), not merely a web manifest beneath /Tasks/.
-2. **Reproducible personal build.** Document Android SDK/JDK/tool versions, pinned dependencies and build/install commands, application identifier, supported Android versions, permissions and data/storage boundaries. Produce an installable test artifact with version and source hash; verify install, launch, safe failure of login/network, core task flows and emulator reinstall/upgrade. Preserve data across authorized updates or explicitly disclose migration limits. Test with synthetic, isolated data. No sideloading without the owner's action, and no lower security controls to ease installation.
-3. **Signing and delivery.** Define stable signing/upgrade ownership for a personal install. Keep private signing material and secrets outside the repository/artifact logs; do not require a paid account, store listing, ad SDK, new subscription or paid infrastructure. A debug artifact or emulator test is not an accepted release or a physical device result. Hand over a signed artifact only with provenance, integrity check, safe installation instructions and the exact known acceptance limitations. Store publication and any new external account/billing/backend requirement are out of scope without specific approval.
+### TF-01b / TF-02 — preserved web identity, no new PWA work
+
+New PWA installation/offline-shell expansion and the earlier shared-web TWA/Capacitor packaging proposal are no longer priorities. Keep the published manifest, install controls, release metadata and their regressions intact. Removing those contracts is a separate deliberate change, not a side effect of adding native Android. The maintained desktop client still needs safe authentication, task compatibility, input/keyboard/accessibility behavior and reliable web publication. Mobile-native extras need not be reimplemented for desktop.
 
 ## Usage
 
@@ -102,7 +102,7 @@ Do not start this work automatically. Reassess only after the web functionality 
 2. Add a task with an optional due date; use the Pending, Completed and History tabs.
 3. Edit text, complete/reopen, search and reorder tasks; use the settings for deliberate deletion actions.
 
-TF-01a provides installation guidance where supported, but the full validated web/PWA experience remains in the roadmap. An Android APK is deferred until the owner chooses it after completing the web product.
+For the native test application and its limits, see [android/README.md](android/README.md). The production desktop web client above remains unchanged. PWA expansion is frozen; native Android is the primary roadmap, not deferred packaging.
 
 ## Local validation and delivery
 
@@ -124,6 +124,8 @@ All manual PRs follow [CONTRIBUTING.md](CONTRIBUTING.md), [AGENTS.md](AGENTS.md)
 ## Rendering and deployment security boundary
 
 Task titles, descriptions, search terms, history entries, and toast messages are rendered as text nodes. The application does not accept rich text, Markdown, or user-authored HTML.
+
+The branch-root Jekyll configuration [_config.yml](_config.yml) excludes native sources, contracts/fixtures, tests, scripts, dependency trees and hidden tooling from Pages. The native workflow builds the real Jekyll artifact without deploying it and checks that no native binary/tooling is published while all 41 existing web assets remain byte-identical. APKs belong only in reviewed CI artifacts, never under the website.
 
 The `_headers` file is defense-in-depth for hosts that explicitly support that convention; it is not the primary fix. GitHub Pages publishes the selected repository source and does not document `_headers` as a per-file response-header configuration. The [GitHub Pages publishing documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/configuring-a-publishing-source-for-your-github-pages-site) and [MIME-type documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site#mime-types-on-github-pages) describe the supported boundary. Live validation must therefore verify inert rendering and the actual deployed revision; missing or unavailable response headers do not make unsafe DOM construction acceptable.
 
@@ -159,4 +161,4 @@ Owner priority 2026-12-24: reliable updates before Calendar/Kanban. The first ed
 
 The private-data-free release contract is consumed by the existing Gym delivery control plane's fixed `tasks` target. Publication acceptance requires current Tasks main SHA, latest successful `github-pages` deployment of that exact SHA, a rule and URL-only purge limited to `https://codeoverdose.es/Tasks/`, then two complete canonical no-query sweeps matching checkout metadata, HTML marker/normalized shell and every first-party asset hash. Gym keeps its existing credential in its production environment: no copied secret, new permission, user command or sign-in is part of this contract. The coordinated Gym integration must be reviewed and live-verified separately; this manifest alone does not claim canonical freshness.
 
-This cut does not install a service worker, cache Auth/Firestore or user data, reload an active session, implement offline support, or prove physical Android installation. Already-open/browser-cached clients are not forcibly upgraded by an edge purge; a later client-updater slice must preserve edits and state before activating a complete verified release. CDN-normalized HTML is compared structurally by the control plane; non-HTML assets must match exact SHA-256 bytes. A stale canonical entry is a failed publication, not a successful delivery merely because CI is green.
+This cut does not install a service worker, cache Auth/Firestore or user data, reload an active session, implement offline support, or prove physical Android installation. Already-open/browser-cached clients are not forcibly upgraded by an edge purge. Native-first does not justify silently adding a web service worker; any future client-updater design must preserve edits and state before activating a complete verified release. CDN-normalized HTML is compared structurally by the control plane; non-HTML assets must match exact SHA-256 bytes. A stale canonical entry is a failed publication, not a successful delivery merely because CI is green.

@@ -1,0 +1,115 @@
+{
+  "schemaVersion": 1,
+  "owner": "synthetic-user-a",
+  "zone": "Europe/Madrid",
+  "boundaryDate": "2027-01-01",
+  "tasks": [
+    {
+      "id": "fixture-1",
+      "text": "Tarea sintética 1",
+      "completed": false,
+      "userId": "synthetic-user-a",
+      "order": 0,
+      "timestamp": {
+        "seconds": 1798196400,
+        "nanoseconds": 123456789
+      },
+      "dueDate": null,
+      "priority": "none"
+    },
+    {
+      "id": "fixture-2",
+      "text": "Tarea sintética 2",
+      "completed": false,
+      "userId": "synthetic-user-a",
+      "order": 1000,
+      "timestamp": {
+        "seconds": 1798196400,
+        "nanoseconds": 123456789
+      },
+      "dueDate": null,
+      "priority": "none"
+    },
+    {
+      "id": "fixture-3",
+      "text": "Tarea sintética 3",
+      "completed": true,
+      "userId": "synthetic-user-a",
+      "order": 2000,
+      "timestamp": {
+        "seconds": 1798196400,
+        "nanoseconds": 123456789
+      },
+      "dueDate": null,
+      "priority": "none"
+    },
+    {
+      "id": "fixture-4",
+      "text": "Tarea sintética 4",
+      "completed": false,
+      "userId": "synthetic-user-a",
+      "order": 3000,
+      "timestamp": {
+        "seconds": 1798196400,
+        "nanoseconds": 123456789
+      },
+      "dueDate": null,
+      "priority": "none"
+    },
+    {
+      "id": "fixture-5",
+      "text": "Tarea sintética 5",
+      "completed": false,
+      "userId": "synthetic-user-a",
+      "order": 4000,
+      "timestamp": {
+        "seconds": 1798196400,
+        "nanoseconds": 123456789
+      },
+      "dueDate": null,
+      "priority": "none"
+    },
+    {
+      "id": "fixture-6",
+      "text": "Tarea sintética 6",
+      "completed": false,
+      "userId": "synthetic-user-a",
+      "order": 5000,
+      "timestamp": {
+        "seconds": 1798196400,
+        "nanoseconds": 123456789
+      },
+      "dueDate": null,
+      "priority": "none"
+    },
+    {
+      "id": "fixture-7",
+      "text": "<b>Texto literal</b>",
+      "completed": false,
+      "userId": "synthetic-user-a",
+      "order": 6000,
+      "timestamp": {
+        "seconds": 1798196400,
+        "nanoseconds": 123456789
+      },
+      "dueDate": {
+        "seconds": 1798758900,
+        "nanoseconds": 0
+      },
+      "priority": "none"
+    },
+    {
+      "id": "fixture-foreign",
+      "text": "Tarea de otra cuenta sintética",
+      "completed": false,
+      "userId": "synthetic-user-b",
+      "order": -1,
+      "timestamp": {
+        "seconds": 1798196400,
+        "nanoseconds": 0
+      },
+      "dueDate": null,
+      "priority": "none"
+    }
+  ]
+}

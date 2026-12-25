@@ -1,3 +1,12 @@
 node_modules/
 npm-debug.log*
 tests/browser/screenshots/
+android/.gradle/
+android/**/build/
+android/local.properties
+android/.idea/
+_site/
+*.apk
+*.aab
+*.jks
+*.keystore
