@@ -46,12 +46,19 @@ export function buildFromFiles(files) {
     const nextIndex = normalizedIndex.replace('__TASKIFY_REVISION__', revision);
     const assets = { ...hashes, 'index.html': sha256(nextIndex) };
     const external = new Set();
+    const requests = new Set();
     function check(from, ref) {
         if (/^https:/.test(ref)) external.add(ref);
         const local = localReference(from, ref);
         if (local && !Object.hasOwn(files, local)) throw new Error('Missing referenced asset: ' + local);
+        if (local) {
+            const request = new URL(ref, 'https://codeoverdose.es/Tasks/' + from);
+            request.hash = '';
+            if (request.search && !/^\?v=[A-Za-z0-9_-]+$/.test(request.search)) throw new Error('Unsupported runtime query: ' + ref);
+            requests.add(request.pathname.slice('/Tasks/'.length) + request.search);
+        }
     }
-    for (const match of index.matchAll(/(?:src|href)="([^"]+)"/g)) check('index.html', match[1]);
+    for (const match of index.matchAll(/\b(?:src|href)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=\x60<>]+))/gi)) check('index.html', match[1] ?? match[2] ?? match[3]);
     for (const name of names) {
         if (name.endsWith('.js')) {
             const source = files[name].toString('utf8');
@@ -60,6 +67,7 @@ export function buildFromFiles(files) {
         if (name.endsWith('.css')) {
             const source = files[name].toString('utf8');
             for (const match of source.matchAll(/url\(\s*['"]?([^'")\s]+)['"]?\s*\)/g)) check(name, match[1]);
+            for (const match of source.matchAll(/@import\s+(['"])([^'"]+)\1/gi)) check(name, match[2]);
         }
     }
     const manifest = JSON.parse(files['manifest.json'].toString('utf8'));
@@ -73,6 +81,7 @@ export function buildFromFiles(files) {
             schemaVersion: 1, application: 'taskify', revision,
             entrypoint: 'index.html', basePath: '/Tasks/',
             assets: Object.fromEntries(Object.entries(assets).sort(([a], [b]) => a.localeCompare(b, 'en'))),
+            requests: [...requests].sort(),
             externalDependencies: [...external].sort(),
         },
     };

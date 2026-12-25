@@ -56,3 +56,15 @@ test('path allowlist excludes auth, metadata, traversal, remote and encoded purg
     assert.equal(localReference('src/nested/app.js', '../index.js?v=fixture'), 'src/index.js');
     assert.equal(localReference('index.html', '#tasks'), null);
 });
+
+test('finds single-quoted, unquoted and whitespace-delimited HTML references and CSS imports', () => {
+    for (const html of ["<script type='module' src='src/missing.js'></script>", '<link rel=stylesheet href=missing.css>', "<script src = 'src/missing.js'></script>"]) {
+        const files = fixture(); files['index.html'] = Buffer.concat([files['index.html'], Buffer.from(html)]);
+        assert.throws(() => buildFromFiles(files), /Missing referenced|scope/);
+    }
+    for (const css of ["@import 'missing.css';", '@import "missing.css";', '@import url("missing.css");']) {
+        const files = fixture(); files['styles.css'] = Buffer.from(css);
+        assert.throws(() => buildFromFiles(files), /Missing referenced|scope/);
+    }
+    assert.ok(buildFromFiles(fixture()).release.requests.includes('src/nested/app.js?v=fixture'));
+});
