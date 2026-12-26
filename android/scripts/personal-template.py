@@ -12,11 +12,9 @@ import json
 import os
 import pathlib
 import re
-import shutil
 import stat
 import struct
 import sys
-import tempfile
 import zipfile
 import zlib
 
@@ -88,29 +86,30 @@ def config_bytes(path):
 
 
 def safe_name(raw, flags):
-    require(raw and b"\x00" not in raw and b"\\" not in raw, "Unsafe ZIP entry name")
-    try:
-        name = raw.decode("utf-8" if flags & 0x800 else "cp437", errors="strict")
-    except UnicodeError:
-        raise Rejected("Invalid ZIP entry name") from None
+    # Android's ZIP reader addresses raw path bytes; do not permit a CP437 /
+    # UTF-8 alias or Unicode extra metadata to create a second logical name.
+    require(raw and all(0x21 <= byte <= 0x7E for byte in raw) and b"\\" not in raw,
+            "Unsafe or noncanonical ZIP entry name")
+    name = raw.decode("ascii")
     stem = name.rstrip("/")
     require(stem and not name.startswith("/") and not re.match(r"^[A-Za-z]:", name)
             and all(part not in ("", ".", "..") for part in stem.split("/"))
-            and not any(ord(c) < 32 or ord(c) == 127 for c in name)
             and not name.endswith("//"), "Unsafe ZIP entry path")
     return name
 
 
 def extra_ok(extra):
     pos = 0
+    last_nonzero = len(extra.rstrip(b"\x00"))
     while pos < len(extra):
         # Some zipalign versions use zero padding instead of a final TLV.
-        if not any(extra[pos:]):
+        if pos >= last_nonzero:
             return
         require(len(extra) - pos >= 4, "Malformed ZIP extra field")
         tag, length = struct.unpack_from("<HH", extra, pos)
         pos += 4
-        require(tag != 0x0001 and pos + length <= len(extra), "ZIP64 or invalid extra field")
+        require(tag not in (0x0001, 0x7075, 0x000D, 0x756E) and pos + length <= len(extra),
+                "ZIP64, path override, Unix link or invalid extra field")
         pos += length
 
 
@@ -163,8 +162,69 @@ def signing_start(raw, central, signed):
     return start
 
 
-def inspect(path, *, signed=False, config_expected=False):
+def digest_payload(raw, begin, end, method, expected_size, expected_crc, capture):
+    """Validate every actual expanded byte of the exact packed range.
+
+    ZipExtFile trusts its declared _left and can truncate an over-expanding
+    DEFLATE stream to a forged prefix. Never derive the entry digest from it.
+    Require the bounded raw stream itself to be complete and exact.
+    """
+    digest = hashlib.sha256()
+    length = crc = 0
+    asset = bytearray() if capture else None
+
+    def update(chunk):
+        nonlocal length, crc
+        length += len(chunk)
+        require(length <= expected_size and length <= MAX_ENTRY, "ZIP expansion exceeds entry bounds")
+        digest.update(chunk)
+        crc = zlib.crc32(chunk, crc)
+        if asset is not None:
+            require(length <= MAX_CONFIG, "Personal configuration asset too large")
+            asset.extend(chunk)
+
+    def limit():
+        return min(131_072, expected_size - length + 1)
+
+    if method == zipfile.ZIP_STORED:
+        for offset in range(begin, end, 131_072):
+            update(raw[offset:min(offset + 131_072, end)])
+    else:
+        decoder = zlib.decompressobj(-zlib.MAX_WBITS)
+        try:
+            for offset in range(begin, end, 131_072):
+                require(not decoder.eof, "Trailing bytes after DEFLATE stream")
+                chunk = raw[offset:min(offset + 131_072, end)]
+                while chunk:
+                    expanded = decoder.decompress(chunk, limit())
+                    update(expanded)
+                    require(not decoder.unused_data, "Trailing bytes after DEFLATE stream")
+                    tail = decoder.unconsumed_tail
+                    require(len(tail) < len(chunk) or expanded, "DEFLATE stream made no progress")
+                    chunk = tail
+            # A decoder may still have bounded output buffered after input. Drain
+            # only via max_length; flush() is not an expansion bound.
+            while not decoder.eof:
+                expanded = decoder.decompress(b"", limit())
+                update(expanded)
+                require(not decoder.unused_data and not decoder.unconsumed_tail,
+                        "Trailing or unconsumed DEFLATE data")
+                if not expanded:
+                    break
+        except zlib.error:
+            raise Rejected("Invalid raw DEFLATE stream") from None
+        require(decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail,
+                "Incomplete or trailing DEFLATE stream")
+    require(length == expected_size and crc & 0xFFFFFFFF == expected_crc,
+            "ZIP contents do not match CRC/size")
+    return Entry(method, length, digest.hexdigest()), bytes(asset) if asset is not None else None
+
+
+def inspect(path, *, signed=False, config_expected=False, expected_sha=None):
     raw = bounded(path, MAX_APK)
+    if expected_sha is not None:
+        require(re.fullmatch(r"[0-9a-fA-F]{64}", expected_sha) and sha(raw) == expected_sha.lower(),
+                "Unsigned template SHA-256 mismatch")
     # Require a single conventional, exact end-of-central-directory record.
     eocd = raw.rfind(b"PK\x05\x06", max(0, len(raw) - 65_557))
     require(eocd >= 0 and eocd + 22 <= len(raw), "Missing ZIP end record")
@@ -176,6 +236,8 @@ def inspect(path, *, signed=False, config_expected=False):
     local_end = signing_start(raw, central, signed)
     pos = central
     seen = {}
+    payloads = {}
+    raw_names = set()
     total = 0
     ranges = []
     for _ in range(count):
@@ -193,7 +255,8 @@ def inspect(path, *, signed=False, config_expected=False):
                 "Invalid ZIP entry bounds")
         raw_name = raw[pos + 46:pos + 46 + nlen]
         name = safe_name(raw_name, flags)
-        require(name not in seen and not v1_file(name), "Duplicate or v1 signature ZIP entry")
+        require(name not in seen and raw_name not in raw_names and not v1_file(name), "Duplicate or v1 signature ZIP entry")
+        raw_names.add(raw_name)
         mode = stat.S_IFMT(external >> 16)
         require(mode in (0, stat.S_IFREG, stat.S_IFDIR) and
                 (mode != stat.S_IFDIR or name.endswith("/")) and (not name.endswith("/") or size == 0),
@@ -206,6 +269,7 @@ def inspect(path, *, signed=False, config_expected=False):
         (local_magic, local_needed, local_flags, local_method, _, _, lcrc, lpacked, lsize, ln, lx) = local
         data_start = offset + 30 + ln + lx
         data_end = data_start + packed
+        payloads[name] = (data_start, data_end)
         require(local_magic == b"PK\x03\x04" and local_needed == needed and local_flags == flags
                 and local_method == method and data_end <= local_end and
                 raw[offset + 30:offset + 30 + ln] == raw_name, "Local/central header mismatch")
@@ -244,8 +308,8 @@ def inspect(path, *, signed=False, config_expected=False):
 
     entries = {}
     asset = None
-    # Python's decompressor independently checks CRCs; also verify exact expansion and
-    # limits while hashing each path, method and uncompressed contents.
+    # Independent Python ZIP metadata parsing is only a cross-check. Hash the
+    # actual packed byte range using the exact bounded raw decoder above.
     import io
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         require(archive.start_dir == central and len(archive.infolist()) == count, "ZIP parser disagreement")
@@ -254,31 +318,18 @@ def inspect(path, *, signed=False, config_expected=False):
             require(name in seen and name not in entries and
                     (info.compress_type, info.file_size, info.CRC, info.header_offset) == seen[name],
                     "ZIP parser metadata disagreement")
-            h = hashlib.sha256()
-            length = crc = 0
-            captured = bytearray() if name == ASSET else None
-            with archive.open(info) as data:
-                while chunk := data.read(131_072):
-                    length += len(chunk)
-                    require(length <= info.file_size and length <= MAX_ENTRY, "ZIP expansion exceeds entry bounds")
-                    h.update(chunk)
-                    crc = zlib.crc32(chunk, crc)
-                    if captured is not None:
-                        require(length <= MAX_CONFIG, "Personal configuration asset too large")
-                        captured.extend(chunk)
-            require(length == info.file_size and crc & 0xFFFFFFFF == info.CRC, "ZIP contents do not match CRC/size")
-            entries[name] = Entry(info.compress_type, length, h.hexdigest())
+            begin, end = payloads[name]
+            entry, captured = digest_payload(raw, begin, end, info.compress_type, info.file_size, info.CRC, name == ASSET)
+            entries[name] = entry
             if captured is not None:
-                asset = bytes(captured)
+                asset = captured
     require(set(entries) == set(seen), "ZIP parser lost entries")
     return Archive(raw, entries, central, signed, asset)
 
 
 def original_template(path, expected):
-    source = inspect(path)
-    require(re.fullmatch(r"[0-9a-fA-F]{64}", expected) and sha(source.raw) == expected.lower(),
-            "Unsigned template SHA-256 mismatch")
-    return source
+    # Hash the same bounded raw bytes that will be parsed, before decompression.
+    return inspect(path, expected_sha=expected)
 
 
 def compare(original, modified, expected_asset):

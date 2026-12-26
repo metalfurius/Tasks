@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import hashlib
 import importlib.util
+import io
 import json
 import pathlib
 import struct
@@ -9,6 +10,7 @@ import tempfile
 import unittest
 import warnings
 import zipfile
+import zlib
 
 SPEC = importlib.util.spec_from_file_location("personal_template", pathlib.Path(__file__).with_name("personal-template.py"))
 tool = importlib.util.module_from_spec(SPEC)
@@ -80,7 +82,7 @@ class PersonalTemplateTests(unittest.TestCase):
     def test_bad_paths_duplicate_v1_or_existing_config_rejected(self):
         for entry in (
             "../escape", "/absolute", "C:drive", "assets\\hidden", "assets//empty", "assets/./dot",
-            "classes.dex", "META-INF/SIGNER.RSA", "META-INF/MANIFEST.MF", tool.ASSET,
+            "classes.dex", "assets/é.txt", "META-INF/SIGNER.RSA", "META-INF/MANIFEST.MF", tool.ASSET,
         ):
             with self.subTest(entry=entry):
                 path = self.directory / "bad.apk"
@@ -96,6 +98,90 @@ class PersonalTemplateTests(unittest.TestCase):
             archive.writestr(info, "../bad")
         with self.assertRaises(tool.Rejected):
             tool.inspect(path)
+
+    def test_raw_unicode_name_with_mixed_encoding_flags_is_not_two_paths(self):
+        path = self.directory / "mixed-encoding.apk"
+        self.make(path, [("assets/é", b"first"), ("assets/é", b"second")])
+        raw = bytearray(path.read_bytes())
+        with zipfile.ZipFile(path) as archive:
+            offset = archive.infolist()[-1].header_offset
+        flags = struct.unpack_from("<H", raw, offset + 6)[0]
+        struct.pack_into("<H", raw, offset + 6, flags & ~0x800)
+        end = raw.rfind(b"PK\x05\x06")
+        pos = struct.unpack_from("<I", raw, end + 16)[0]
+        for _ in range(4):
+            pos += 46 + sum(struct.unpack_from("<3H", raw, pos + 28))
+        flags = struct.unpack_from("<H", raw, pos + 8)[0]
+        struct.pack_into("<H", raw, pos + 8, flags & ~0x800)
+        path.write_bytes(raw)
+        with self.assertRaises(tool.Rejected):
+            tool.inspect(path)
+
+    def test_unicode_path_override_extra_rejected(self):
+        path = self.directory / "path-extra.apk"
+        self.make(path)
+        with zipfile.ZipFile(path, "a") as archive:
+            entry = zipfile.ZipInfo("assets/safe")
+            entry.extra = struct.pack("<HH", 0x7075, 0)
+            archive.writestr(entry, b"not a canonical path")
+        with self.assertRaises(tool.Rejected):
+            tool.inspect(path)
+
+    def test_valid_large_bounded_deflate_with_data_descriptor(self):
+        class NonSeekable(io.BytesIO):
+            def seekable(self):
+                return False
+            def seek(self, *args):
+                raise io.UnsupportedOperation("nonseekable")
+        buffer = NonSeekable()
+        payload = b"synthetic block" * 140_000
+        with zipfile.ZipFile(buffer, "w") as archive:
+            archive.writestr("AndroidManifest.xml", b"synthetic manifest")
+            archive.writestr("classes.dex", payload, compress_type=zipfile.ZIP_DEFLATED)
+        path = self.directory / "descriptor.apk"
+        path.write_bytes(buffer.getvalue())
+        actual = tool.inspect(path)
+        self.assertEqual(actual.entries["classes.dex"].size, len(payload))
+        self.assertEqual(actual.entries["classes.dex"].digest, hashlib.sha256(payload).hexdigest())
+
+    def test_raw_deflate_expansion_eof_and_trailing_are_verified(self):
+        original = self.directory / "deflate.apk"
+        payload = b"helloWORLD" * 100
+        with zipfile.ZipFile(original, "w") as archive:
+            archive.writestr("AndroidManifest.xml", b"synthetic manifest")
+            archive.writestr("classes.dex", payload, compress_type=zipfile.ZIP_DEFLATED)
+        with zipfile.ZipFile(original) as archive:
+            info = archive.getinfo("classes.dex")
+            offset, packed = info.header_offset, info.compress_size
+        raw = bytearray(original.read_bytes())
+        eocd = raw.rfind(b"PK\x05\x06")
+        central = struct.unpack_from("<I", raw, eocd + 16)[0]
+        second = central + 46 + sum(struct.unpack_from("<3H", raw, central + 28))
+        self.assertEqual(raw[second:second + 4], b"PK\x01\x02")
+        bad = self.directory / "deflate-invalid.apk"
+        # Forge size/CRC of only a prefix while keeping the larger raw stream.
+        # ZipExtFile truncates according to untrusted declared file_size; the
+        # independent direct raw decoder must reject the actual extra output.
+        forged = bytearray(raw)
+        prefix = payload[:5]
+        struct.pack_into("<I", forged, offset + 14, zlib.crc32(prefix))
+        struct.pack_into("<I", forged, offset + 22, len(prefix))
+        struct.pack_into("<I", forged, second + 16, zlib.crc32(prefix))
+        struct.pack_into("<I", forged, second + 24, len(prefix))
+        bad.write_bytes(forged)
+        with self.assertRaises(tool.Rejected):
+            tool.inspect(bad)
+        # Last compressed entry immediately precedes the central directory. Add
+        # trailing packed bytes, or truncate its stream, updating all ZIP sizes.
+        for delta in (1, -1):
+            modified = bytearray(raw[:central] + b"\x00" + raw[central:] if delta == 1
+                                 else raw[:central - 1] + raw[central:])
+            struct.pack_into("<I", modified, offset + 18, packed + delta)
+            struct.pack_into("<I", modified, second + delta + 20, packed + delta)
+            struct.pack_into("<I", modified, eocd + delta + 16, central + delta)
+            bad.write_bytes(modified)
+            with self.assertRaises(tool.Rejected):
+                tool.inspect(bad)
 
     def test_crc_local_name_and_hidden_record_inconsistency_rejected(self):
         raw = bytearray(self.template.read_bytes())

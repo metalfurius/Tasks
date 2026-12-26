@@ -637,8 +637,10 @@ PR artifact or an APK from another revision. Nothing is published to Google Play
   owner receives the privately signed artifact.
 - The offline helper android/scripts/personal-template.py accepts an exact SHA-256 of
   the original verified unsigned archive, requires a pristine conventional bounded ZIP
-  (consistent central/local headers/names/flags/method/CRC/size/descriptors, no duplicate
-  names, unsafe paths, symlinks, unreferenced records, ZIP64, v1 files or existing APK
+  (consistent central/local headers/names/flags/method/CRC/size/descriptors, canonical printable
+  ASCII raw paths/no duplicate names or Unicode path overrides; direct bounded raw DEFLATE
+  must reach exact EOF without unused/unconsumed bytes, extra output or trailing streams.
+  No unsafe paths, symlinks, unreferenced records, ZIP64, v1 files or existing APK
   signing block/config). It validates the private JSON in memory without printing it,
   appends only the fixed STORED asset to a new mode-0600 file, checks unchanged original
   raw local records and every original path, method and uncompressed SHA-256. It refuses
@@ -646,7 +648,8 @@ PR artifact or an APK from another revision. Nothing is published to Google Play
   command checks the same entry invariants after zipalign and signing, allowing only a
   structurally valid v2/v3 signing block for signed verification. The helper does not
   replace Android's cryptographic apksigner verification.
-- The owner-controlled local sequence, using exact paths and no private data in stdout:
+- The owner-controlled local sequence, using exact paths, a verified mode-0700 private directory
+  outside the checkout and umask 077 for every intermediate, no private data in stdout:
   verify-template against downloaded merged artifact/provenance; inject with the expected
   template SHA-256 and private JSON into a new private APK; zipalign -P 16 -f 4; verify
   the aligned archive against the same original and JSON; then apksigner sign with the

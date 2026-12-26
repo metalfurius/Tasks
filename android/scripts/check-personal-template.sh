@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "Synthetic template probe failed at script line $LINENO" >&2' ERR
 cd "$(dirname "$0")/../.."
 tools="$ANDROID_HOME/build-tools/37.0.0"
 package="es.codeoverdose.taskify"
@@ -19,6 +20,7 @@ keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$work/fixture.p12" \
 keytool -exportcert -keystore "$work/fixture.p12" -storepass synthetic-ci-only \
     -alias synthetic-fixture -file "$work/fixture.der"
 fixture_sha="$(sha256sum "$work/fixture.der" | cut -d ' ' -f1)"
+echo 'Synthetic certificate exported; preparing negative and matching assets'
 python3 - "$work" "$fixture_sha" <<'PY'
 import json, pathlib, sys
 folder = pathlib.Path(sys.argv[1])
@@ -42,6 +44,7 @@ if python3 "$helper" inject --template "$template" --template-sha256 "$original_
     echo 'Malformed configuration unexpectedly accepted'; exit 1
 fi
 test ! -e "$work/rejected.apk"
+echo 'Exact synthetic asset injection and malformed rejection passed'
 # Explicit negative-fixture construction ONLY, never the private injection helper.
 # The installed real runtime must independently reject even a correctly signed
 # APK with a deliberately malformed asset.
@@ -57,18 +60,43 @@ PY
 
 sign() {
     local source="$1" base="$2"
+    echo "Align synthetic $base APK"
     "$tools/zipalign" -P 16 -f 4 "$source" "$work/$base-aligned.apk"
+    echo "Sign synthetic $base APK with throwaway certificate"
     "$tools/apksigner" sign --ks "$work/fixture.p12" --ks-key-alias synthetic-fixture \
         --ks-pass pass:synthetic-ci-only --key-pass pass:synthetic-ci-only \
         --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true \
         --v4-signing-enabled false --out "$work/$base-signed.apk" "$work/$base-aligned.apk"
-    "$tools/zipalign" -c -P 16 4 "$work/$base-signed.apk"
+    echo "Verify alignment and certificate for synthetic $base APK"
+    if ! "$tools/zipalign" -c -P 16 4 "$work/$base-signed.apk"; then
+        "$tools/zipalign" -c -P 16 -v 4 "$work/$base-signed.apk" || true
+        echo 'Signed fixture lost required alignment'; return 1
+    fi
     "$tools/apksigner" verify --verbose --print-certs "$work/$base-signed.apk" > "$work/$base-certs.txt"
-    grep -Fiq "Signer #1 certificate SHA-256 digest: $fixture_sha" "$work/$base-certs.txt"
-    grep -Fq 'Verified using v1 scheme (JAR signing): false' "$work/$base-certs.txt"
-    grep -Fq 'Verified using v2 scheme (APK Signature Scheme v2): true' "$work/$base-certs.txt"
-    grep -Fq 'Verified using v3 scheme (APK Signature Scheme v3): true' "$work/$base-certs.txt"
+    # Logs are only the synthetic certificate, never private keys or real metadata.
+    python3 - "$work/$base-certs.txt" "$fixture_sha" <<'PY'
+import pathlib, re, sys
+report = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8")
+certs = [re.sub(r"[^0-9a-fA-F]", "", line.rsplit(": ", 1)[1]).lower()
+         for line in report.splitlines() if "certificate SHA-256 digest:" in line]
+if certs != [sys.argv[2].lower()]:
+    print("Synthetic certificate mismatch; verifier report:\n" + report)
+    raise SystemExit(1)
+PY
+    # Verify each supported platform interval cryptographically instead of assuming
+    # a verifier checking the newest platform will mark every older scheme used.
+    "$tools/apksigner" verify --verbose --min-sdk-version 26 --max-sdk-version 27 "$work/$base-signed.apk" > "$work/$base-v2.txt"
+    "$tools/apksigner" verify --verbose --min-sdk-version 28 --max-sdk-version 37 "$work/$base-signed.apk" > "$work/$base-v3.txt"
+    if ! grep -Fq 'Verified using v2 scheme (APK Signature Scheme v2): true' "$work/$base-v2.txt" ||
+        ! grep -Fq 'Verified using v3 scheme (APK Signature Scheme v3): true' "$work/$base-v3.txt" ||
+        ! grep -Fq 'Verified using v1 scheme (JAR signing): false' "$work/$base-certs.txt"; then
+        cat "$work/$base-v2.txt" "$work/$base-v3.txt" "$work/$base-certs.txt"
+        echo 'Expected v2/v3-only verification not observed'; return 1
+    fi
+    test ! -e "$work/$base-signed.apk.idsig"
+    echo "Synthetic $base signature verified"
 }
+
 sign "$template" absent
 for mode in malformed wrong matching; do sign "$work/$mode-unsigned.apk" "$mode"; done
 for mode in wrong matching; do
@@ -90,6 +118,7 @@ for kind in ("aligned", "signed"):
     m.compare(source, malformed, (directory / "malformed.json").read_bytes())
 PY
 
+echo 'Aligned and signed synthetic APK contents verified; entering offline device probes'
 # A real nondebuggable release launcher, always OFFLINE in this synthetic
 # experiment. Never click the Google chooser or operate on production data.
 adb shell cmd connectivity airplane-mode enable

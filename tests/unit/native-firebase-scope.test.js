@@ -293,6 +293,12 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(templateScript, /signing_start\(raw, central, signed\)/);
     assert.match(templateScript, /original.central_offset\] == original.raw\[:original.central_offset\]/);
     assert.match(templateScript, /modified.entries\[name\] == entry/);
+    assert.match(templateScript, /zlib.decompressobj\(-zlib.MAX_WBITS\)/);
+    assert.match(templateScript, /decoder.decompress\(chunk, limit\(\)\)/);
+    assert.match(templateScript, /decoder.eof and not decoder.unused_data and not decoder.unconsumed_tail/);
+    assert.match(templateScript, /raw_name not in raw_names/);
+    assert.match(templateScript, /all\(0x21 <= byte <= 0x7E for byte in raw\)/);
+    assert.match(templateScript, /expected_sha=expected/);
     const templateProbe = await read('android/scripts/check-personal-template.sh');
     assert.match(templateProbe, /airplane-mode enable/);
     assert.match(templateProbe, /--v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true/);
