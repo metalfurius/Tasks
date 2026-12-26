@@ -17,7 +17,23 @@ data class HistoryRecord(val id: String, val userId: String, val action: String,
     }
 }
 
+/** Read-only focus selection. Exact instants and stable IDs decide the preview,
+ * never manual order, a filtered subset, a completed item or another owner's data. */
+data class GravityFocus(val next: TaskRecord?, val overdue: Int)
+
 object TaskifyViews {
+    fun gravityFocus(records: List<TaskRecord>, owner: String, now: Instant): GravityFocus {
+        val dated = records.filter { it.userId == owner && !it.completed && it.dueDate != null }
+        fun instant(record: TaskRecord): Instant = checkNotNull(record.dueDate).let {
+            Instant.ofEpochSecond(it.seconds, it.nanoseconds.toLong())
+        }
+        val overdue = dated.count { !instant(it).isAfter(now) }
+        val next = dated.filter { instant(it).isAfter(now) }
+            .minWithOrNull(compareBy<TaskRecord> { checkNotNull(it.dueDate).seconds }
+                .thenBy { checkNotNull(it.dueDate).nanoseconds }.thenBy { it.id })
+        return GravityFocus(next, overdue)
+    }
+
     private fun term(raw: String) = raw.trim().lowercase(Locale.ROOT)
     private fun matches(text: String, normalized: String) = text.lowercase(Locale.ROOT).contains(normalized)
     fun tasks(records: List<TaskRecord>, owner: String, completed: Boolean, search: String): List<TaskRecord> {

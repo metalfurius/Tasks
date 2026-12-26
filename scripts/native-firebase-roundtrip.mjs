@@ -149,7 +149,7 @@ try {
     ], { stdio: 'inherit', timeout: 600000, env: { ...process.env, JAVA_HOME: process.env.TASKIFY_GRADLE_JAVA_HOME } });
     const nativePassed = result.status === 0;
     if (!nativePassed) console.log('Collecting available synthetic screenshots from failed suite; no passing receipt will be written.');
-    for (const nativeEvidence of ['firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png', 'firebase-native-feedback.png', 'firebase-native-home-density.json', 'firebase-native-date-picker.png', 'firebase-native-time-picker.png', 'firebase-native-date-selected.png', 'firebase-native-date-contract.json', 'firebase-native-theme-light.png', 'firebase-native-theme-sepia.png', 'firebase-native-theme-midnight.png', 'firebase-native-theme-midnight-restored.png', 'firebase-native-theme-dark.png', 'firebase-native-theme-contract.json']) {
+    for (const nativeEvidence of ['firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png', 'firebase-native-feedback.png', 'firebase-native-home-density.json', 'firebase-native-focus-target.png', 'firebase-native-gravity-empty.png', 'firebase-native-gravity-error.png', 'firebase-native-date-picker.png', 'firebase-native-time-picker.png', 'firebase-native-date-selected.png', 'firebase-native-date-contract.json', 'firebase-native-theme-light.png', 'firebase-native-theme-sepia.png', 'firebase-native-theme-midnight.png', 'firebase-native-theme-midnight-restored.png', 'firebase-native-theme-dark.png', 'firebase-native-theme-contract.json']) {
         const pull = spawnSync('adb', [
             'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/' + nativeEvidence,
             path.join(root, evidence, nativeEvidence),
@@ -158,7 +158,7 @@ try {
     }
     assert.equal(result.status, 0, 'Actual Android Firebase UI/integration suite failed');
     const nativeHomeVisibleRows = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-native-home-density.json'), 'utf8')).fullyVisibleRows;
-    assert.ok(Number.isInteger(nativeHomeVisibleRows) && nativeHomeVisibleRows >= 4 && nativeHomeVisibleRows <= 200, 'Actual home density must satisfy the API36 viewport gate');
+    assert.ok(Number.isInteger(nativeHomeVisibleRows) && nativeHomeVisibleRows >= 5 && nativeHomeVisibleRows <= 200, 'Actual home density must satisfy the API36 viewport gate');
     const nativeDate = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-native-date-contract.json'), 'utf8'));
     const nativeThemes = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-native-theme-contract.json'), 'utf8'));
     assert.deepEqual(nativeThemes, { modes: ['light','sepia','midnight','dark'], restored: 'midnight', sameTasks: true, privateDiskPreference: true, renderedBarContrast: true });

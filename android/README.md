@@ -599,6 +599,8 @@ signed APK, production data access or complete native parity is claimed here.
 
 ## AN-03f — unconfigured unsigned APK template and offline personal provisioning
 
+Historical version-1 baseline; AN-04a below supersedes the compiled delivery version and the synthetic upgrade probe, without changing this provisioning contract.
+
 The release pathway is now split deliberately: publicly reviewed source and CI create a
 monolithic, **nondebuggable, unconfigured and unsigned** Android APK; the owner-controlled
 private step adds exactly one verified asset to its ZIP, aligns and signs it using the
@@ -673,3 +675,55 @@ actual provider chooser, account, key, credentials or config in CI. The personal
 is structurally and cryptographically verified with the public synthetic signer only;
 real private injection/signing, initial physical install/consent, same UID and actual
 account-safe read/write/update remain distinct acceptance gates.
+
+
+## AN-04a — Task0s Gravity native visual and functional identity
+
+The owner chose the Gravity direction (option E). The native product now uses the visible
+Task0s wordmark and orbital vector mark, without changing any package/application IDs,
+Firebase identity, existing documents, project/repository names, desktop URL or web bytes.
+The previous desktop-inspired native palettes are superseded visually by the four coherent
+Gravity themes, using the owner's same saved appearance IDs. Contrast is tested with exact
+approved tokens; due/confirmation/error colors also carry readable text or icons.
+
+The compact header keeps profile honesty, search and account/appearance. A single bottom
+dock **Tareas · + · Historial** replaces the floating action and duplicate history tab.
+It reserves navigation/IME insets, has accessible selected tabs and one 54dp editor action.
+Pending/Completed remain filters within Tareas; returning from history restores the prior
+task filter and preserves the existing literal query and identity fences. No placeholder
+calendar, board, collaboration or notification control.
+
+The read-only Gravity focus surface uses only the exact accepted owner's current confirmed
+pending records, chooses the nearest strictly future due instant with seconds/nanoseconds
+and stable ID tie break (never manual order), shows the actual overdue count or no-future
+state, and disappears during unavailable, stale, saving, search and history states.
+Foreground refresh and bounded deadline timing keep it factual. Selecting the preview
+scrolls to the existing canonical task row with no editor mutation, duplicate action,
+history entry or ordering change; actual emulator tests assert the original task and
+history documents are unchanged. Dry personality remains a small grounded welcome/workload
+and existing exact-confirmation receipts, not additional invented activity.
+
+List surfaces form a compact continuous grouping with minimum 48dp actions, readable
+one/two-line task titles and optional dates. Expanded text can grow the rows and the
+editor always preserves the full literal task. The visual glow is a static clipped vector
+orbit, not blur, particle effects, repeated decorative animation or expensive texture.
+The established native date/time picker, IME, dirty draft/recovery, search, ownership,
+ordering and history behavior are unchanged. Deliberate Gravity Motion with system motion
+scale, haptics and performance evidence is a later independent cut.
+
+Acceptance includes the same API36 home fixture measuring at least five complete regular
+task rows above the actual dock (goal six, not counting the preview); actual confirmed
+focus-to-row and stale suppression; complete four-theme and system-bar contrast checks;
+settled frame captures of Home, history, editor/keyboard, empty/error, and unconfigured
+launcher; a forced 320dp viewport + 1.5 font scale Compose test for control geometry,
+long literal editor text and real dock navigation; existing CRUD/date/lease/fence/
+WebSDK/SDK fixtures retain their gates. The personal fixture screenshots are now captured
+only after settled display frames, and the Home assertion requires no signed-out controls.
+These are actual synthetic emulator/Compose proofs, not physical Pixel FPS or real
+Google login. AN-01 local demo and web-PC contracts remain preserved.
+
+The next public unconfigured template compiles versionCode 2, versionName 0.5-gravity,
+with the synthetic same-signer update probe compiled as version 3; no manifest patch,
+no private data or signer in public CI. Actual signed APK delivery remains owner-private
+and must match the already established stable certificate and monotonic private release ledger.
+Gravity visual delivery is not automatic installation or physical Google consent proof.

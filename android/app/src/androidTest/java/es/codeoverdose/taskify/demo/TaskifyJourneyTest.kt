@@ -2,6 +2,9 @@ package es.codeoverdose.taskify.demo
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.view.KeyEvent
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.test.*
@@ -26,6 +29,34 @@ class TaskifyJourneyTest {
     private fun scrollTo(matcher: SemanticsMatcher) {
         compose.onNodeWithTag("task-list").performScrollToNode(matcher)
     }
+    private fun hideImeIfVisible(scenario: ActivityScenario<MainActivity>) {
+        var visible = false
+        scenario.onActivity { activity ->
+            visible = ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        }
+        if (visible) InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitUntil(10000) {
+            var hidden = false
+            scenario.onActivity { activity ->
+                hidden = ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == false
+            }
+            hidden
+        }
+    }
+
+    private fun tapPersistedCheckbox(label: String) {
+        val matcher = hasContentDescription(label)
+        compose.waitUntil(10000) {
+            try {
+                scrollTo(matcher)
+                val node = compose.onNodeWithContentDescription(label).assertIsDisplayed().assertIsEnabled().fetchSemanticsNode()
+                node.boundsInRoot.height >= node.size.height - 1f && node.boundsInRoot.width >= node.size.width - 1f
+            } catch (_: AssertionError) { false }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription(label).performTouchInput { click() }
+    }
+
     @Test fun actualEntryCreatesCompletesReopensAndSurvivesRecreation() {
         ActivityScenario.launch(MainActivity::class.java).use { scenario ->
             compose.waitUntil(10000) {
@@ -68,16 +99,27 @@ class TaskifyJourneyTest {
             }
             compose.onNodeWithTag(createdTag).assertIsDisplayed()
             compose.onNodeWithText(title).assertIsDisplayed()
-            scrollTo(hasContentDescription("Completar tarea: " + title))
-            compose.onNodeWithContentDescription("Completar tarea: " + title).performClick()
-            compose.waitUntil(10000) { DemoRepository(AtomicTaskStore(context.filesDir)).list().single().completed }
+            // The create field can still own the soft keyboard after its ACK. Hide the
+            // actual IME and wait for a fully laid-out enabled checkbox before the pointer tap.
+            hideImeIfVisible(scenario)
+            tapPersistedCheckbox("Completar tarea: " + title)
+            try {
+                compose.waitUntil(10000) { DemoRepository(AtomicTaskStore(context.filesDir)).list().single().completed }
+            } catch (failure: Throwable) {
+                compose.onRoot(useUnmergedTree = true).printToLog("NativeDemoCompletionFailure")
+                throw failure
+            }
             scrollTo(hasTestTag("completed"))
             compose.onNodeWithTag("completed").performClick()
             scrollTo(hasText(title))
             compose.onNodeWithText(title).assertIsDisplayed()
-            scrollTo(hasContentDescription("Volver a pendiente: " + title))
-            compose.onNodeWithContentDescription("Volver a pendiente: " + title).performClick()
-            compose.waitUntil(10000) { !DemoRepository(AtomicTaskStore(context.filesDir)).list().single().completed }
+            tapPersistedCheckbox("Volver a pendiente: " + title)
+            try {
+                compose.waitUntil(10000) { !DemoRepository(AtomicTaskStore(context.filesDir)).list().single().completed }
+            } catch (failure: Throwable) {
+                compose.onRoot(useUnmergedTree = true).printToLog("NativeDemoReopenFailure")
+                throw failure
+            }
             scrollTo(hasTestTag("pending"))
             compose.onNodeWithTag("pending").performClick()
             scenario.recreate()

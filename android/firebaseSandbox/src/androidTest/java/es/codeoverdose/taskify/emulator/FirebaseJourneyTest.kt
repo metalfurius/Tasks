@@ -25,6 +25,7 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.tasks.TaskCompletionSource
 import es.codeoverdose.taskify.demo.TaskInstant
 import java.io.File
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -98,15 +99,15 @@ class FirebaseJourneyTest {
     private fun openTaskMenu(id: String) {
         val tag = "task-menu-" + id
         scroll(hasTestTag(tag))
-        // A semantic node may be visible yet sit behind the floating button. Verify actual
+        // A semantic node may be clipped by the dock. Verify actual
         // unobstructed geometry and enabled state before a real pointer click.
         compose.waitUntil(20000) {
             try {
                 val menu = compose.onNodeWithTag(tag)
                 val node = menu.fetchSemanticsNode()
                 val rect = node.boundsInRoot
-                val fab = compose.onAllNodesWithTag("add-task").fetchSemanticsNodes().singleOrNull()?.boundsInRoot
-                val covered = fab != null && rect.left < fab.right && rect.right > fab.left && rect.top < fab.bottom && rect.bottom > fab.top
+                val dock = compose.onAllNodesWithTag("gravity-dock").fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+                val covered = dock != null && rect.bottom > dock.top && rect.top < dock.bottom
                 if (covered) {
                     compose.onNodeWithTag("firebase-list").performTouchInput {
                         swipeUp(startY = height * 0.72f, endY = height * 0.42f)
@@ -148,7 +149,7 @@ class FirebaseJourneyTest {
                 compose.onNodeWithTag("account-menu").performClick()
                 waitFor(hasTestTag("sign-out"))
             }
-            tag in setOf("add-task", "toggle-search", "account-menu", "confirm-delete") -> waitFor(hasTestTag(tag))
+            tag in setOf("add-task", "toggle-search", "account-menu", "confirm-delete", "history", "dock-tasks") -> waitFor(hasTestTag(tag))
             tag in setOf("date-next", "cancel-date-picker", "cancel-time-picker", "toggle-time-input", "apply-date", "time-back", "appearance-settings") -> waitFor(hasTestTag(tag))
             tag in setOf("save", "cancel-editor", "editor-retry", "date", "clear-date") -> {
                 waitFor(hasTestTag(tag))
@@ -375,8 +376,11 @@ class FirebaseJourneyTest {
             compose.onNodeWithText("Tarea web compatible").assertIsDisplayed()
             // Listener is not limited to the original five-item web pagination.
             compose.waitUntil(20000) { list().size == 7 }
-            scroll(hasText("<b>Texto literal</b>"))
-            compose.onNodeWithText("<b>Texto literal</b>").assertIsDisplayed()
+            val literalTag = "task-fixture-7"
+            scroll(hasTestTag(literalTag))
+            compose.onNodeWithTag(literalTag).assertIsDisplayed()
+            compose.onNode(hasText("<b>Texto literal</b>") and
+                (hasTestTag(literalTag) or hasAnyAncestor(hasTestTag(literalTag))), useUnmergedTree = true).assertIsDisplayed()
             // Editing text must preserve an unchanged overdue dueDate, including sub-minute precision.
             val overdue = list().single { it.id == "fixture-2" }.getTimestamp("dueDate")
             assertNotNull(overdue)
@@ -578,26 +582,84 @@ class FirebaseJourneyTest {
             click("clear-search")
             compose.onNodeWithTag("firebase-list").performScrollToIndex(0)
             compose.waitForIdle()
-            compose.onNodeWithTag("app-header").assertIsDisplayed()
+            compose.onNodeWithTag("app-header").assertIsDisplayed().assertTextEquals("Task0s")
             compose.onNodeWithTag("account").assertIsDisplayed()
             compose.onNodeWithTag("personality-welcome").assertIsDisplayed()
-            compose.onNodeWithTag("personality-workload").assertIsDisplayed()
+            compose.onNodeWithTag("personality-workload", useUnmergedTree = true).assertIsDisplayed()
+            compose.onNodeWithTag("gravity-focus").assertIsDisplayed()
+            compose.onNodeWithTag("gravity-dock").assertIsDisplayed()
+            compose.onNodeWithTag("dock-tasks").assertIsDisplayed().assertIsSelected()
+            compose.onNodeWithTag("history").assertIsDisplayed()
+            compose.onAllNodesWithTag("add-task").assertCountEquals(1)
             compose.onNodeWithTag("add-task").assertIsDisplayed()
-            val fabTop = compose.onNodeWithTag("add-task").fetchSemanticsNode().boundsInRoot.top
+            val dockTop = compose.onNodeWithTag("gravity-dock").fetchSemanticsNode().boundsInRoot.top
             // Measure actual un-clipped regular task rows in the same API36 home viewport.
             val fullyVisible = list().count { row ->
                 if (row.getBoolean("completed") != false) false else {
                     val nodes = compose.onAllNodesWithTag("task-" + row.id).fetchSemanticsNodes()
                     nodes.size == 1 && nodes.single().let { node ->
                         val bounds = node.boundsInRoot
-                        bounds.height >= node.size.height - 1f && bounds.width >= node.size.width - 1f && bounds.bottom <= fabTop
+                        bounds.height >= node.size.height - 1f && bounds.width >= node.size.width - 1f && bounds.bottom <= dockTop
                     }
                 }
             }
-            assertTrue("Home must display at least four complete task rows above the FAB; got " + fullyVisible, fullyVisible >= 4)
+            assertTrue("Gravity Home must display at least five complete task rows above the dock; got " + fullyVisible, fullyVisible >= 5)
             File(evidence, "firebase-native-home-density.json").writeText("{\"fullyVisibleRows\":" + fullyVisible + "}")
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             captureEvidence("firebase-native-entry.png")
+            // Real confirmed focus opens the canonical pending row, not a second
+            // editor/check action or a changed sort order. Verify exact server documents/history.
+            val owner = checkNotNull(clients.session.current()).uid
+            val beforeFocus = list().associate { it.id to it.data }
+            val historyBeforeFocus = runBlocking {
+                clients.db.collection("history").whereEqualTo("userId", owner).get(Source.SERVER).confirmed()
+                    .documents.associate { it.id to it.data }
+            }
+            val focus = checkNotNull(TaskifyViews.gravityFocus(list().map { FirebaseTaskProjection.read(it, owner) }, owner, Instant.now()).next)
+            compose.onNodeWithTag("gravity-focus-title", useUnmergedTree = true).assertTextEquals(focus.text).assertIsDisplayed()
+            val beforeJump = compose.onAllNodesWithTag("task-" + focus.id).fetchSemanticsNodes().singleOrNull()
+            val beforeJumpTop = beforeJump?.boundsInRoot?.top
+            val wasFullyVisible = beforeJump?.let { node ->
+                node.boundsInRoot.bottom <= dockTop && node.boundsInRoot.height >= node.size.height - 1f
+            } == true
+            compose.onNodeWithTag("gravity-focus").performClick()
+            compose.waitUntil(20000) {
+                compose.onAllNodesWithTag("task-" + focus.id).fetchSemanticsNodes().singleOrNull()?.let { node ->
+                    val bounds = node.boundsInRoot
+                    bounds.bottom <= dockTop && bounds.height >= node.size.height - 1f &&
+                        (!wasFullyVisible || beforeJumpTop?.let { abs(bounds.top - it) > 1f } == true)
+                } == true
+            }
+            compose.onNodeWithTag("task-" + focus.id).assertIsDisplayed()
+            compose.onNodeWithTag("editor-sheet").assertDoesNotExist()
+            assertEquals(beforeFocus, list().associate { it.id to it.data })
+            assertEquals(historyBeforeFocus, runBlocking {
+                clients.db.collection("history").whereEqualTo("userId", owner).get(Source.SERVER).confirmed()
+                    .documents.associate { it.id to it.data }
+            })
+            captureEvidence("firebase-native-focus-target.png")
+            click("dock-tasks")
+            waitVisible("gravity-focus")
+            try {
+                runBlocking { clients.db.disableNetwork().confirmed() }
+                waitVisible("tasks-stale")
+                compose.onNodeWithTag("firebase-list").performScrollToIndex(0)
+                compose.waitForIdle()
+                compose.onNodeWithTag("gravity-focus").assertDoesNotExist()
+                compose.onNodeWithTag("add-task").assertIsNotEnabled()
+            } finally { runBlocking { clients.db.enableNetwork().confirmed() } }
+            ready()
+            waitVisible("gravity-focus")
+            click("history")
+            waitHistoryReady()
+            compose.onNodeWithTag("history").assertIsSelected()
+            compose.onNodeWithTag("pending").assertDoesNotExist()
+            compose.onNodeWithTag("completed").assertDoesNotExist()
+            compose.onAllNodesWithTag("add-task").assertCountEquals(1)
+            click("dock-tasks")
+            waitVisible("pending")
+            compose.onNodeWithTag("dock-tasks").assertIsSelected()
+            compose.onNodeWithTag("pending").assertIsSelected()
             click("add-task")
             type("draft", "Editor nativo · borrador sin enviar")
             waitFor(hasTestTag("editor-ime-visible"))
@@ -645,6 +707,11 @@ class FirebaseJourneyTest {
                 runCatching { preference.readText().contains("<string name=\"theme\">" + choice.id + "</string>") }.getOrDefault(false)
             }
             assertEquals(before, list().associate { it.id to it.data })
+            compose.onNodeWithTag("firebase-list").performScrollToIndex(0)
+            compose.waitForIdle()
+            compose.onNodeWithTag("app-header").assertTextEquals("Task0s").assertIsDisplayed()
+            compose.onNodeWithTag("gravity-focus").assertIsDisplayed()
+            compose.onNodeWithTag("gravity-dock").assertIsDisplayed()
             captureThemeEvidence("firebase-native-theme-" + choice.id + ".png", choice, scenario)
         }
         try {
@@ -795,6 +862,12 @@ class FirebaseJourneyTest {
                 assertTrue(list().none { it.getString("text") == "Borrador sin conexión" })
                 type("search", "no existe esta tarea")
                 waitVisible("empty")
+                scroll(hasTestTag("search"))
+                compose.onNodeWithTag("search").performImeAction()
+                waitImeHidden(scenario)
+                waitVisible("empty")
+                compose.onNodeWithTag("empty").assertIsDisplayed()
+                captureEvidence("firebase-native-gravity-empty.png")
                 clients.db.disableNetwork().confirmed()
                 waitVisible("tasks-stale")
                 scroll(hasTestTag("result-count"))
@@ -809,7 +882,9 @@ class FirebaseJourneyTest {
                 clients.db.disableNetwork().confirmed()
                 click("history")
                 waitVisible("history-error")
+                compose.onNodeWithTag("history-error").assertIsDisplayed()
                 compose.onNodeWithTag("history-empty").assertDoesNotExist()
+                captureEvidence("firebase-native-gravity-error.png")
                 clients.db.enableNetwork().confirmed()
                 click("history-retry")
                 waitHistoryReady()

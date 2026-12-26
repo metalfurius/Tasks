@@ -26,10 +26,10 @@ class TaskThemeTest {
         assertEquals(TaskTheme.DARK, TaskTheme.fromId("unknown"))
         assertFalse(TaskTheme.LIGHT.dark); assertFalse(TaskTheme.SEPIA.dark)
         assertTrue(TaskTheme.DARK.dark); assertTrue(TaskTheme.MIDNIGHT.dark)
-        assertEquals(0xFFF8F8FBL, TaskTheme.LIGHT.palette.background)
-        assertEquals(0xFF141625L, TaskTheme.DARK.palette.background)
-        assertEquals(0xFFFDF5E6L, TaskTheme.SEPIA.palette.background)
-        assertEquals(0xFF13141FL, TaskTheme.MIDNIGHT.palette.background)
+        assertEquals(0xFFF5F4FCL, TaskTheme.LIGHT.palette.background)
+        assertEquals(0xFF0D1024L, TaskTheme.DARK.palette.background)
+        assertEquals(0xFFF7F1E5L, TaskTheme.SEPIA.palette.background)
+        assertEquals(0xFF080C1BL, TaskTheme.MIDNIGHT.palette.background)
     }
 
     @Test fun actualPaletteForegroundsMeetAccessibleContrast() {

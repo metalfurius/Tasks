@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">Taskify · Prueba</string>
-    <string name="title">Taskify nativo</string>
+    <string name="app_name">Task0s · Prueba</string>
+    <string name="title">Task0s nativo</string>
     <string name="demo_badge">PRUEBA LOCAL · SIN CUENTA</string>
     <string name="demo_detail">Estas tareas se guardan solo en este dispositivo. No son tus tareas de Google ni se sincronizan con la web.</string>
     <string name="draft_label">Nueva tarea de prueba</string>
