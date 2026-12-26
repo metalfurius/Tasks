@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -18,6 +19,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -67,6 +70,9 @@ private fun dateText(task: TaskRecord): String = task.dueDate?.let {
 private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    val focus = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    fun dismissIme() { focus.clearFocus(); keyboard?.hide() }
     var draft by rememberSaveable { mutableStateOf("") }
     var date by rememberSaveable { mutableStateOf("") }
     var tab by rememberSaveable { mutableStateOf("pending") }
@@ -118,7 +124,7 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
                     Text(stringResource(R.string.subtitle), color = MaterialTheme.colorScheme.primary,
                         style = MaterialTheme.typography.labelSmall)
                 }
-                if (state.uid != null) TextButton(onClick = model::signOut, modifier = Modifier.heightIn(min = 48.dp).testTag("sign-out")) {
+                if (state.uid != null) TextButton(onClick = { dismissIme(); model.signOut() }, modifier = Modifier.heightIn(min = 48.dp).testTag("sign-out")) {
                     Text(stringResource(R.string.sign_out))
                 }
             }
@@ -169,7 +175,7 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
             item {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     for ((name, label) in listOf("pending" to R.string.pending, "completed" to R.string.completed, "history" to R.string.history)) {
-                        FilterChip(tab == name, { tab = name }, label = { Text(stringResource(label), style = MaterialTheme.typography.labelMedium) },
+                        FilterChip(tab == name, { dismissIme(); tab = name }, label = { Text(stringResource(label), style = MaterialTheme.typography.labelMedium) },
                             enabled = !state.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(name))
                     }
                 }
@@ -178,7 +184,7 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
                 OutlinedTextField(search, { search = it }, label = { Text(stringResource(R.string.search)) },
                     modifier = Modifier.fillMaxWidth().testTag("search"), singleLine = true,
                     trailingIcon = {
-                        if (search.isNotEmpty()) TextButton(onClick = { search = "" }, modifier = Modifier.testTag("clear-search")) {
+                        if (search.isNotEmpty()) TextButton(onClick = { search = ""; dismissIme() }, modifier = Modifier.testTag("clear-search")) {
                             Text(stringResource(R.string.clear_search))
                         }
                     })
@@ -197,12 +203,13 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
                     )
                     Button(
                         onClick = {
+                            dismissIme()
                             val id = editId
                             if (id == null) model.create(draft, date) else model.edit(id, draft, date, originalDate)
                         }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save"),
                     ) { Text(stringResource(if (editId == null) R.string.add else R.string.save_edit)) }
                     if (editId != null) TextButton(
-                        onClick = { editId = null; draft = ""; date = "" }, enabled = !state.saving,
+                        onClick = { dismissIme(); editId = null; draft = ""; date = "" }, enabled = !state.saving,
                     ) { Text(stringResource(R.string.cancel_edit)) }
                 }
             }
@@ -249,14 +256,20 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
                 }
             } else {
             val shown = TaskifyViews.tasks(state.tasks, state.uid, tab == "completed", search)
+            val orderView = tab == "pending" && search.isBlank() && state.loaded && !state.tasksStale
+            val displayedIds = shown.map { it.id }
             if (state.loaded) item {
                 Text(pluralStringResource(if (state.tasksStale) R.plurals.stale_result_count else R.plurals.result_count, shown.size, shown.size), Modifier.testTag("result-count").semantics { heading() },
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                if (orderView && shown.size > 1) Text(stringResource(R.string.order_hint), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("order-hint"))
+                else if (tab == "pending" && search.isNotBlank() && !state.tasksStale) Text(stringResource(R.string.order_filter_hint),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             if (state.loaded && !state.loading && !state.tasksStale && shown.isEmpty()) item {
                 EmptyView(if (search.isBlank()) R.string.empty else R.string.no_matches, "empty")
             }
-            items(shown, key = { it.id }) { task ->
+            itemsIndexed(shown, key = { _, task -> task.id }) { index, task ->
                 Card(Modifier.fillMaxWidth().testTag("task-" + task.id), shape = RoundedCornerShape(12.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                     Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -270,8 +283,25 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
                                 textDecoration = if (task.completed) TextDecoration.LineThrough else null)
                         }
                         if (task.dueDate != null) Text(stringResource(R.string.due_date, dateText(task)), style = MaterialTheme.typography.bodySmall)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                            TextButton(onClick = {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
+                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            if (orderView) {
+                                val upLabel = stringResource(R.string.move_up, task.text)
+                                val downLabel = stringResource(R.string.move_down, task.text)
+                                IconButton(onClick = { dismissIme(); model.movePending(task.id, -1, state.tasks, displayedIds, search) },
+                                    enabled = enabled && index > 0, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("move-up-" + task.id).semantics { contentDescription = upLabel }) {
+                                    Text("↑", style = MaterialTheme.typography.titleLarge,
+                                        color = if (enabled && index > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f))
+                                }
+                                IconButton(onClick = { dismissIme(); model.movePending(task.id, 1, state.tasks, displayedIds, search) },
+                                    enabled = enabled && index < shown.lastIndex, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                        .testTag("move-down-" + task.id).semantics { contentDescription = downLabel }) {
+                                    Text("↓", style = MaterialTheme.typography.titleLarge,
+                                        color = if (enabled && index < shown.lastIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f))
+                                }
+                            }
+                            TextButton(onClick = { dismissIme();
                                 editId = task.id; draft = task.text; date = dateText(task); originalDate = date
                                 // Editor follows the five header/status/tab/search list items.
                                 scope.launch { listState.scrollToItem(5) }

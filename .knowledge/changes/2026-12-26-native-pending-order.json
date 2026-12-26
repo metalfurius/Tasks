@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-pending-order",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Add confirmed whole-list pending neighbor ordering with transactional known-document verification and native keyboard polish; maintain isolated Firebase emulator and desktop compatibility.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "contracts/README.md",
+    "android/firebaseSandbox/src/main/java/es/codeoverdose/taskify/emulator/PendingOrder.kt",
+    "android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseJourneyTest.kt",
+    "scripts/native-firebase-roundtrip.mjs"
+  ]
+}

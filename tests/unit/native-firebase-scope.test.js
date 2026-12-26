@@ -45,6 +45,17 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(historyQuery, /!result.metadata.isFromCache && !result.metadata.hasPendingWrites\(\)/);
     assert.match(historyQuery, /snapshot.metadata.isFromCache \|\| snapshot.metadata.hasPendingWrites\(\)/);
     assert.doesNotMatch(historyQuery, /\.delete\(|\.set\(|\.update\(/);
+    const reorder = adapter.split('suspend fun reorder(')[1]?.split('suspend fun delete(')[0];
+    assert.ok(reorder);
+    assert.match(reorder, /plan.expected.verify\(list\(ticket\)\)/);
+    assert.match(reorder, /db.runTransaction/);
+    assert.match(reorder, /plan.expected.verify\(current\)/);
+    assert.match(reorder, /transaction.update\(refs.getValue\(id\), "order", order\)/);
+    assert.doesNotMatch(reorder, /transaction\.(delete|set)\(|collection\("history"\)/);
+    assert.ok(reorder.indexOf('plan.expected.verify(current)') < reorder.indexOf('transaction.update'));
+    const order = await read('android/firebaseSandbox/src/main/java/es/codeoverdose/taskify/emulator/PendingOrder.kt');
+    assert.match(order, /require\(visibleIds == pending\)/);
+    assert.match(order, /require\(search.isBlank\(\)\)/);
     const config = JSON.parse(await read('android/firebaseSandbox/emulators/firebase.json'));
     assert.deepEqual(config.emulators.auth, { host: '127.0.0.1', port: 9099 });
     assert.deepEqual(config.emulators.firestore, { host: '127.0.0.1', port: 8080 });

@@ -53,4 +53,11 @@
     <string name="history_stale">Última lectura confirmada; esperando conexión al servidor.</string>
     <string name="tasks_stale">Última lista confirmada. Esperando conexión; no se pueden guardar cambios.</string>
     <plurals name="stale_result_count"><item quantity="one">%1$d tarea en la última lectura</item><item quantity="other">%1$d tareas en la última lectura</item></plurals>
+    <string name="order_hint">Usa las flechas para mover tareas pendientes.</string>
+    <string name="order_filter_hint">Limpia la búsqueda para ordenar la lista completa.</string>
+    <string name="move_up">Subir: %1$s</string>
+    <string name="move_down">Bajar: %1$s</string>
+    <string name="order_conflict">La lista cambió. Comprueba el orden actual o vuelve a cargar antes de mover una tarea.</string>
+    <string name="order_changed_after">El movimiento se confirmó, pero la lista volvió a cambiar en el servidor. Se muestra el orden actual.</string>
+    <string name="recovered_unknown">Se ha leído el estado actual del servidor. No se puede verificar la intención de una operación de la sesión anterior.</string>
 </resources>

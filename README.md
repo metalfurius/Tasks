@@ -168,4 +168,8 @@ This cut does not install a service worker, cache Auth/Firestore or user data, r
 
 
 ### AN-02b — native search, history and visual foundations (emulator-only)
-The native Firebase sandbox now adds owner-wide literal case-insensitive search, Pending/Completed/History tabs, a 30-calendar-day read-only history view and the existing web's dark color family. See [native evidence and limits](android/README.md). Manual order editing, real Google identity/config, signing and durable offline recovery remain separate acceptance gates; no production data or desktop runtime changes are implicit.
+The native Firebase sandbox now adds owner-wide literal case-insensitive search, Pending/Completed/History tabs, a 30-calendar-day read-only history view and the existing web's dark color family. See [native evidence and limits](android/README.md). At AN-02b manual order editing remained deferred; AN-02c below supplies it. Real Google identity/config, signing and durable offline recovery remain separate acceptance gates; no production data or desktop runtime changes are implicit.
+
+
+### AN-02c — confirmed native pending order and input polish (emulator-only)
+The native Firebase sandbox offers accessible one-position up/down controls for the complete confirmed Pending list with no active search. It uses exact expected membership/ordering, field-only transactional order writes and server reconciliation rather than optimistic changes; keyboard dismissal and evidence are improved. See [native details and concurrency scope](android/README.md). A native date-picker with deliberate local date/time semantics, real Google identity/configuration, stable signing, and durable offline synchronization are still separately gated. No production or desktop runtime change.

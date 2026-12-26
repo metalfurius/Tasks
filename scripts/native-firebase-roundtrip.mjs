@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright';
 import { Validator } from '../src/utils/validation.js';
-import { applySnapshotChanges } from '../src/utils/taskState.js';
+import { applySnapshotChanges, sortTaskList } from '../src/utils/taskState.js';
 
 const project = 'demo-taskify-native';
 assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8080');
@@ -79,6 +79,23 @@ try {
         });
         assert.equal(response.status, 200, 'Local fixture seed failed');
     }
+    // Dedicated B-account fixtures isolate ordering from A's existing CRUD/history journey.
+    const orderFixtures = [
+        ['reorder-b-1', 'Orden sintético uno', 100, false],
+        ['reorder-b-2', 'Orden sintético dos', 200, false],
+        ['reorder-b-3', 'Orden sintético tres', 300, false],
+        ['reorder-b-done', 'Orden completado', 99, true],
+    ];
+    for (const [id, text, order, completed] of orderFixtures) {
+        const data = { text, completed, order, userId: owners.B, timestamp: { seconds: 1798196400, nanoseconds: 123456000 },
+            dueDate: id === 'reorder-b-2' ? { seconds: 1798758900, nanoseconds: 123456000 } : null, priority: 'none' };
+        if (id === 'reorder-b-2') data.extensionMarker = 'reorder-preserve';
+        const response = await fetch(documents + '/tasks/' + id, {
+            method: 'PATCH', headers: { authorization: 'Bearer owner', 'content-type': 'application/json' },
+            body: JSON.stringify({ fields: fields(data) }),
+        });
+        assert.equal(response.status, 200, 'Local order fixture seed failed');
+    }
     // Web SDK reads and updates actual emulator documents before native login.
     const overduePrecisionBefore = await page.evaluate(async () => {
         const { auth, db, authSdk, storeSdk, password } = window.testClient;
@@ -105,12 +122,33 @@ try {
         return { seconds: due.seconds, nanoseconds: due.nanoseconds };
     });
     assert.deepEqual(overduePrecisionBefore, originalOverdue, 'Seed must retain supported sub-millisecond precision');
+    // Web's actual order semantics are a field-only writeBatch with integer positions.
+    // Execute that contract via the pinned Web SDK, not production-authenticated web service.
+    const orderBefore = await page.evaluate(async () => {
+        const { auth, db, authSdk, storeSdk, password } = window.testClient;
+        const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-b@example.invalid', password);
+        const initial = ['fixture-foreign', 'reorder-b-2', 'reorder-b-1', 'reorder-b-3'];
+        const batch = storeSdk.writeBatch(db);
+        initial.forEach((id, order) => batch.update(storeSdk.doc(db, 'tasks', id), { order }));
+        await batch.commit();
+        const snapshot = await storeSdk.getDocsFromServer(storeSdk.query(storeSdk.collection(db, 'tasks'), storeSdk.where('userId', '==', user.user.uid)));
+        const encode = value => value ? { seconds: value.seconds, nanoseconds: value.nanoseconds } : null;
+        const records = snapshot.docs.map(doc => {
+            const data = doc.data();
+            return { id: doc.id, ...data, timestamp: encode(data.timestamp), dueDate: encode(data.dueDate) };
+        });
+        await authSdk.signOut(auth);
+        return records;
+    });
+    assert.deepEqual(sortTaskList(orderBefore.filter(task => !task.completed)).map(task => task.id),
+        ['fixture-foreign', 'reorder-b-2', 'reorder-b-1', 'reorder-b-3']);
+    assert.equal(orderBefore.length, 5);
     const result = spawnSync('gradle', [
         '-p', 'android', '--no-daemon', ':firebaseSandbox:connectedDebugAndroidTest',
         '-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true',
     ], { stdio: 'inherit', timeout: 600000, env: { ...process.env, JAVA_HOME: process.env.TASKIFY_GRADLE_JAVA_HOME } });
     assert.equal(result.status, 0, 'Actual Android Firebase UI/integration suite failed');
-    for (const screenshot of ['firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png']) {
+    for (const screenshot of ['firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png']) {
         const pull = spawnSync('adb', [
             'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/' + screenshot,
             path.join(root, evidence, screenshot),
@@ -166,6 +204,32 @@ try {
     for (const action of ['Task created', 'Task edited', 'Task completed', 'Task marked incomplete', 'Task deleted']) {
         assert.ok(roundtrip.actions.includes(action), 'Compatible history action absent: ' + action);
     }
+    const orderAfter = await page.evaluate(async () => {
+        const { auth, db, authSdk, storeSdk, password } = window.testClient;
+        const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-b@example.invalid', password);
+        const snapshot = await storeSdk.getDocsFromServer(storeSdk.query(storeSdk.collection(db, 'tasks'), storeSdk.where('userId', '==', user.user.uid)));
+        const encode = value => value ? { seconds: value.seconds, nanoseconds: value.nanoseconds } : null;
+        const records = snapshot.docs.map(doc => {
+            const data = doc.data();
+            return { id: doc.id, ...data, timestamp: encode(data.timestamp), dueDate: encode(data.dueDate) };
+        });
+        const pending = await storeSdk.getDocsFromServer(storeSdk.query(storeSdk.collection(db, 'tasks'),
+            storeSdk.where('userId', '==', user.user.uid), storeSdk.where('completed', '==', false), storeSdk.orderBy('order', 'asc')));
+        const history = await storeSdk.getDocsFromServer(storeSdk.query(storeSdk.collection(db, 'history'), storeSdk.where('userId', '==', user.user.uid)));
+        await authSdk.signOut(auth);
+        return { records, pending: pending.docs.map(doc => doc.id), historyIds: history.docs.map(doc => doc.id) };
+    });
+    const expectedOrder = ['reorder-b-1', 'fixture-foreign', 'reorder-b-2', 'reorder-b-3'];
+    assert.deepEqual(orderAfter.pending, expectedOrder);
+    assert.deepEqual(sortTaskList(orderAfter.records.filter(task => !task.completed)).map(task => task.id), expectedOrder);
+    assert.deepEqual(orderAfter.historyIds, ['view-history-b'], 'Reorder must not invent a history mutation');
+    assert.equal(orderAfter.records.length, orderBefore.length, 'No owner task lost or duplicated by reorder');
+    for (const before of orderBefore) {
+        const after = orderAfter.records.find(task => task.id === before.id);
+        assert.ok(after);
+        const position = expectedOrder.indexOf(before.id);
+        assert.deepEqual(after, position < 0 ? before : { ...before, order: position }, 'Only pending order fields may change');
+    }
     const hydrated = roundtrip.records.map(task => ({
         ...task, timestamp: new Date(task.timestamp), dueDate: task.dueDate ? new Date(task.dueDate) : null,
     }));
@@ -182,6 +246,8 @@ try {
         realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true,
         historyReadOnly30DayWindow: true, historyConfirmedLiveUpdate: true, historyFixtureCount: roundtrip.recentFixtureIds.length,
         unicodeLiteralTaskSearch: true, historyForeignReadDenied: true,
+        nativeWebSdkPendingOrder: true, orderFixtureCount: orderAfter.records.length, pendingOrderIds: expectedOrder,
+        orderExistingFieldsPreserved: true, orderNoHistoryMutation: true,
         foreignReadDeniedBothClients: true, accountSwitch: 'A to B to A', historyActions: [...new Set(roundtrip.actions)].sort(),
         sourceSha: process.env.SOURCE_SHA, workflowRunUrl: process.env.WORKFLOW_RUN_URL,
     };

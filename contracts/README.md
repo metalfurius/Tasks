@@ -46,3 +46,16 @@ and inclusive 30-local-calendar-day lower cutoff from the web initial query, ord
 newest first; the client validates ownership and compares seconds/nanos, retaining deterministic IDs
 for ties. Test limit 500 fails closed. This is read-only and does not execute the web's cleanup or
 clear-history operation. Real Firestore indexes/rules and production-scale pagination remain deferred.
+
+
+### Manual native pending order
+The bounded complete confirmed owner list is the ordering input. A single neighboring movement
+writes only changed integer `order` positions of pending tasks, normalized 0..n−1, matching the web's
+field-only numeric order contract; completed tasks and history remain unchanged. The existing web
+can normalize partial displayed IDs, which is not reproduced: native requires an empty search and
+the complete confirmed list. The owner query is verified before the transaction; the transaction
+reads all known owner documents (including completed) and compares membership, owner, completion,
+order before writes. Android transaction APIs cannot transactionally query unknown new documents;
+compatible newly created pending tasks append at ≥1000. Server read-back checks the known intended
+result and appended pending suffix, surfacing later changes rather than mislabeling confirmation.
+This does not change server schema or rules and is not a production-wide serialization guarantee.

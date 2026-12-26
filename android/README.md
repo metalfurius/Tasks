@@ -166,7 +166,53 @@ scrolls into view. No dependency, endpoint, permission, production login or desk
   accounts, then checks the exact read-only window, old row still present and native live-proof row.
   UI evidence waits for composition idle and asserts the header/account are displayed before the
   entry capture; a distinct frame is checked, alongside the actual task and history screenshots.
-- Manual ordering is intentionally the **next bounded product slice**. The web implementation
+- At AN-02b manual ordering was intentionally the **next bounded product slice** (implemented in AN-02c below). The web implementation
   normalizes visible IDs, including partial lists; native must define full pending-list ordering,
   concurrent modifications, confirmed server writes and owner/session failure behavior before it
   exposes order controls. Do not claim that the entire web application already has native parity.
+
+
+## AN-02c — manual pending order and input polish (emulator-only)
+
+- Pending cards now have labeled, minimum-48dp up/down movement controls, with first/last boundaries
+  disabled. Controls are absent for completed/history/filtered/stale lists; only a full confirmed
+  bounded dataset and empty (trimmed) search are eligible. The VM compares the visible snapshot
+  against its latest confirmed snapshot before accepting the action.
+- One neighboring swap produces unique integer positions 0..n−1 for the whole pending list, compatible
+  with the existing web order writes. Completed rows, creation/due timestamps including precision,
+  text, ownership, unknown server fields and history are not written by reorder. Only changed order
+  fields are written; no optimistic local reorder, task recreation, deletion or hidden extra history.
+- The adapter performs a complete confirmed owner read (limit 201 rejects >200) and compares all
+  known IDs/owners/completion/order. A one-shot prepared operation reads every known document,
+  including completed tasks, inside the Firebase transaction and checks those same fields before
+  any write, including SDK retries. A concurrent reopen/reorder/delete of a known document rejects
+  stale intent; unrelated text/date/extension edits are preserved. The captured UID/generation and
+  backend write fence still apply. A timeout never proves rollback; explicit server reload is needed.
+- [Android Firestore Transaction.get](https://firebase.google.com/docs/reference/android/com/google/firebase/firestore/Transaction)
+  reads individual document references, not a transactional owner query. The preflight checks full
+  membership at that moment; the transaction cannot exclude a new document inserted subsequently
+  outside the known set. Compatible new task creation appends at order ≥1000, above the normalized
+  0..199 positions. After commit the full server read verifies the intended known order/status/IDs
+  and permits only new pending records at order ≥1000 after the expected prefix; unknown completed
+  or low/tied/fractional suffix records also count as conflicts. Any other concurrent change shows the actual server
+  order with an explicit message rather than claiming the requested order is current. This is not
+  a serializable global list lock, production pagination, cross-client lock or crash-durable retry.
+  If a previous successful SDK write survived a ViewModel or session change but its exact operation
+  intent did not, reload confirms the current server data and unlocks edits without claiming that
+  lost ordering intent is current. Same-session recovery still checks the captured order plan.
+- The familiar keyboard is now dismissed when switching tabs, clearing search, submitting or
+  cancelling/editing a task, reordering and signing out. The history evidence asserts the header,
+  history-window title and hidden keyboard at capture; the order screenshot shows controls.
+- Real Web SDK batch writes seed a dedicated synthetic B pending order (4 pending, 1 completed),
+  then Android moves two neighbors and the Web SDK checks the exact final query order, no dropped
+  records/history and all non-order fields. Android also runs the actual transaction after a
+  deliberate out-of-band completion change following successful preflight, checks no partial
+  changes, checks a real new compatible append after preflight remains untouched (then restores the
+  test fixture by reversing the move and removing only its synthetic extra), rejects replay/foreign/
+  stale-session/filtered/boundary operations, and keeps all earlier
+  CRUD/search/history/owner/offline tests. Unit coverage verifies 200/201 bounds, tie handling,
+  post-read concurrent changes and exact minimal updates.
+- Date entry remains the existing validated local date/time text input. A future native calendar/time
+  picker must preserve a previously stored date/time instant and precision unless the user explicitly
+  changes it, including DST ambiguity/gaps and date boundaries. Do not replace a date-only web value
+  or existing timestamp with an implicit midnight/UTC conversion in this reorder slice.

@@ -6,6 +6,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.firestore.Source
@@ -52,6 +54,13 @@ class FirebaseJourneyTest {
         scroll(hasTestTag(tag))
         compose.onNodeWithTag(tag).performTextClearance()
         compose.onNodeWithTag(tag).performTextInput(text)
+    }
+    private fun waitImeHidden(scenario: ActivityScenario<EmulatorActivity>) = compose.waitUntil(20000) {
+        var hidden = false
+        scenario.onActivity { activity ->
+            hidden = ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == false
+        }
+        hidden
     }
     private fun list() = runBlocking {
         val clients = EmulatorBackend.get(context)
@@ -146,7 +155,7 @@ class FirebaseJourneyTest {
             compose.onAllNodesWithText("Android round trip retained").assertCountEquals(0)
             click("login-B")
             ready()
-            compose.waitUntil(20000) { list().size == 1 }
+            compose.waitUntil(20000) { list().size == 5 }
             scroll(hasText("Tarea de otra cuenta sintética"))
             compose.onNodeWithText("Tarea de otra cuenta sintética").assertIsDisplayed()
             compose.onAllNodesWithText("Android round trip retained").assertCountEquals(0)
@@ -236,9 +245,14 @@ class FirebaseJourneyTest {
             }
             compose.onNodeWithText("Actualización en vivo").assertIsDisplayed()
             click("clear-search")
+            waitImeHidden(scenario)
             scroll(hasTestTag("history-view-history-a-7"))
             compose.onNodeWithTag("history-view-history-a-7").assertIsDisplayed()
+            compose.onNodeWithTag("firebase-list").performScrollToIndex(0)
             compose.waitForIdle()
+            compose.onNodeWithTag("app-header").assertIsDisplayed()
+            compose.onNodeWithText("Últimos 30 días").assertIsDisplayed()
+            waitImeHidden(scenario)
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
             val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
@@ -305,6 +319,160 @@ class FirebaseJourneyTest {
             }
         } finally {
             clients.db.enableNetwork().confirmed()
+            clients.auth.signOut()
+        }
+    }
+
+    @Test fun manualPendingOrderingUsesFullConfirmedListAndRejectsConcurrentChanges(): Unit = runBlocking {
+        val clients = EmulatorBackend.get(context)
+        clients.auth.signOut()
+        val initial = listOf("fixture-foreign", "reorder-b-2", "reorder-b-1", "reorder-b-3")
+        val finalOrder = listOf("reorder-b-1", "fixture-foreign", "reorder-b-2", "reorder-b-3")
+        fun pendingIds(): List<String> = list().filter { it.getBoolean("completed") == false }
+            .sortedBy { (it.get("order") as Number).toDouble() }.map { it.id }
+        ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
+            waitFor(hasTestTag("login-B") and isEnabled())
+            click("login-B")
+            ready()
+            assertEquals(initial, pendingIds())
+            val original = list().associateBy { it.id }
+            val owner = checkNotNull(clients.auth.currentUser?.uid)
+            val beforeHistory = clients.db.collection("history").whereEqualTo("userId", owner).get(Source.SERVER).confirmed().size()
+            scroll(hasTestTag("move-up-fixture-foreign"))
+            compose.onNodeWithTag("move-up-fixture-foreign").assertIsNotEnabled()
+            scroll(hasTestTag("move-down-reorder-b-3"))
+            compose.onNodeWithTag("move-down-reorder-b-3").assertIsNotEnabled()
+            // Search and completed views never offer reorder on a partial/non-pending dataset.
+            type("search", "sintético uno")
+            scroll(hasTestTag("task-reorder-b-1"))
+            compose.onNodeWithTag("move-up-reorder-b-1").assertDoesNotExist()
+            click("clear-search")
+            waitImeHidden(scenario)
+            click("completed")
+            scroll(hasTestTag("task-reorder-b-done"))
+            compose.onNodeWithTag("move-up-reorder-b-done").assertDoesNotExist()
+            click("pending")
+            scroll(hasTestTag("move-up-reorder-b-1"))
+            compose.onNode(hasTestTag("move-up-reorder-b-1") and hasContentDescription("Subir: Orden sintético uno")).assertIsEnabled()
+            click("move-up-reorder-b-1")
+            compose.waitUntil(20000) { pendingIds() == listOf("fixture-foreign", "reorder-b-1", "reorder-b-2", "reorder-b-3") }
+            ready()
+            click("move-down-fixture-foreign")
+            compose.waitUntil(20000) { pendingIds() == finalOrder }
+            ready()
+            waitImeHidden(scenario)
+            val after = list().associateBy { it.id }
+            finalOrder.forEachIndexed { index, id ->
+                assertEquals(index.toDouble(), (after.getValue(id).get("order") as Number).toDouble(), 0.0)
+            }
+            assertEquals(original.getValue("reorder-b-done").data, after.getValue("reorder-b-done").data)
+            for (id in finalOrder) {
+                assertEquals(original.getValue(id).data?.filterKeys { it != "order" }, after.getValue(id).data?.filterKeys { it != "order" })
+            }
+            assertEquals("reorder-preserve", after.getValue("reorder-b-2").getString("extensionMarker"))
+            assertEquals(beforeHistory, clients.db.collection("history").whereEqualTo("userId", owner).get(Source.SERVER).confirmed().size())
+            scenario.recreate()
+            ready()
+            assertEquals(finalOrder, pendingIds())
+            scroll(hasTestTag("task-reorder-b-1"))
+            compose.onNodeWithTag("move-up-reorder-b-1").assertIsNotEnabled()
+            compose.waitForIdle()
+            waitImeHidden(scenario)
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+            val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            File(evidence, "firebase-native-order.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+            click("sign-out")
+        }
+
+        // Exercise the very same preparation/transaction path with deterministic out-of-band changes.
+        clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("B"), EmulatorBackend.TEST_PASSWORD).confirmed()
+        val gate = SessionGate()
+        val ticket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
+        val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+        val snapshot = OrderSnapshot.capture(adapter.list(ticket), ticket.uid)
+        val plan = PendingOrderPlan.move(snapshot, snapshot.pendingIds, "reorder-b-3", -1, "")
+        val last = clients.db.collection("tasks").document("reorder-b-3")
+        val done = clients.db.collection("tasks").document("reorder-b-done")
+        val appended = clients.db.collection("tasks").document("reorder-b-late")
+        var appendCreated = false
+        try {
+            // Membership changes known before the transaction abort before enqueuing any write.
+            last.update("order", 50L).confirmed()
+            try {
+                adapter.reorder(ticket, plan)
+                fail("Stale order accepted")
+            } catch (_: OrderConflictException) { }
+            assertFalse(adapter.hasRecovery(ticket))
+            assertEquals(50L, last.get(Source.SERVER).confirmed().getLong("order"))
+            assertEquals(2L, clients.db.collection("tasks").document("reorder-b-2").get(Source.SERVER).confirmed().getLong("order"))
+            last.update("order", 3L).confirmed()
+
+            // Reopen a known completed task AFTER successful full-list preflight, BEFORE transaction.
+            // This is a real SDK transaction race, not just a pure comparison.
+            val prepared = adapter.prepareReorder(ticket, plan)
+            done.update("completed", false).confirmed()
+            try {
+                prepared()
+                fail("Prepared order ignored reopened task")
+            } catch (_: Exception) { }
+            assertTrue(adapter.hasRecovery(ticket))
+            assertFalse(adapter.recover(ticket))
+            assertEquals(false, done.get(Source.SERVER).confirmed().getBoolean("completed"))
+            assertEquals(3L, last.get(Source.SERVER).confirmed().getLong("order"))
+            assertEquals(2L, clients.db.collection("tasks").document("reorder-b-2").get(Source.SERVER).confirmed().getLong("order"))
+            done.update("completed", true).confirmed()
+            try {
+                prepared()
+                fail("Prepared mutation replayed")
+            } catch (_: IllegalStateException) { }
+            assertFalse(adapter.hasRecovery(ticket))
+
+            // A new compatible append appearing after preflight is outside the transaction's known
+            // read set. It must remain untouched, and the confirmed read-back must still match.
+            val appendPrepared = adapter.prepareReorder(ticket, plan)
+            appended.set(mapOf(
+                "text" to "Alta concurrente sintética", "userId" to ticket.uid, "completed" to false,
+                "order" to 1000L, "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                "dueDate" to null, "priority" to "none",
+            )).confirmed()
+            appendCreated = true
+            appendPrepared()
+            val withAppend = adapter.list(ticket)
+            assertTrue(plan.matchesApplied(withAppend))
+            assertEquals(1000L, appended.get(Source.SERVER).confirmed().getLong("order"))
+            assertTrue(adapter.recover(ticket))
+            // Reverse the movement through the same adapter, now including the full appended list.
+            val withAppendSnapshot = OrderSnapshot.capture(withAppend, ticket.uid)
+            val inverse = PendingOrderPlan.move(withAppendSnapshot, withAppendSnapshot.pendingIds, "reorder-b-3", 1, "")
+            adapter.reorder(ticket, inverse)
+            assertTrue(inverse.matchesApplied(adapter.list(ticket)))
+            assertTrue(adapter.recover(ticket))
+            appended.delete().confirmed()
+            appendCreated = false
+            assertEquals(finalOrder, OrderSnapshot.capture(adapter.list(ticket), ticket.uid).pendingIds)
+
+            // The prepared intent remains bound to the original authenticated session generation.
+            val stale = adapter.prepareReorder(ticket, plan)
+            clients.auth.signOut()
+            clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
+            val foreignTicket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
+            try { adapter.reorder(foreignTicket, plan); fail("Foreign owner plan accepted") }
+            catch (_: IllegalArgumentException) { }
+            try { stale(); fail("Prepared old-session reorder accepted") }
+            catch (_: IllegalStateException) { }
+            clients.auth.signOut()
+            clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("B"), EmulatorBackend.TEST_PASSWORD).confirmed()
+            val newTicket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
+            assertEquals(finalOrder, OrderSnapshot.capture(adapter.list(newTicket), newTicket.uid).pendingIds)
+        } finally {
+            if (clients.auth.currentUser?.uid == ticket.uid) {
+                if (appendCreated) appended.delete().confirmed()
+                last.update("order", 3L).confirmed()
+                done.update("completed", true).confirmed()
+                clients.writes.recover(ticket.uid)
+            }
             clients.auth.signOut()
         }
     }
@@ -401,6 +569,18 @@ class FirebaseJourneyTest {
             replacement.list(ticket)
             assertTrue(replacement.recover(ticket))
             assertFalse(original.hasRecovery(ticket))
+            // A new ViewModel has no captured mutation intent, even if the process-retained SDK
+            // write succeeded. Reconcile actual server state without a current-order confirmation.
+            val unknown = com.google.android.gms.tasks.TaskCompletionSource<String>()
+            clients.writes.start(uid) { unknown.task }
+            unknown.setResult("retained successful SDK result")
+            ActivityScenario.launch(EmulatorActivity::class.java).use {
+                ready()
+                waitVisible("error")
+                compose.onNodeWithText("Se ha leído el estado actual del servidor. No se puede verificar la intención de una operación de la sesión anterior.").assertIsDisplayed()
+                compose.onNodeWithTag("confirmed").assertDoesNotExist()
+                assertFalse(clients.writes.hasRecovery(uid))
+            }
         } finally {
             if (!pending.task.isComplete) pending.setException(IllegalStateException("synthetic cleanup"))
             clients.writes.recover(uid)

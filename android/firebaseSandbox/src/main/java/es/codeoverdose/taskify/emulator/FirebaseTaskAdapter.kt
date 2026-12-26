@@ -187,6 +187,42 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         } }
         checkSession(ticket)
     }
+    suspend fun reorder(ticket: SessionTicket, plan: PendingOrderPlan) = prepareReorder(ticket, plan).invoke()
+
+    /** The one-shot prepared operation lets instrumentation exercise the actual post-preflight race. */
+    internal suspend fun prepareReorder(ticket: SessionTicket, plan: PendingOrderPlan): suspend () -> Unit {
+        checkSession(ticket)
+        require(plan.expected.owner == ticket.uid)
+        require(plan.orderedIds.size == plan.expected.pendingIds.size &&
+            plan.orderedIds.toSet() == plan.expected.pendingIds.toSet() &&
+            plan.orderedIds != plan.expected.pendingIds)
+        // The Android SDK's Transaction.get takes document refs, not a collection query.
+        // Check the complete owner query immediately before beginning the transaction.
+        plan.expected.verify(list(ticket))
+        val members = plan.expected.members
+        val refs = members.associate { it.id to db.collection("tasks").document(it.id) }
+        val updates = plan.updates
+        check(updates.isNotEmpty() && updates.size <= MAX_DEMO_TASKS)
+        val used = java.util.concurrent.atomic.AtomicBoolean(false)
+        return {
+            check(used.compareAndSet(false, true)) { "Prepared movement already attempted" }
+            checkSession(ticket)
+            commit(ticket) { db.runTransaction { transaction ->
+                checkSession(ticket)
+                // All known docs, including completed tasks, are read BEFORE any write. A concurrently
+                // reopened/deleted/reordered known doc invalidates the intent, including on SDK retry.
+                val current = members.map { member ->
+                    FirebaseTaskProjection.read(transaction.get(refs.getValue(member.id)), ticket.uid)
+                }
+                plan.expected.verify(current)
+                checkSession(ticket)
+                // Existing arbitrary fields, completed tasks, history and timestamps are untouched.
+                updates.forEach { (id, order) -> transaction.update(refs.getValue(id), "order", order) }
+                null
+            } }
+            checkSession(ticket)
+        }
+    }
     suspend fun delete(ticket: SessionTicket, id: String) {
         require(id.isNotBlank() && !id.contains('/'))
         checkSession(ticket)
