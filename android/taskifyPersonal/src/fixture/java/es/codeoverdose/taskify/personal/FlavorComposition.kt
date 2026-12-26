@@ -29,7 +29,7 @@ internal object FixtureProof {
 private class FixtureRuntime(config: VerifiedPersonalConfiguration, reminders: ReminderController) : PersonalRuntime {
     init { check(config.value.mode == PersonalMode.FIXTURE) }
     private val owner = config.value.owner.firebaseUid
-    private val session = FixtureSession(owner, reminders::revoked)
+    private val session = FixtureSession(owner, reminders::revoked, reminders::accepted)
     private var repository: FixtureRepository? = null
     private var opened = false
     override val profile = ClientProfile.PERSONAL_FIXTURE
@@ -49,14 +49,14 @@ private class FixtureRuntime(config: VerifiedPersonalConfiguration, reminders: R
     })
 }
 
-private class FixtureSession(private val owner: String, private val onRevoked: (ClientIdentity) -> Unit) : ClientSession {
+private class FixtureSession(private val owner: String, private val onRevoked: (ClientIdentity) -> Unit, private val onClaimed: (ClientIdentity) -> Unit) : ClientSession {
     private var identity: ClientIdentity? = null
     private var epoch = 0L
     private var status = ClientAuthStatus()
     private val observers = mutableSetOf<(ClientIdentity?) -> Unit>()
     private val statusObservers = mutableSetOf<(ClientAuthStatus) -> Unit>()
     override fun current() = identity
-    override fun claim(): ClientIdentity? = identity?.copy(lease = ++epoch)?.also { updateIdentity(it) }
+    override fun claim(): ClientIdentity? = identity?.copy(lease = ++epoch)?.also { onClaimed(it); updateIdentity(it) }
     override fun observe(changed: (ClientIdentity?) -> Unit): ClientSubscription {
         observers.add(changed)
         changed(identity)

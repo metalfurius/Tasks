@@ -60,6 +60,8 @@ internal class AndroidPersonalRuntime(private val context: Application, private 
             GoogleIdentityConfiguration(config.projectId, config.firebaseApplicationId, config.webOAuthClientId),
             host, config.owner, onAcceptedRevoked = { identity ->
                 (context as PersonalApplication).reminders().revoked(identity)
+            }, onAcceptedClaimed = { identity ->
+                (context as PersonalApplication).reminders().accepted(identity)
             })
         return LiveClients(app, auth, google).also { clients = it }.backend(gate)
     }

@@ -34,6 +34,10 @@ class ReminderPolicyTest {
         val due = anchor.wall + 5000
         val plan = checkNotNull(ReminderPolicy.choose(grant, anchor, anchor, quiet, listOf(due), 0))
         val ready = anchor.copy(wall = due, elapsed = anchor.elapsed + 5000)
+        assertFalse(ReminderPolicy.eligible(plan, ready.copy(elapsed = ready.elapsed - 1), quiet))
+        val last = anchor.copy(wall = plan.expiry, elapsed = anchor.elapsed + plan.expiry - anchor.wall)
+        assertTrue(ReminderPolicy.eligible(plan, last, quiet))
+        assertFalse(ReminderPolicy.eligible(plan, last.copy(elapsed = last.elapsed + 1), quiet))
         assertFalse(ReminderPolicy.eligible(plan, ready.copy(boot = 5), quiet))
         assertFalse(ReminderPolicy.eligible(plan, ready.copy(boot = -1), quiet))
         assertFalse(ReminderPolicy.eligible(plan, ready.copy(elapsed = anchor.elapsed - 1), quiet))

@@ -10,6 +10,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -37,10 +40,12 @@ internal fun ReminderSettingsDialog(port: ClientReminderUi, close: () -> Unit) {
                 Text(stringResource(when {
                     state.failed -> R.string.reminder_failure
                     state.blocked -> R.string.reminder_blocked
+                    state.enabled && state.preparing -> R.string.reminder_preparing
                     state.enabled && state.scheduled -> R.string.reminder_prepared
+                    state.enabled && !state.canEnable -> R.string.reminder_waiting
                     state.enabled -> R.string.reminder_enabled
                     else -> R.string.reminder_disabled
-                }), Modifier.testTag("reminder-status"), color =
+                }), Modifier.testTag("reminder-status").semantics { liveRegion = LiveRegionMode.Polite }, color =
                     if (state.failed || state.blocked) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary)
                 if (!state.enabled && !state.canEnable) Text(stringResource(R.string.reminder_needs_sync), style = MaterialTheme.typography.bodySmall)
                 if (state.enabled) OutlinedButton(onClick = port::disable, modifier = Modifier.fillMaxWidth().testTag("reminder-disable")) {

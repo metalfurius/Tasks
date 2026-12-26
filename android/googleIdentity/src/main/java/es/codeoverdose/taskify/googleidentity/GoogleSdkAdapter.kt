@@ -103,6 +103,7 @@ object GoogleIdentityAdapter {
         host: GoogleLoginHost,
         ownerPolicy: GoogleOwnerPolicy,
         onAcceptedRevoked: (ClientIdentity) -> Unit = {},
+        onAcceptedClaimed: (ClientIdentity) -> Unit = {},
     ): GoogleIdentitySession {
         val appContext = context.applicationContext
         val app = auth.app
@@ -122,7 +123,7 @@ object GoogleIdentityAdapter {
         val process = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val session = GoogleIdentitySession(
             AndroidGoogleCredentialPort(manager, config.webOAuthClientId, host),
-            AndroidFirebaseGooglePort(auth), process, ownerPolicy = ownerPolicy, onAcceptedRevoked = onAcceptedRevoked,
+            AndroidFirebaseGooglePort(auth), process, ownerPolicy = ownerPolicy, onAcceptedRevoked = onAcceptedRevoked, onAcceptedClaimed = onAcceptedClaimed,
         )
         processes[auth] = Entry(config, host, ownerPolicy, session)
         return session

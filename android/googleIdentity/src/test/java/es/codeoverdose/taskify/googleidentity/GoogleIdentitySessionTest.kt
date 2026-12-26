@@ -104,10 +104,11 @@ class GoogleIdentitySessionTest {
         }
     }
 
-    private class Fixture(scope: CoroutineScope, initial: RawFirebaseIdentity? = null, policy: GoogleOwnerPolicy? = null) {
+    private class Fixture(scope: CoroutineScope, initial: RawFirebaseIdentity? = null, policy: GoogleOwnerPolicy? = null,
+        revoked: (ClientIdentity) -> Unit = {}, claimed: (ClientIdentity) -> Unit = {}) {
         val credentials = FakeCredentials()
         val firebase = FakeFirebase(initial)
-        val session = GoogleIdentitySession(credentials, firebase, scope, exchangeDeadlineMillis = 1_000, ownerPolicy = policy)
+        val session = GoogleIdentitySession(credentials, firebase, scope, exchangeDeadlineMillis = 1_000, ownerPolicy = policy, onAcceptedRevoked = revoked, onAcceptedClaimed = claimed)
         fun phase() = session.status.value.phase
         fun failure() = session.status.value.failure
     }
@@ -646,6 +647,28 @@ class GoogleIdentitySessionTest {
         runCurrent()
         assertNull(f.firebase.rawIdentity())
         assertEquals(GoogleIdentityPhase.READY, f.phase())
+    }
+
+    @Test fun localProjectionBoundaryIsSynchronousForClaimAndObservedRawLoss(): Unit = runTest {
+        val revoked = mutableListOf<ClientIdentity>()
+        val claimed = mutableListOf<ClientIdentity>()
+        val f = Fixture(backgroundScope, revoked = { revoked.add(it) }, claimed = { claimed.add(it) })
+        val first = accept(f, userA)
+        val next = checkNotNull(f.session.claim())
+        assertTrue(next.lease > first.lease)
+        // No coroutine/queued observer was run between claim and these assertions.
+        assertEquals(listOf(next), claimed)
+        assertTrue(revoked.isEmpty())
+        f.session.signOut(first)
+        assertTrue(revoked.isEmpty())
+        f.firebase.rawIdentityChanged(userB, notify = false)
+        assertNull(f.session.current())
+        assertEquals(listOf(next), revoked)
+        // The raw SDK callback is deliberately withheld until the local grant is invalid.
+        f.firebase.signal()
+        runCurrent()
+        assertNull(f.session.current())
+        assertTrue(revoked.all { it == next })
     }
 
     @Test fun detachedObserverDoesNotReceiveQueuedIdentity(): Unit = runTest {

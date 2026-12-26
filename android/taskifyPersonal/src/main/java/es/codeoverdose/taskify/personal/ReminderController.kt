@@ -16,6 +16,7 @@ import android.util.AtomicFile
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
+import androidx.work.WorkInfo
 import androidx.work.workDataOf
 import es.codeoverdose.taskify.client.ClientIdentity
 import es.codeoverdose.taskify.client.ClientReminderHooks
@@ -32,6 +33,7 @@ internal const val REMINDER_CHANNEL = "task0s_local_checkin_v1"
 internal const val REMINDER_WORK = "task0s_local_checkin"
 internal const val REMINDER_NOTIFICATION = 7001
 internal const val REMINDER_INPUT = "checkin_token"
+internal const val REMINDER_TAG = "checkin-slot-"
 
 internal class ReminderBinding private constructor(val owner: String, val digest: String) {
     override fun toString() = "ReminderBinding(redacted)"
@@ -57,7 +59,8 @@ internal class ReminderBinding private constructor(val owner: String, val digest
 }
 
 internal class ReminderStorage(context: Context) {
-    private val file = AtomicFile(File(context.noBackupFilesDir, "task0s-reminders-v1.bin"))
+    private val base = File(context.noBackupFilesDir, "task0s-reminders-v1.bin")
+    private val file = AtomicFile(base)
     fun read(): ReminderLedger {
         val bytes = try {
             file.openRead().use { stream ->
@@ -70,13 +73,19 @@ internal class ReminderStorage(context: Context) {
                 }
                 buffer.copyOf(size)
             }
-        } catch (_: java.io.FileNotFoundException) { return ReminderLedger() }
+        } catch (missing: java.io.FileNotFoundException) {
+            // FileNotFoundException may also mean inaccessible existing data. Only a
+            // directory listing proving no base or AtomicFile sidecar means empty.
+            val entries = base.parentFile?.list() ?: throw missing
+            if (entries.any { it == base.name || it == base.name + ".new" || it == base.name + ".bak" }) throw missing
+            return ReminderLedger()
+        }
         return ReminderLedgerCodec.decode(bytes)
     }
     fun write(ledger: ReminderLedger) {
         val bytes = ReminderLedgerCodec.encode(ledger)
         val stream = file.startWrite()
-        try { stream.write(bytes); file.finishWrite(stream) }
+        try { stream.write(bytes); stream.fd.sync(); file.finishWrite(stream) }
         catch (failure: Exception) { file.failWrite(stream); throw failure }
         // AtomicFile.sync failure is implementation-dependent; verify durable replacement.
         check(read() == ledger)
@@ -100,6 +109,11 @@ internal class ReminderController(
     private val storage = ReminderStorage(context)
     private val notifications = checkNotNull(context.getSystemService(NotificationManager::class.java))
     private var failed = false
+    private var cleanupFailed = false
+    private var checkedToken: String? = null
+    private var checkingToken: String? = null
+    private var recheckToken: String? = null
+    private val directExecutor = java.util.concurrent.Executor { it.run() }
     private var poisoned = false
     private var blocked = false
     private var ledger = runCatching { storage.read() }.getOrElse {
@@ -113,28 +127,32 @@ internal class ReminderController(
     private val mutableState = MutableStateFlow(ClientReminderState())
     val state = mutableState.asStateFlow()
 
-    init { synchronized(lock) { refreshLocked() } }
+    init { synchronized(lock) { refreshLocked(reconcile = false) } }
 
     fun permissionGranted(): Boolean = Build.VERSION.SDK_INT < 33 ||
         context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
     private fun systemAllowed(): Boolean = permissionGranted() && notifications.areNotificationsEnabled() &&
         notifications.getNotificationChannel(REMINDER_CHANNEL)?.importance?.let { it != NotificationManager.IMPORTANCE_NONE } == true
 
+    private fun cancelQueuedLocked(): Boolean = runCatching { work().cancelUniqueWork(REMINDER_WORK) }.isSuccess
+    private fun cancelPostedLocked(): Boolean = runCatching { notifications.cancel(REMINDER_NOTIFICATION) }.isSuccess
     private fun cancelLocked() {
-        runCatching { work().cancelUniqueWork(REMINDER_WORK) }.onFailure { failed = true }
-        runCatching { notifications.cancel(REMINDER_NOTIFICATION) }.onFailure { failed = true }
+        val workCancelled = cancelQueuedLocked()
+        val notificationCancelled = cancelPostedLocked()
+        cleanupFailed = !workCancelled || !notificationCancelled
     }
     private fun commitLocked(value: ReminderLedger): Boolean {
         if (poisoned) return false
         return try {
             if (value != ledger) storage.write(value)
+            if (value.plan?.token != ledger.plan?.token) { checkedToken = null; checkingToken = null; recheckToken = null }
             ledger = value
             true
         } catch (_: Exception) {
             // No failure of local storage may enable a notification or block actual logout.
             // Remove any readable old capability; remove the channel as a last local fence
             // if durable replacement cannot be proven. Worker never creates a channel.
-            failed = true; poisoned = true; ledger = ReminderLedger(ledger.quiet)
+            failed = true; poisoned = true; checkedToken = null; checkingToken = null; recheckToken = null; ledger = ReminderLedger(ledger.quiet)
             runCatching { storage.erase() }
             cancelLocked()
             runCatching { notifications.deleteNotificationChannel(REMINDER_CHANNEL) }
@@ -147,29 +165,54 @@ internal class ReminderController(
         commitLocked(next)
         cancelLocked()
     }
+    private fun revokeSystemLocked() {
+        val current = projection
+        invalidateLocked(true)
+        // OS permission/channel loss revokes the local grant, not an otherwise
+        // exact still-fresh server projection. Re-enable remains explicit.
+        if (!poisoned) projection = current?.takeIf { it.identity == authority && ReminderPolicy.coherent(it.at, now()) }
+        blocked = true
+    }
     private fun publishLocked() {
         val current = projection
         val fresh = current != null && current.identity == authority && ReminderPolicy.coherent(current.at, now())
         mutableState.value = ClientReminderState(enabled = ledger.grant != null && !poisoned,
-            canEnable = fresh && !poisoned, scheduled = ledger.plan != null && !poisoned,
-            blocked = blocked, failed = failed, startMinute = ledger.quiet.start, endMinute = ledger.quiet.end)
+            canEnable = fresh && !poisoned, scheduled = ledger.plan?.token?.let { it == checkedToken } == true && !poisoned,
+            preparing = ledger.plan != null && checkedToken != ledger.plan?.token && !failed && !poisoned,
+            blocked = blocked, failed = failed || cleanupFailed, startMinute = ledger.quiet.start, endMinute = ledger.quiet.end)
     }
-    private fun refreshLocked() {
+    private fun refreshLocked(reconcile: Boolean = true) {
         if (poisoned) {
             runCatching { storage.erase() }; cancelLocked()
             runCatching { notifications.deleteNotificationChannel(REMINDER_CHANNEL) }
             publishLocked(); return
         }
         val grant = ledger.grant
+        if (grant == null && blocked && permissionGranted() && notifications.areNotificationsEnabled() &&
+            notifications.getNotificationChannel(REMINDER_CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE) blocked = false
         if (grant != null) {
             val binding = ReminderBinding.read(context)
-            if (binding?.digest != grant.binding || !systemAllowed()) {
-                blocked = binding?.digest == grant.binding
-                invalidateLocked(true)
-            } else ledger.plan?.let { plan ->
-                if (!ReminderPolicy.withinHorizon(plan, now())) {
-                    commitLocked(ledger.copy(plan = null))
-                    cancelLocked()
+            if (binding?.digest != grant.binding) {
+                blocked = false; invalidateLocked(true)
+            } else if (!systemAllowed()) revokeSystemLocked()
+            else {
+                val time = now()
+                ledger.plan?.let { plan ->
+                    if (!ReminderPolicy.withinHorizon(plan, time)) {
+                        commitLocked(ledger.copy(plan = null))
+                        cancelLocked()
+                    }
+                }
+                if (time.valid() && ledger.consumedThrough != 0L && time.wall > ledger.consumedThrough + REMINDER_HORIZON)
+                    commitLocked(ledger.copy(consumedThrough = 0))
+                if (reconcile) {
+                    val current = projection
+                    if (current != null && current.at.zone != time.zone &&
+                        ReminderPolicy.coherent(current.at, time)) {
+                        enabling = null
+                        projection = current.copy(at = current.at.copy(zone = time.zone))
+                        replanLocked()
+                    } else ledger.plan?.let(::ensureScheduledLocked)
                 }
             }
         }
@@ -207,6 +250,7 @@ internal class ReminderController(
         // gateway may revoke its freshly rotated lease before that model publishes it.
         if (identity != null && active != null &&
             (identity.uid != active.uid || identity.lease < active.lease)) return@synchronized
+        if (active == null && ledger.grant == null && ledger.plan == null && projection == null) return@synchronized
         authority = null
         invalidateLocked(true); publishLocked()
     }
@@ -225,11 +269,12 @@ internal class ReminderController(
             projection = Projection(identity, clock, due)
         } else if (enabling == null) projection = Projection(identity, clock, due)
         if (ledger.grant != null) {
-            if (ledger.grant?.binding != binding.digest || !systemAllowed()) {
-                blocked = !systemAllowed(); invalidateLocked(true)
-            } else {
+            if (ledger.grant?.binding != binding.digest) {
+                blocked = false; invalidateLocked(true)
+            } else if (!systemAllowed()) revokeSystemLocked()
+            else {
                 if (ledger.consumedThrough != 0L && ledger.consumedThrough !in due) {
-                    runCatching { notifications.cancel(REMINDER_NOTIFICATION) }
+                    if (!cancelPostedLocked()) cleanupFailed = true
                 }
                 replanLocked()
             }
@@ -245,29 +290,106 @@ internal class ReminderController(
         val candidate = ReminderPolicy.choose(grant, current.at, time, ledger.quiet, current.dueDates, consumed)
         val old = ledger.plan
         if (candidate != null && old != null && candidate.due == old.due &&
-            old.generation == grant.generation && ReminderPolicy.withinHorizon(old, time)) return
-        if (candidate == null && old == null) return
-        if (!commitLocked(ledger.copy(plan = candidate, consumedThrough = consumed))) return
-        cancelLocked()
-        if (candidate != null) {
-            val request = OneTimeWorkRequestBuilder<LocalReminderWorker>()
-                .setInputData(workDataOf(REMINDER_INPUT to candidate.token))
-                .setInitialDelay((candidate.due - time.wall).coerceAtLeast(0), TimeUnit.MILLISECONDS)
-                .build()
-            try {
-                val completion = work().enqueueUniqueWork(REMINDER_WORK, ExistingWorkPolicy.REPLACE, request).result
-                completion.addListener({
-                    if (runCatching { completion.get() }.isFailure) synchronized(lock) {
-                        if (ledger.plan?.token == candidate.token) {
-                            failed = true; commitLocked(ledger.copy(plan = null)); cancelLocked(); publishLocked()
-                        }
-                    }
-                }, java.util.concurrent.Executor { it.run() })
-            }
-            catch (_: Exception) {
-                failed = true; commitLocked(ledger.copy(plan = null)); cancelLocked()
-            }
+            old.generation == grant.generation && ReminderPolicy.withinHorizon(old, time)) {
+            ensureScheduledLocked(old); return
         }
+        if (candidate == null && old == null) {
+            if (consumed != ledger.consumedThrough) commitLocked(ledger.copy(consumedThrough = consumed))
+            return
+        }
+        if (!commitLocked(ledger.copy(plan = candidate, consumedThrough = consumed))) return
+        // A later unrelated slot must not erase a previously delivered generic
+        // notification. Known projection invalidation/quiet/logout still cancel both.
+        if (!cancelQueuedLocked()) cleanupFailed = true
+        candidate?.let(::ensureScheduledLocked)
+    }
+
+    private fun active(info: WorkInfo): Boolean = info.state == WorkInfo.State.ENQUEUED ||
+        info.state == WorkInfo.State.RUNNING || info.state == WorkInfo.State.BLOCKED
+    private fun checking(plan: ReminderPlan): Boolean =
+        !poisoned && checkingToken == plan.token && ledger.plan?.token == plan.token
+    private fun recheckIfRequestedLocked(plan: ReminderPlan) {
+        if (recheckToken != plan.token) return
+        recheckToken = null
+        if (ledger.plan?.token == plan.token) ensureScheduledLocked(plan)
+    }
+    private fun scheduleFailedLocked(plan: ReminderPlan) {
+        if (!checking(plan)) return
+        checkingToken = null; checkedToken = null; failed = true; publishLocked()
+        recheckIfRequestedLocked(plan)
+    }
+    private fun verifyReceiptLocked(plan: ReminderPlan) {
+        if (!checking(plan)) return
+        val grant = ledger.grant
+        if (grant == null || ReminderBinding.read(context)?.digest != grant.binding ||
+            !systemAllowed() || !ReminderPolicy.withinHorizon(plan, now())) {
+            refreshLocked(reconcile = false)
+            if (checking(plan)) scheduleFailedLocked(plan)
+            return
+        }
+        checkedToken = plan.token; checkingToken = null; failed = false; publishLocked()
+        recheckIfRequestedLocked(plan)
+    }
+
+    /** A committed ledger is not a WorkManager receipt. Reconcile the exact opaque
+     * plan tag against durable active work after refresh or an equivalent fresh
+     * projection. A crash between ledger commit and enqueue leaves a repairable
+     * orphan, not a permanently false "prepared" badge. No main-thread blocking. */
+    private fun ensureScheduledLocked(plan: ReminderPlan) {
+        if (poisoned || ledger.plan?.token != plan.token) return
+        if (checkingToken == plan.token) { recheckToken = plan.token; return }
+        checkedToken = null; checkingToken = plan.token
+        val manager = try { work() } catch (_: Exception) { scheduleFailedLocked(plan); return }
+        val query = try { manager.getWorkInfosForUniqueWork(REMINDER_WORK) }
+            catch (_: Exception) { scheduleFailedLocked(plan); return }
+        query.addListener({
+            synchronized(lock) queryGate@ {
+                if (!checking(plan)) return@queryGate
+                val infos = runCatching { query.get() }.getOrNull()
+                if (infos == null) { scheduleFailedLocked(plan); return@queryGate }
+                val running = infos.filter(::active)
+                if (running.size == 1 && REMINDER_TAG + plan.token in running.single().tags) {
+                    verifyReceiptLocked(plan)
+                } else enqueueExactLocked(manager, plan)
+            }
+        }, directExecutor)
+    }
+
+    private fun enqueueExactLocked(manager: WorkManager, plan: ReminderPlan) {
+        if (!checking(plan)) return
+        val grant = ledger.grant
+        val time = now()
+        if (grant == null || grant.generation != plan.generation || ReminderBinding.read(context)?.digest != grant.binding ||
+            !systemAllowed() || !ReminderPolicy.withinHorizon(plan, time)) {
+            refreshLocked(reconcile = false)
+            if (checking(plan)) scheduleFailedLocked(plan)
+            return
+        }
+        val request = OneTimeWorkRequestBuilder<LocalReminderWorker>()
+            .setInputData(workDataOf(REMINDER_INPUT to plan.token))
+            .addTag(REMINDER_TAG + plan.token)
+            .setInitialDelay((plan.due - time.wall).coerceAtLeast(0), TimeUnit.MILLISECONDS)
+            .build()
+        try {
+            val enqueued = manager.enqueueUniqueWork(REMINDER_WORK, ExistingWorkPolicy.REPLACE, request).result
+            enqueued.addListener({
+                synchronized(lock) enqueueGate@ {
+                    if (!checking(plan)) return@enqueueGate
+                    if (runCatching { enqueued.get() }.isFailure) { scheduleFailedLocked(plan); return@enqueueGate }
+                    val receipt = try { manager.getWorkInfoById(request.id) }
+                        catch (_: Exception) { scheduleFailedLocked(plan); return@enqueueGate }
+                    receipt.addListener({
+                        synchronized(lock) receiptGate@ {
+                            if (!checking(plan)) return@receiptGate
+                            val info = runCatching { receipt.get() }.getOrNull()
+                            if (info != null && active(info) && REMINDER_TAG + plan.token in info.tags) {
+                                verifyReceiptLocked(plan)
+                            } else scheduleFailedLocked(plan)
+                        }
+                    }, directExecutor)
+                }
+            }, directExecutor)
+        } catch (_: Exception) { scheduleFailedLocked(plan) }
     }
 
     /** Called only by a deliberate UI enable action, before requesting Android permission. */
@@ -306,6 +428,7 @@ internal class ReminderController(
         val current = projection
         invalidateLocked(true)
         if (!poisoned) projection = current?.takeIf { it.identity == authority }
+        if (!poisoned && !cleanupFailed) failed = false
         blocked = false; publishLocked()
     }
     fun quietHours(start: Int, end: Int) = synchronized(lock) {
@@ -322,7 +445,7 @@ internal class ReminderController(
     /** A Worker owns only an opaque token. The serial section covers exact validation,
      * durable consume, and notification posting. No runtime/SDK or network is consulted. */
     fun deliver(token: String) = synchronized(lock) {
-        refreshLocked()
+        refreshLocked(reconcile = false)
         val plan = ledger.plan ?: return@synchronized
         val grant = ledger.grant ?: return@synchronized
         if (poisoned || token != plan.token || grant.generation != plan.generation) return@synchronized
@@ -346,11 +469,16 @@ internal class ReminderController(
                     .setSmallIcon(R.drawable.ic_task0s_reminder).setContentTitle(context.getString(R.string.reminder_title))
                     .setContentText(body).setStyle(Notification.BigTextStyle().bigText(body))
                     .setVisibility(Notification.VISIBILITY_SECRET).setPublicVersion(public)
-                    .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true).build()
+                    .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)
+                    .setTimeoutAfter(minOf(plan.expiry - time.wall, plan.expiry - plan.confirmedWall - (time.elapsed - plan.confirmedElapsed)).coerceAtLeast(1L)).build()
                 // Runtime permission and channel were rechecked above; Android may also
                 // refuse a concurrent user/system permission revocation.
-                if (Build.VERSION.SDK_INT < 33 || context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+                // Local I/O, certificate read and notification assembly can cross due,
+                // quiet, or expiry boundaries. Consume stays durable; never post late.
+                if (ReminderPolicy.eligible(plan, now(), ledger.quiet) && systemAllowed())
                     notifications.notify(REMINDER_NOTIFICATION, notification)
+            } catch (_: SecurityException) {
+                revokeSystemLocked()
             } catch (_: Exception) { failed = true }
         }
         publishLocked()

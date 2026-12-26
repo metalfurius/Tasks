@@ -76,10 +76,13 @@ internal object ReminderPolicy {
 
     fun eligible(plan: ReminderPlan, now: ReminderClock, quiet: ReminderQuiet): Boolean =
         coherent(ReminderClock(plan.confirmedWall, plan.confirmedElapsed, plan.boot, now.zone), now) &&
-            now.wall in plan.due..plan.expiry && !quiet.contains(now.wall, now.zone)
+            now.wall in plan.due..plan.expiry &&
+            now.elapsed - plan.confirmedElapsed in (plan.due - plan.confirmedWall)..(plan.expiry - plan.confirmedWall) &&
+            !quiet.contains(now.wall, now.zone)
 
     fun withinHorizon(plan: ReminderPlan, now: ReminderClock): Boolean =
-        coherent(ReminderClock(plan.confirmedWall, plan.confirmedElapsed, plan.boot, now.zone), now) && now.wall <= plan.expiry
+        coherent(ReminderClock(plan.confirmedWall, plan.confirmedElapsed, plan.boot, now.zone), now) &&
+            now.wall <= plan.expiry && now.elapsed - plan.confirmedElapsed <= plan.expiry - plan.confirmedWall
 }
 
 /** Bounded fixed-schema binary ledger. The only task-derived value is an intended instant;

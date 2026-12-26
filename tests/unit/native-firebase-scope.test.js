@@ -399,8 +399,11 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(reminders, /context.noBackupFilesDir/);
     assert.match(reminders, /PersonalConfiguration.readAsset\(context\)/);
     assert.match(reminders, /config.verify\(installed\)/);
-    assert.match(reminders, /workDataOf\(REMINDER_INPUT to candidate.token\)/);
+    assert.match(reminders, /workDataOf\(REMINDER_INPUT to plan.token\)/);
     assert.match(reminders, /ExistingWorkPolicy.REPLACE/);
+    assert.match(reminders, /getWorkInfosForUniqueWork/);
+    assert.match(reminders, /REMINDER_TAG \+ plan.token in running.single\(\).tags/);
+    assert.match(reminders, /stream.fd.sync\(\)/);
     assert.match(reminders, /FLAG_IMMUTABLE/);
     assert.match(reminders, /VISIBILITY_SECRET/);
     assert.ok(reminders.indexOf('commitLocked(ledger.copy(plan = null, consumedThrough = plan.due))') <

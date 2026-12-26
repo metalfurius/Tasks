@@ -801,9 +801,12 @@ configuration and installed signer, never initializes Firebase, restores Google
 Auth, obtains the task runtime, reads a task or performs a network operation.
 The same process gate validates the current exact capability and Android
 permission/channel, durably consumes the slot **before** posting and cancels old
-work/posted notifications after durable local revocation. Repeated identical
-projections do not replace an existing plan; an already consumed slot cannot
-replay. Accepted-lease revocation, opt-out, owner/config mismatch and system
+work/posted notifications after durable local revocation. Repeated identical projections keep an existing token and verify its actual
+active WorkManager receipt. If a valid ledger and matching unique tagged work
+became separated (such as interruption between durable commit and enqueue), an
+Activity refresh or new confirmed projection repairs it safely before showing
+prepared; stale asynchronous scheduler callbacks cannot revive newer or revoked
+plans. A consumed slot cannot replay. Accepted-lease revocation, opt-out, owner/config mismatch and system
 permission/channel loss revoke the grant; observed task staleness, failed reads,
 new model lease, reload or mutation clear the plan pending a fresh exact
 confirmed projection. A late permission response cannot grant consent for a
@@ -814,25 +817,33 @@ failure is reported instead of claiming success.
 Only a future due within 24 hours of confirmation is eligible, never early;
 drop after the earlier of confirmation +24 h or due +2 h. Exact fractional
 timestamps round upward only for the OS millisecond delay. Same-boot elapsed
-and wall clocks must agree within two minutes and stay within the horizon.
+and wall clocks must agree within two minutes and independently reach the due
+and remain inside its expiry, including the last check immediately before
+posting after durable consumption. The generic notification has a bounded
+best-effort Android timeout.
 Reboot, missing boot count, incoherent time or expiry invalidates old work.
 WorkManager (2.12.0) provides a *minimum* best-effort delay; Doze, force-stop,
 OEM scheduling and clock changes may delay or suppress an alert. This is a
 generic historical check-in, so edits on the PC or remote account changes
 while Task0s is closed may not be known. It does not restart login or read
-Firebase. Reopen and sync for a fresh plan. No FCM, exact alarm, foreground
+Firebase. Reopen and sync for a fresh plan. The standard Activity Result permission contract pins compatible Fragment 1.9.0
+(see Android runtime permission guidance) rather than suppressing old transitive
+Fragment lint. No FCM, exact alarm, foreground
 service, battery exemption, paid service or background production data access.
 The personal manifest adds POST_NOTIFICATIONS and the normal scheduler
 permissions provided by WorkManager; fixture and test remain without INTERNET,
 and candidate/demo/Firebase sandbox manifests remain unchanged.
 
-Synthetic API36 checks exercise the actual settings/permission UI, Worker
-dispatch through WorkManager's TestDriver, NotificationManager active readback,
+Synthetic API36 checks exercise the actual settings/permission deny/allow UI, Worker dispatch through WorkManager's
+TestDriver with an injected synthetic domain clock and default Worker rejection
+of revoked input, NotificationManager active readback,
 secret visibility, immutable opener, durable consume, same-slot dedupe,
-stale-generation replanning, exact lease logout, late grant refusal, cold local
-controller, simulated new boot and channel revocation. An injected domain clock
+orphan/wrong-token scheduler repair, stale-generation replanning, exact lease
+logout and post-versus-revoke ordering, late grant refusal, reconstructed cold
+local controller, simulated new boot, final expiry check and channel revocation
+with explicit re-enable. An injected domain clock
 and scheduler TestDriver are deterministic; they are not a physical reboot,
-phone notification permission, Doze or exact-time measurement. Existing
+phone notification permission, actual process-kill, Doze or exact-time measurement. Existing
 Firestore/WebSDK, visual, template and desktop-isolation gates are preserved.
 
 The personal template now compiles versionCode 4, versionName 0.7-reminders;

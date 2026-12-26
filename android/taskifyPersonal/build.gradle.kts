@@ -81,6 +81,9 @@ dependencies {
     implementation(project(":googleIdentity"))
     implementation("androidx.work:work-runtime-ktx:2.12.0")
     androidTestImplementation("androidx.work:work-testing:2.12.0")
+    // The Activity Result permission contract requires a compatible Fragment
+    // transitively brought by credential/Google SDKs; do not suppress that lint.
+    implementation("androidx.fragment:fragment:1.9.0")
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.activity:activity-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1")

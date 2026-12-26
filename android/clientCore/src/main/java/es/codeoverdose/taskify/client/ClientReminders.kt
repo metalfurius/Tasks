@@ -15,7 +15,7 @@ interface ClientReminderHooks {
 
 data class ClientReminderState(
     val enabled: Boolean = false, val canEnable: Boolean = false,
-    val scheduled: Boolean = false, val blocked: Boolean = false, val failed: Boolean = false,
+    val scheduled: Boolean = false, val preparing: Boolean = false, val blocked: Boolean = false, val failed: Boolean = false,
     val startMinute: Int = 23 * 60, val endMinute: Int = 7 * 60,
 )
 

@@ -34,6 +34,7 @@ class GoogleIdentitySession internal constructor(
     private val exchangeDeadlineMillis: Long = 20_000L,
     private val ownerPolicy: GoogleOwnerPolicy? = null,
     private val onAcceptedRevoked: (ClientIdentity) -> Unit = {},
+    private val onAcceptedClaimed: (ClientIdentity) -> Unit = {},
 ) : ClientSession {
     private val lock = Any()
     private val observers = mutableSetOf<(ClientIdentity?) -> Unit>()
@@ -74,12 +75,20 @@ class GoogleIdentitySession internal constructor(
     }
 
     private fun currentLocked(): ClientIdentity? {
-        if (!processScope.isActive) return null
         val established = accepted ?: return null
-        val raw = runCatching { firebase.rawIdentity() }.getOrNull()
-        return established.identity.takeIf {
-            processScope.isActive && accepted === established && raw == established.raw
+        if (!processScope.isActive) {
+            runCatching { onAcceptedRevoked(established.identity) }
+            return null
         }
+        val raw = runCatching { firebase.rawIdentity() }.getOrNull()
+        if (accepted !== established) return null
+        if (!processScope.isActive || raw != established.raw) {
+            // The local timing grant must not wait for an asynchronous SDK observer
+            // after this exact accepted raw mismatch has already been observed.
+            runCatching { onAcceptedRevoked(established.identity) }
+            return null
+        }
+        return established.identity
     }
 
     override fun current(): ClientIdentity? = synchronized(lock) { currentLocked() }
@@ -100,6 +109,8 @@ class GoogleIdentitySession internal constructor(
             val established = accepted ?: return null
             if (currentLocked() != established.identity) return null
             established.identity.copy(lease = ++epoch).also {
+                // Invalidate the old projection before a newly claimed lease is exposed.
+                runCatching { onAcceptedClaimed(it) }
                 accepted = established.copy(identity = it)
             }
         }

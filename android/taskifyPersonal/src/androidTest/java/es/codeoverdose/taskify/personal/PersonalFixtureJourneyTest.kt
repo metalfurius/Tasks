@@ -5,6 +5,7 @@ import android.app.Notification
 import android.app.NotificationManager
 import android.view.accessibility.AccessibilityNodeInfo
 import androidx.work.Configuration
+import androidx.work.ExistingWorkPolicy
 import androidx.work.ListenableWorker
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkInfo
@@ -19,6 +20,8 @@ import es.codeoverdose.taskify.demo.TaskInstant
 import java.time.Instant
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.FixMethodOrder
 import org.junit.runners.MethodSorters
 import android.content.Context
@@ -132,6 +135,12 @@ class PersonalFixtureJourneyTest {
         assertIsolation(context)
         assertIsolation(InstrumentationRegistry.getInstrumentation().context)
         assertTrue(FirebaseApp.getApps(context).isEmpty())
+        @Suppress("DEPRECATION")
+        val permissions = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PERMISSIONS).requestedPermissions.orEmpty()
+        assertTrue(Manifest.permission.POST_NOTIFICATIONS in permissions)
+        assertFalse(permissions.any { it.contains("EXACT_ALARM") || it.contains("FOREGROUND_SERVICE") ||
+            it.contains("FULL_SCREEN_INTENT") || it.contains("IGNORE_BATTERY_OPTIMIZATIONS") })
+        assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS))
         assertThrows(IllegalArgumentException::class.java) { LiveComposition.obtain(context) }
         assertEquals(0, FixtureProof.opened)
         val quiet = ReminderQuiet()
@@ -183,16 +192,15 @@ class PersonalFixtureJourneyTest {
             compose.onNodeWithTag("reminder-settings").performClick()
             compose.onNodeWithTag("reminder-status").assertTextEquals("Desactivados.")
             compose.onNodeWithTag("reminder-enable").performScrollTo().assertIsEnabled()
-            if (!reminders.permissionGranted()) {
-                compose.onNodeWithTag("reminder-enable").performClick()
-                permissionChoice(false)
-                compose.waitUntil(10_000) { reminders.state.value.blocked }
-                assertFalse(reminders.state.value.enabled)
-                assertFalse(reminders.permissionGranted())
-                compose.onNodeWithTag("reminder-enable").performScrollTo().performClick()
-                permissionChoice(true)
-            } else compose.onNodeWithTag("reminder-enable").performClick()
-            compose.waitUntil(10_000) { reminders.state.value.enabled }
+            assertFalse(reminders.permissionGranted())
+            compose.onNodeWithTag("reminder-enable").performClick()
+            permissionChoice(false)
+            compose.waitUntil(10_000) { reminders.state.value.blocked }
+            assertFalse(reminders.state.value.enabled)
+            assertFalse(reminders.permissionGranted())
+            compose.onNodeWithTag("reminder-enable").performScrollTo().performClick()
+            permissionChoice(true)
+            compose.waitUntil(15_000) { reminders.state.value.enabled && reminders.state.value.scheduled }
             compose.onNodeWithTag("reminder-status").assertTextEquals("Activados · Próximo aviso orientativo preparado.")
             assertEquals(expectedDue, ReminderStorage(context).read().plan?.due)
             assertNotNull(ReminderStorage(context).read().grant)
@@ -289,10 +297,21 @@ class PersonalFixtureJourneyTest {
         val zone = ZoneId.of("Europe/Madrid")
         val anchor = ReminderClock(Instant.parse("2026-12-26T11:00:00Z").toEpochMilli(), 100_000, 42, zone)
         val clock = AtomicReference(anchor)
+        val expireAfterReads = AtomicInteger(-1)
+        val readClock = {
+            val remaining = expireAfterReads.get()
+            if (remaining >= 0 && expireAfterReads.getAndDecrement() == 0) {
+                val old = clock.get()
+                clock.set(old.copy(wall = old.wall + 2 * 60 * 60 * 1000L + 1,
+                    elapsed = old.elapsed + 2 * 60 * 60 * 1000L + 1))
+            }
+            clock.get()
+        }
+        val defaultProbe = AtomicBoolean(false)
         val selected = AtomicReference<ReminderController>()
         val factory = object : WorkerFactory() {
             override fun createWorker(appContext: Context, workerClassName: String, workerParameters: WorkerParameters): ListenableWorker? =
-                if (workerClassName == LocalReminderWorker::class.java.name)
+                if (workerClassName == LocalReminderWorker::class.java.name && !defaultProbe.getAndSet(false))
                     LocalReminderWorker(appContext, workerParameters) { token -> selected.get().deliver(token) }
                 else null
         }
@@ -301,26 +320,46 @@ class PersonalFixtureJourneyTest {
         val work = WorkManager.getInstance(context)
         val driver = checkNotNull(WorkManagerTestInitHelper.getTestDriver(context))
         val owner = ClientIdentity("synthetic-personal-owner", PERSONAL_GOOGLE_KEY, 100)
-        val controller = ReminderController(context, clock::get, { work })
+        val controller = ReminderController(context, readClock, { work })
         selected.set(controller)
         controller.accepted(owner)
         val due = anchor.wall + 60_000
         val taskDue = TaskInstant(due / 1000, 0)
         controller.confirmed(owner, listOf(taskDue, taskDue))
         controller.finishEnable(checkNotNull(controller.beginEnable()), true)
-        assertTrue(controller.state.value.enabled)
+        awaitCondition("Exact WorkManager receipt was not verified") { controller.state.value.enabled && controller.state.value.scheduled }
         val storage = ReminderStorage(context)
         val initial = checkNotNull(storage.read().plan)
         assertEquals(due, initial.due)
         assertFalse(String(ReminderLedgerCodec.encode(storage.read()), Charsets.ISO_8859_1).contains(owner.uid))
         controller.confirmed(owner, listOf(taskDue))
         assertEquals(initial.token, storage.read().plan?.token)
-        val queued = work.getWorkInfosForUniqueWork(REMINDER_WORK).get(10, TimeUnit.SECONDS)
-            .single { it.state == WorkInfo.State.ENQUEUED }
+        fun activeExact(token: String): WorkInfo? =
+            work.getWorkInfosForUniqueWork(REMINDER_WORK).get(10, TimeUnit.SECONDS)
+                .singleOrNull { it.state == WorkInfo.State.ENQUEUED && REMINDER_TAG + token in it.tags }
+        val originalWork = checkNotNull(activeExact(initial.token))
+        // Simulate interruption after durable ledger commit with no active request.
+        work.cancelUniqueWork(REMINDER_WORK).result.get(10, TimeUnit.SECONDS)
+        assertEquals(initial.token, storage.read().plan?.token)
+        controller.refresh()
+        awaitCondition("Orphaned ledger was not repaired") {
+            controller.state.value.scheduled && activeExact(initial.token)?.id?.let { it != originalWork.id } == true
+        }
+        val repaired = checkNotNull(activeExact(initial.token))
+        val wrong = reminderToken()
+        val wrongWork = OneTimeWorkRequestBuilder<LocalReminderWorker>()
+            .setInputData(workDataOf(REMINDER_INPUT to wrong)).addTag(REMINDER_TAG + wrong)
+            .setInitialDelay(60_000, TimeUnit.MILLISECONDS).build()
+        work.enqueueUniqueWork(REMINDER_WORK, ExistingWorkPolicy.REPLACE, wrongWork).result.get(10, TimeUnit.SECONDS)
+        controller.confirmed(owner, listOf(taskDue))
+        awaitCondition("Wrong token scheduler state was not replaced") {
+            controller.state.value.scheduled && activeExact(initial.token)?.id?.let { it != repaired.id && it != wrongWork.id } == true
+        }
+        val queued = checkNotNull(activeExact(initial.token))
         // Reconstruct a cold local controller: no accepted lease or runtime lookup.
         // The fake clock advances the domain time; WorkManager's real TestDriver
         // permits the actual Worker dispatch independently of Android's real delay.
-        val cold = ReminderController(context, clock::get, { work })
+        val cold = ReminderController(context, readClock, { work })
         selected.set(cold)
         clock.set(anchor.copy(wall = due, elapsed = anchor.elapsed + 60_000))
         driver.setInitialDelayMet(queued.id)
@@ -336,31 +375,46 @@ class PersonalFixtureJourneyTest {
             assertEquals(context.getString(R.string.reminder_generic_public), note.publicVersion.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
             assertTrue(note.contentIntent.isImmutable)
             assertEquals(context.packageName, note.contentIntent.creatorPackage)
+            assertTrue(note.timeoutAfter in 1..(2 * 60 * 60 * 1000L))
             assertEquals(due, storage.read().consumedThrough)
             assertNull(storage.read().plan)
             instrumentation.uiAutomation.executeShellCommand("cmd statusbar expand-notifications").use { it.fileDescriptor }
             awaitCondition("Actual notification shade did not display Task0s") {
-                instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Task0s")?.isNotEmpty() == true
+                instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Task0s · Recordatorio")?.isNotEmpty() == true
             }
             systemCapture(context, "local-reminder-notification.png")
             instrumentation.uiAutomation.executeShellCommand("cmd statusbar collapse").close()
 
-            // A duplicate dispatch after consuming cannot create another notification.
-            manager.cancel(REMINDER_NOTIFICATION)
-            fun dispatch(token: String) {
+            // A duplicate dispatch while the exact grant remains enabled must not
+            // post a replacement. Then an explicit revocation removes the already
+            // posted notification before returning (reverse race ordering).
+            val originalPost = manager.activeNotifications.single { it.id == REMINDER_NOTIFICATION }.postTime
+            fun dispatch(token: String, expectNoPost: Boolean = true) {
                 val duplicate = OneTimeWorkRequestBuilder<LocalReminderWorker>()
                     .setInputData(workDataOf(REMINDER_INPUT to token)).build()
                 work.enqueue(duplicate).result.get(10, TimeUnit.SECONDS)
                 awaitCondition("Synthetic stale Worker did not finish") {
                     work.getWorkInfoById(duplicate.id).get(5, TimeUnit.SECONDS)?.state == WorkInfo.State.SUCCEEDED
                 }
-                assertFalse(manager.activeNotifications.any { it.id == REMINDER_NOTIFICATION })
+                if (expectNoPost) assertFalse(manager.activeNotifications.any { it.id == REMINDER_NOTIFICATION })
             }
+            dispatch(initial.token, expectNoPost = false)
+            assertEquals(originalPost, manager.activeNotifications.single { it.id == REMINDER_NOTIFICATION }.postTime)
+            cold.revoked(owner)
+            awaitCondition("Explicit revoke did not remove the posted notification") {
+                manager.activeNotifications.none { it.id == REMINDER_NOTIFICATION }
+            }
+            assertNull(storage.read().grant)
+            // Also exercise default reflective Worker construction through the real
+            // PersonalApplication controller; old token is revoked, no SDK opens.
+            defaultProbe.set(true)
             dispatch(initial.token)
+            assertFalse(defaultProbe.get())
             val next = owner.copy(lease = 101)
             cold.accepted(next)
             val later = TaskInstant(due / 1000 + 60, 0)
             cold.confirmed(next, listOf(later))
+            cold.finishEnable(checkNotNull(cold.beginEnable()), true)
             val staleToken = checkNotNull(storage.read().plan).token
             cold.invalidate(next)
             assertNull(storage.read().plan); assertNotNull(storage.read().grant)
@@ -370,8 +424,22 @@ class PersonalFixtureJourneyTest {
             val beforeLogout = checkNotNull(storage.read().plan).token
             cold.revoked(owner) // a stale old model cannot revoke a newer lease
             assertNotNull(storage.read().grant)
+            // Hold an about-to-deliver token immediately before the real controller
+            // lock. Revocation must win; releasing it cannot post.
+            val waiting = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val racing = Thread {
+                waiting.countDown()
+                if (release.await(5, TimeUnit.SECONDS)) cold.deliver(beforeLogout)
+            }
+            racing.start()
+            assertTrue(waiting.await(5, TimeUnit.SECONDS))
             cold.revoked(next)
+            release.countDown()
+            racing.join(5000)
+            assertFalse(racing.isAlive)
             assertNull(storage.read().grant)
+            assertFalse(manager.activeNotifications.any { it.id == REMINDER_NOTIFICATION })
             dispatch(beforeLogout)
             cold.accepted(next)
             cold.confirmed(next, listOf(later))
@@ -382,24 +450,46 @@ class PersonalFixtureJourneyTest {
             cold.accepted(next)
             cold.confirmed(next, listOf(later))
             cold.finishEnable(checkNotNull(cold.beginEnable()), true)
+            awaitCondition("Boot test plan was not durably queued") { cold.state.value.scheduled }
             val oldBootToken = checkNotNull(storage.read().plan).token
             clock.set(clock.get().copy(boot = 43))
-            val rebooted = ReminderController(context, clock::get, { work })
+            val rebooted = ReminderController(context, readClock, { work })
             selected.set(rebooted)
             assertNull(storage.read().plan); assertNotNull(storage.read().grant)
             dispatch(oldBootToken)
             rebooted.accepted(next)
             rebooted.confirmed(next, listOf(later))
+            awaitCondition("Final gate test plan was not durably queued") { rebooted.state.value.scheduled }
+            val currentPlan = checkNotNull(storage.read().plan)
+            val finalGate = ReminderController(context, readClock, { work })
+            selected.set(finalGate)
+            val old = clock.get()
+            clock.set(old.copy(wall = currentPlan.due, elapsed = old.elapsed + currentPlan.due - old.wall))
+            // With no in-memory projection, reads are refresh, pre-consume, final
+            // post check. Expire only at that exact final check after durable claim.
+            expireAfterReads.set(2)
+            dispatch(currentPlan.token)
+            assertEquals(currentPlan.due, storage.read().consumedThrough)
+            assertNull(storage.read().plan)
+            assertEquals(-1, expireAfterReads.get())
+            finalGate.accepted(next)
+            val future = TaskInstant(clock.get().wall / 1000 + 60, 0)
+            finalGate.confirmed(next, listOf(future))
             assertNotNull(storage.read().plan)
             manager.deleteNotificationChannel(REMINDER_CHANNEL)
-            rebooted.refresh()
+            finalGate.refresh()
             assertNull(storage.read().grant)
+            assertTrue(finalGate.state.value.canEnable) // exact projection retained; no automatic regrant
             assertFalse(manager.activeNotifications.any { it.id == REMINDER_NOTIFICATION })
+            finalGate.finishEnable(checkNotNull(finalGate.beginEnable()), true)
+            assertNotNull(storage.read().grant)
+            assertNotNull(storage.read().plan)
+            finalGate.disable()
             assertEquals(baseline, listOf(FixtureProof.opened, FixtureProof.chooserCalls, FixtureProof.taskFactories))
             assertTrue(FirebaseApp.getApps(context).isEmpty())
             val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
             File(evidence, "local-reminder-contract.json").writeText(
-                """{"actualWorker":true,"actualNotification":true,"coldLocalOnly":true,"secret":true,"immutableOpener":true,"durableConsume":true,"duplicateSuppressed":true,"staleReplan":true,"leaseRevoked":true,"latePermissionRejected":true,"syntheticBootChangeSuppressed":true,"channelRevoked":true,"firebaseUninitialized":true,"physicalTimingNotProven":true}""")
+                """{"actualWorker":true,"actualNotification":true,"syntheticDomainClock":true,"coldController":true,"defaultRevokedWorker":true,"permissionDenyAllow":true,"secret":true,"immutableOpener":true,"durableConsume":true,"duplicateSuppressed":true,"orphanRepaired":true,"wrongSchedulerTokenReplaced":true,"staleReplan":true,"leaseRevoked":true,"revocationRace":true,"latePermissionRejected":true,"syntheticBootChangeSuppressed":true,"finalClockFence":true,"channelRevoked":true,"channelExplicitRecovery":true,"firebaseUninitialized":true,"physicalTimingNotProven":true}""")
         } finally {
             instrumentation.uiAutomation.executeShellCommand("cmd statusbar collapse").close()
             selected.get().disable()
