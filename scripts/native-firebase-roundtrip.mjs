@@ -147,14 +147,18 @@ try {
         '-p', 'android', '--no-daemon', ':firebaseSandbox:connectedDebugAndroidTest',
         '-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true',
     ], { stdio: 'inherit', timeout: 600000, env: { ...process.env, JAVA_HOME: process.env.TASKIFY_GRADLE_JAVA_HOME } });
-    assert.equal(result.status, 0, 'Actual Android Firebase UI/integration suite failed');
-    for (const screenshot of ['firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png', 'firebase-native-feedback.png']) {
+    const nativePassed = result.status === 0;
+    if (!nativePassed) console.log('Collecting available synthetic screenshots from failed suite; no passing receipt will be written.');
+    for (const nativeEvidence of ['firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png', 'firebase-native-feedback.png', 'firebase-native-home-density.json']) {
         const pull = spawnSync('adb', [
-            'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/' + screenshot,
-            path.join(root, evidence, screenshot),
+            'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/' + nativeEvidence,
+            path.join(root, evidence, nativeEvidence),
         ], { stdio: 'inherit', timeout: 30000 });
-        assert.equal(pull.status, 0, 'Missing actual emulator screenshot: ' + screenshot);
+        if (nativePassed) assert.equal(pull.status, 0, 'Missing actual emulator evidence: ' + nativeEvidence);
     }
+    assert.equal(result.status, 0, 'Actual Android Firebase UI/integration suite failed');
+    const nativeHomeVisibleRows = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-native-home-density.json'), 'utf8')).fullyVisibleRows;
+    assert.ok(Number.isInteger(nativeHomeVisibleRows) && nativeHomeVisibleRows >= 4 && nativeHomeVisibleRows <= 200, 'Actual home density must satisfy the API36 viewport gate');
     assert.notDeepEqual(await fs.readFile(path.join(evidence, 'firebase-native-journey.png')),
         await fs.readFile(path.join(evidence, 'firebase-native-entry.png')), 'Entry screenshot must be a different rendered frame');
     assert.notDeepEqual(await fs.readFile(path.join(evidence, 'firebase-native-editor.png')),
@@ -246,7 +250,7 @@ try {
     assert.equal(applySnapshotChanges(owned.tasks, foreignChanges, owners.A).tasks.length, owned.tasks.length);
     const receipt = {
         status: 'passed', project, production: false, googleSignIn: false, physicalAndroid: false,
-        androidRuntimeApi: 36, taskCount: roundtrip.records.length, nativeWebSdkRoundTrip: true,
+        androidRuntimeApi: 36, taskCount: roundtrip.records.length, nativeWebSdkRoundTrip: true, nativeHomeVisibleRows,
         realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true,
         historyReadOnly30DayWindow: true, historyConfirmedLiveUpdate: true, historyFixtureCount: roundtrip.recentFixtureIds.length,
         unicodeLiteralTaskSearch: true, historyForeignReadDenied: true,

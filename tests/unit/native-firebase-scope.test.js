@@ -36,7 +36,9 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(screen, /FloatingActionButton\(/);
     assert.match(screen, /ModalBottomSheet\(/);
     assert.match(screen, /feedback.lease == state.sessionLease/);
-    assert.match(screen, /consumedFeedback = feedback.operationId/);
+    assert.match(screen, /consumedFeedback = displayedFeedback.operationId/);
+    assert.match(screen, /displayedFeedback == feedback && displayedFeedback.lease == state.sessionLease/);
+    assert.match(coreVm, /fun retireFeedback\(lease: Long, operationId: Long\)/);
     assert.doesNotMatch(screen, /FirebaseApp|FirebaseAuth|CredentialManager|EmulatorBackend|android.permission.INTERNET/);
     const candidate = await read('android/taskify/build.gradle.kts');
     assert.match(candidate, /applicationId = "es.codeoverdose.taskify"/);

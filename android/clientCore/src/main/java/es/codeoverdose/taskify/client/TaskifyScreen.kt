@@ -120,12 +120,18 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
     var consumedFeedback by rememberSaveable { mutableLongStateOf(0L) }
     var visibleFeedback by remember { mutableStateOf<TaskFeedback?>(null) }
 
+    fun retireShownFeedback() {
+        val shown = visibleFeedback ?: model.state.value.feedback
+        visibleFeedback = null
+        if (shown != null && shown.operationId <= consumedFeedback) model.retireFeedback(shown.lease, shown.operationId)
+    }
+
     fun closeEditor() {
         dismissIme(); model.clearEditorValidation()
         editorOpen = false; submitted = false; editId = null; draft = ""; date = ""; originalDate = ""; originalText = ""
     }
     fun openEditor(task: TaskRecord? = null) {
-        dismissIme(); model.clearEditorValidation(); visibleFeedback = null
+        dismissIme(); model.clearEditorValidation(); retireShownFeedback()
         editId = task?.id; draft = task?.text.orEmpty(); date = task?.let(::dateText).orEmpty()
         originalDate = date; originalText = draft; submitted = false; editorOpen = true
     }
@@ -150,12 +156,13 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
     val feedback = state.feedback
     val eligibleFeedback = !editorOpen && state.confirmed && !state.tasksStale && state.error == null && !state.saving
     LaunchedEffect(feedback?.operationId, eligibleFeedback) {
-        if (!eligibleFeedback || feedback == null) visibleFeedback = null
-        if (eligibleFeedback && feedback != null && feedback.lease == state.sessionLease && feedback.operationId > consumedFeedback) {
-            // Consume only when the actual confirmed-current presentation is eligible. The
-            // displayed strip is ephemeral; its saveable receipt prevents recreation/replay.
-            consumedFeedback = feedback.operationId
-            visibleFeedback = feedback
+        if (!eligibleFeedback || feedback == null) {
+            // Do not retire an undisplayed ACK during transient stale metadata. A displayed,
+            // consumed receipt has already served its purpose and must not create later alerts.
+            retireShownFeedback()
+        } else if (feedback.lease == state.sessionLease) {
+            if (feedback.operationId > consumedFeedback) visibleFeedback = feedback
+            else if (visibleFeedback != feedback) model.retireFeedback(feedback.lease, feedback.operationId)
         }
     }
     LaunchedEffect(state.error) {
@@ -202,7 +209,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                         val searchLabel = stringResource(R.string.search)
                         IconButton(
                             onClick = {
-                                visibleFeedback = null
+                                retireShownFeedback()
                                 if (search.isNotEmpty()) searchExpanded = true else searchExpanded = !searchExpanded
                                 if (!searchExpanded) dismissIme()
                                 else { focusSearch = true; scope.launch { listState.scrollToItem(0) } }
@@ -212,7 +219,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                         ) { TaskGlyph(Glyph.SEARCH, if (search.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
                         Box {
                             val accountLabel = stringResource(R.string.account_menu)
-                            IconButton(onClick = { dismissIme(); visibleFeedback = null; accountMenu = true }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            IconButton(onClick = { dismissIme(); retireShownFeedback(); accountMenu = true }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 .testTag("account-menu").semantics { contentDescription = accountLabel }) {
                                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(34.dp)) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -233,7 +240,12 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                 },
             )
             val displayedFeedback = visibleFeedback
-            if (eligibleFeedback && displayedFeedback != null) {
+            if (eligibleFeedback && displayedFeedback != null && displayedFeedback == feedback && displayedFeedback.lease == state.sessionLease) {
+                // Only an applied eligible strip consumes the receipt, not an effect that merely
+                // scheduled a presentation before another stale/current-state transition.
+                SideEffect {
+                    if (consumedFeedback < displayedFeedback.operationId) consumedFeedback = displayedFeedback.operationId
+                }
                 Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).testTag("personality-feedback")
                     .semantics { liveRegion = LiveRegionMode.Polite }, shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primaryContainer) {
@@ -241,7 +253,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                         Text(stringResource(displayedFeedback.kind.message), Modifier.weight(1f).padding(vertical = 6.dp),
                             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
                         val dismiss = stringResource(R.string.dismiss_feedback)
-                        IconButton(onClick = { visibleFeedback = null }, modifier = Modifier.semantics { contentDescription = dismiss }) {
+                        IconButton(onClick = { retireShownFeedback() }, modifier = Modifier.semantics { contentDescription = dismiss }) {
                             TaskGlyph(Glyph.CLOSE, MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                     }
@@ -321,7 +333,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                 item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         for ((name, label) in listOf("pending" to R.string.pending, "completed" to R.string.completed, "history" to R.string.history)) {
-                            FilterChip(selected = tab == name, onClick = { dismissIme(); visibleFeedback = null; tab = name; scope.launch { listState.scrollToItem(0) } },
+                            FilterChip(selected = tab == name, onClick = { dismissIme(); retireShownFeedback(); tab = name; scope.launch { listState.scrollToItem(0) } },
                                 label = { Text(stringResource(label), style = MaterialTheme.typography.labelMedium, maxLines = 2) },
                                 enabled = !state.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(name))
                         }
@@ -336,14 +348,14 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                             focusSearch = false
                         }
                     }
-                    OutlinedTextField(search, { search = it; visibleFeedback = null }, label = { Text(stringResource(R.string.search)) },
+                    OutlinedTextField(search, { search = it; retireShownFeedback() }, label = { Text(stringResource(R.string.search)) },
                         modifier = Modifier.fillMaxWidth().focusRequester(searchRequester).testTag("search"), singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { dismissIme() }),
                         trailingIcon = {
                             if (search.isNotEmpty()) {
                                 val clear = stringResource(R.string.clear_search)
-                                IconButton(onClick = { search = ""; searchExpanded = false; focusSearch = false; visibleFeedback = null; dismissIme() },
+                                IconButton(onClick = { search = ""; searchExpanded = false; focusSearch = false; retireShownFeedback(); dismissIme() },
                                     modifier = Modifier.testTag("clear-search").semantics { contentDescription = clear }) { TaskGlyph(Glyph.CLOSE) }
                             }
                         })
@@ -352,7 +364,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.history_window), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            TextButton(onClick = { visibleFeedback = null; model.openHistory() }, enabled = !state.historyLoading, modifier = Modifier.heightIn(min = 48.dp).testTag("history-retry")) {
+                            TextButton(onClick = { retireShownFeedback(); model.openHistory() }, enabled = !state.historyLoading, modifier = Modifier.heightIn(min = 48.dp).testTag("history-retry")) {
                                 Text(stringResource(R.string.refresh))
                             }
                         }
@@ -413,7 +425,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                         ) {
                             Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 val label = stringResource(if (task.completed) R.string.reopen_task else R.string.complete_task, task.text)
-                                Checkbox(task.completed, { dismissIme(); visibleFeedback = null; model.setCompleted(task.id, it) }, enabled = enabled,
+                                Checkbox(task.completed, { dismissIme(); retireShownFeedback(); model.setCompleted(task.id, it) }, enabled = enabled,
                                     modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = label })
                                 val editAction = stringResource(R.string.edit)
                                 Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, onClickLabel = editAction, onClick = { openEditor(task) })
@@ -427,7 +439,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                                     val menuLabel = stringResource(R.string.task_actions, task.text)
                                     IconButton(
                                         onClick = {
-                                            dismissIme(); visibleFeedback = null; menuOrder = state.tasks; menuIds = displayedIds; menuSearch = search; menuIndex = index; menuOpen = true
+                                            dismissIme(); retireShownFeedback(); menuOrder = state.tasks; menuIds = displayedIds; menuSearch = search; menuIndex = index; menuOpen = true
                                         },
                                         enabled = enabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("task-menu-" + task.id)
                                             .semantics { contentDescription = menuLabel },
@@ -484,38 +496,52 @@ private fun TaskEditor(
 ) {
     // A dirty draft can only be discarded through its explicit Cancel button, not the scrim or swipe.
     val blocked by rememberUpdatedState(blockDismiss || dirty)
+    var explicitDismiss by remember { mutableStateOf(false) }
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
-        confirmValueChange = { it != SheetValue.Hidden || !blocked })
+        confirmValueChange = { it != SheetValue.Hidden || explicitDismiss || !blocked })
     ModalBottomSheet(onDismissRequest = { if (!blockDismiss && !dirty) onDismiss() }, sheetState = sheetState, sheetGesturesEnabled = !blockDismiss && !dirty,
         containerColor = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
         val focus = LocalFocusManager.current
         val keyboard = LocalSoftwareKeyboardController.current
         val requester = remember { FocusRequester() }
+        val closeScope = rememberCoroutineScope()
         fun hideKeyboard() { focus.clearFocus(); keyboard?.hide() }
         LaunchedEffect(Unit) {
             snapshotFlow { sheetState.currentValue }.first { it == SheetValue.Expanded }
-            if (enabled) { requester.requestFocus(); keyboard?.show() }
+            if (enabled && !explicitDismiss) { requester.requestFocus(); keyboard?.show() }
         }
         val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp)
             .testTag("editor-sheet"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (imeVisible) Spacer(Modifier.height(1.dp).testTag("editor-ime-visible"))
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+            Row(Modifier.fillMaxWidth().then(if (imeVisible) Modifier.testTag("editor-ime-visible") else Modifier),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(stringResource(if (editing) R.string.edit_label else R.string.draft_label), Modifier.weight(1f).semantics { heading() },
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 val cancel = stringResource(R.string.cancel)
-                IconButton(onClick = { hideKeyboard(); onDismiss() }, enabled = !blockDismiss,
+                IconButton(onClick = {
+                    if (!blockDismiss && !explicitDismiss) {
+                        explicitDismiss = true
+                        hideKeyboard()
+                        closeScope.launch {
+                            // Dismiss the actual modal/IME before returning control to the home.
+                            // Rotation during this animation retains the saved, unsent draft.
+                            sheetState.hide()
+                            hideKeyboard()
+                            onDismiss()
+                        }
+                    }
+                }, enabled = !blockDismiss && !explicitDismiss,
                     modifier = Modifier.testTag("cancel-editor").semantics { contentDescription = cancel }) { TaskGlyph(Glyph.CLOSE) }
             }
             OutlinedTextField(draft, onDraft, label = { Text(stringResource(R.string.editor_task_label)) }, modifier = Modifier.fillMaxWidth().focusRequester(requester).testTag("draft"),
-                enabled = !blockDismiss && !state.loading, isError = state.error == R.string.validation_error, minLines = 1, maxLines = 4)
+                enabled = !blockDismiss && !explicitDismiss && !state.loading, isError = state.error == R.string.validation_error, minLines = 1, maxLines = 4)
             OutlinedTextField(date, onDate, label = { Text(stringResource(R.string.date_label)) }, modifier = Modifier.fillMaxWidth().testTag("date"),
-                enabled = !blockDismiss && !state.loading, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                enabled = !blockDismiss && !explicitDismiss && !state.loading, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { hideKeyboard() }),
                 trailingIcon = {
                     if (date.isNotBlank()) {
                         val clear = stringResource(R.string.clear_date)
-                        IconButton(onClick = { onDate("") }, enabled = !blockDismiss, modifier = Modifier.testTag("clear-date").semantics { contentDescription = clear }) {
+                        IconButton(onClick = { onDate("") }, enabled = !blockDismiss && !explicitDismiss, modifier = Modifier.testTag("clear-date").semantics { contentDescription = clear }) {
                             TaskGlyph(Glyph.CLOSE)
                         }
                     }
@@ -528,7 +554,7 @@ private fun TaskEditor(
             if (state.tasksStale) Text(stringResource(R.string.tasks_stale), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("editor-stale").semantics { liveRegion = LiveRegionMode.Polite })
             if (state.saving || state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Button(onClick = { hideKeyboard(); onSave() }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save")) {
+            Button(onClick = { hideKeyboard(); onSave() }, enabled = enabled && !explicitDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save")) {
                 Text(stringResource(if (editing) R.string.save_edit else R.string.add))
             }
         }

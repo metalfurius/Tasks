@@ -328,7 +328,9 @@ statistics. An event is bound to the accepted lease and unique operation ID afte
 server read-back matches the requested result; a saveable presentation receipt consumes it before
 showing a compact dismissible feedback strip. A transient stale snapshot hides that receipt; a
 fresh confirmed snapshot must still match the exact intent before any first presentation. The
-strip does not reappear on recreation, and superseded/unverified status scrolls into view. An SDK-acknowledged but superseded result consumes the submitted draft to
+strip consumes its receipt only after an eligible composition is applied; recreation, dismissal
+or subsequent interactions retire only that exact displayed lease/operation and cannot generate
+a stale alert about it later. Superseded/unverified status scrolls into view. An SDK-acknowledged but superseded result consumes the submitted draft to
 avoid replay, displays the current server list with explicit neutral status and does not claim a
 current confirmation. Recovery retains the same intent verifier; a create whose generated ID was
 not returned before deadline is honestly unverified, never an invented confirmation. Old/uncertain/
@@ -339,7 +341,10 @@ connection.
 
 Acceptance is the real API36 Home with at least four fully visible, unclipped ordinary rows above
 the FAB without scrolling, editor with actual keyboard/focus and retained unsent draft, history,
-reorder and distinct actual screenshots. Existing real SDK/Auth/Firestore/Web SDK journeys remain
+reorder and distinct actual screenshots. The real test records the measured number of complete
+rows, checks contextual controls are enabled and unobstructed by the FAB before touch input, and
+exercises the title shortcut. Partial synthetic screenshots are collected on a failed run for
+diagnosis without writing a passing receipt or weakening any gate. Existing real SDK/Auth/Firestore/Web SDK journeys remain
 and use the new controls; the offline/recreate sheet blocks save, preserves the draft and resumes
 only after confirmed connection. Candidate is still unconfigured; AN-01 and all web runtime assets
 remain isolated.

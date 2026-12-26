@@ -302,6 +302,18 @@ class TaskifyViewModel(
     fun clearEditorValidation() {
         if (mutableState.value.error == R.string.validation_error) mutableState.value = mutableState.value.copy(error = null)
     }
+
+    /** Retire only a receipt actually presented/dismissed by its still-accepted model lease. */
+    fun retireFeedback(lease: Long, operationId: Long) {
+        val ticket = gate.current() ?: return
+        val clients = backend ?: return
+        val before = mutableState.value
+        val receipt = before.feedback ?: return
+        if (ticket.lease != lease || before.sessionLease != lease || receipt.lease != lease ||
+            receipt.operationId != operationId || !gate.accepts(ticket, clients.session.current())) return
+        if (feedbackVerification?.operationId == operationId) feedbackVerification = null
+        mutableState.value = before.copy(feedback = null, confirmed = false)
+    }
     private fun invalid() {
         mutableState.value = mutableState.value.copy(error = R.string.validation_error, confirmed = false, feedback = null)
     }

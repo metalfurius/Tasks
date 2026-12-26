@@ -49,9 +49,40 @@ class FirebaseJourneyTest {
             compose.onAllNodes(hasTestTag("add-task") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
     }
     private fun openTaskMenu(id: String) {
-        scroll(hasTestTag("task-menu-" + id))
-        compose.onNodeWithTag("task-menu-" + id).performClick()
-        waitFor(hasTestTag("edit-" + id))
+        val tag = "task-menu-" + id
+        scroll(hasTestTag(tag))
+        // A semantic node may be visible yet sit behind the floating button. Verify actual
+        // unobstructed geometry and enabled state before a real pointer click.
+        compose.waitUntil(20000) {
+            try {
+                val menu = compose.onNodeWithTag(tag)
+                val node = menu.fetchSemanticsNode()
+                val rect = node.boundsInRoot
+                val fab = compose.onAllNodesWithTag("add-task").fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+                val covered = fab != null && rect.left < fab.right && rect.right > fab.left && rect.top < fab.bottom && rect.bottom > fab.top
+                if (covered) {
+                    compose.onNodeWithTag("firebase-list").performTouchInput {
+                        swipeUp(startY = height * 0.72f, endY = height * 0.42f)
+                    }
+                    false
+                } else {
+                    menu.assertIsDisplayed().assertIsEnabled()
+                    rect.height >= node.size.height - 1f && rect.width >= node.size.width - 1f
+                }
+            } catch (_: AssertionError) {
+                try { scroll(hasTestTag(tag)) } catch (_: AssertionError) { }
+                false
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(tag).performTouchInput { click() }
+        try {
+            waitFor(hasTestTag("edit-" + id))
+            compose.onNodeWithTag("edit-" + id).assertIsDisplayed()
+        } catch (failure: Throwable) {
+            runCatching { compose.onRoot(useUnmergedTree = true).printToLog("TaskifyMenuFailure") }
+            throw failure
+        }
     }
     private fun closeMenu() {
         InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
@@ -181,12 +212,21 @@ class FirebaseJourneyTest {
             type("draft", "")
             click("cancel-editor")
             ready()
+            waitImeHidden(scenario)
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             val created = list().single { it.getString("text") == title }
             assertNull(created.get("dueDate"))
             assertNotNull(created.getTimestamp("timestamp"))
             val originalTime = created.getTimestamp("timestamp")
             val id = created.id
-            click("edit-" + id)
+            // Both actions on the newly created row are usable: its real menu is unobstructed,
+            // and its large title target opens the same editor without going through that menu.
+            openTaskMenu(id)
+            compose.onNodeWithTag("delete-" + id).assertIsDisplayed()
+            closeMenu()
+            scroll(hasText(title))
+            compose.onNodeWithText(title).assertIsDisplayed().performTouchInput { click() }
+            waitFor(hasTestTag("draft"))
             type("draft", "Android editado y sincronizado")
             click("save")
             compose.waitUntil(20000) { list().single { it.id == id }.getString("text") == "Android editado y sincronizado" }
@@ -261,6 +301,7 @@ class FirebaseJourneyTest {
                 }
             }
             assertTrue("Home must display at least four complete task rows above the FAB; got " + fullyVisible, fullyVisible >= 4)
+            File(evidence, "firebase-native-home-density.json").writeText("{\"fullyVisibleRows\":" + fullyVisible + "}")
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             capture("firebase-native-entry.png")
             click("add-task")
