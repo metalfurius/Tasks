@@ -152,6 +152,12 @@ class FirebaseJourneyTest {
             }
             tag in setOf("add-task", "toggle-search", "account-menu", "confirm-delete", "history", "pending", "completed") -> waitFor(hasTestTag(tag))
             tag in setOf("date-next", "cancel-date-picker", "cancel-time-picker", "toggle-time-input", "apply-date", "time-back", "appearance-settings") -> waitFor(hasTestTag(tag))
+            tag == "order-mode" -> {
+                // Wide header places this outside the list; compact layout
+                // keeps it in the scrollable status row.
+                if (compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) scroll(hasTestTag(tag))
+                compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
+            }
             tag in setOf("save", "cancel-editor", "editor-retry", "date", "clear-date") -> {
                 waitFor(hasTestTag(tag))
                 compose.onNodeWithTag(tag).performScrollTo()

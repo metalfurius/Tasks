@@ -128,7 +128,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(motionTest, /headerAndCheckboxSnapBothDirections/);
     assert.match(screen, /gravityBackdrop\(theme\)/);
     assert.match(screen, /contentColor = MaterialTheme.colorScheme.onSurface/);
-    assert.match(screen, /topAppBarColors\(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent\)/);
+    assert.match(screen, /windowInsetsPadding\(WindowInsets.safeDrawing.only\(WindowInsetsSides.Top \+ WindowInsetsSides.Horizontal\)\)/);
     assert.match(screen, /GravityCompletion\(task.completed/);
     assert.match(motionTest, /backgroundPixel\("gravity-header-region", 0.5f, 0.15f\)/);
     assert.match(motionTest, /uncheckedOutline\(nextTheme.gravityPalette\(\).secondaryInk.toInt\(\)\)/);
@@ -213,8 +213,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(personal, /!enableTemplate \|\| it.buildType != "release"/);
     assert.match(personal, /isDebuggable = false/);
     assert.match(personal, /signingConfig = null/);
-    assert.match(personal, /versionCode = if \(upgradeProbe == "6"\) 6 else 5/);
-    assert.match(personal, /upgradeProbe == "6" &&[\s\S]*?GITHUB_ACTIONS"\).orNull == "true"/);
+    assert.match(personal, /versionCode = if \(upgradeProbe == "7"\) 7 else 6/);
+    assert.match(personal, /upgradeProbe == "7" &&[\s\S]*?GITHUB_ACTIONS"\).orNull == "true"/);
     assert.match(personal, /withFlavor\("connection" to "fixture"\)\)[\s\S]*?if \(it.buildType != "debug"\) it.enable = false/);
     assert.match(personal, /implementation\(project\(":googleIdentity"\)\)/);
     assert.match(personal, /implementation\(project\(":firebaseClient"\)\)/);
@@ -401,8 +401,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(templateProbe, /airplane-mode enable/);
     assert.match(templateProbe, /--v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true/);
     assert.match(templateProbe, /:taskifyPersonal:assemblePersonalRelease/);
-    assert.match(templateProbe, /-PtaskifyPersonalTemplateUpgradeProbe=6/);
-    assert.match(templateProbe, /adb install -r "\$work\/v6-signed.apk"/);
+    assert.match(templateProbe, /-PtaskifyPersonalTemplateUpgradeProbe=7/);
+    assert.match(templateProbe, /adb install -r "\$work\/v7-signed.apk"/);
     assert.match(templateProbe, /test "\$\(first_install\)" = "\$initial"/);
     assert.match(workflow, /:taskifyPersonal:tasks -PtaskifyPersonalEnable=true/);
     assert.match(personal, /androidx.work:work-runtime-ktx:2.12.0/);

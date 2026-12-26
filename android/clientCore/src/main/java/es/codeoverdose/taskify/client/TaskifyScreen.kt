@@ -337,45 +337,51 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     val windowWidthPx = LocalWindowInfo.current.containerSize.width
     val windowWidth = with(LocalDensity.current) { windowWidthPx.toDp() }
     val expandedHeader = fontScale >= 1.3f || windowWidth < 360.dp
+    val inlineOrder = !expandedHeader && state.uid != null
+    val canOrder = state.loaded && tab == "pending" && search.isBlank() && currentProjection && shownTasks.size > 1
+    val orderButton: @Composable () -> Unit = {
+        TextButton(onClick = { dismissIme(); retireShownFeedback(); orderMode = !orderMode; scope.launch { listState.scrollToItem(0) } },
+            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("order-mode"),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+            Text(stringResource(if (orderMode) R.string.gravity_order_done else R.string.gravity_order),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Normal)
+        }
+    }
+    val disclosure: @Composable () -> Unit = {
+        Text(when {
+                profile == ClientProfile.PERSONAL_CONFIGURATION_INVALID -> stringResource(R.string.personal_invalid_badge)
+                profile.fixture -> stringResource(R.string.personal_fixture_badge)
+                profile.personal && state.uid == null -> stringResource(R.string.personal_ready_badge)
+                profile.personal -> stringResource(R.string.personal_account_badge)
+                !profile.configured -> stringResource(R.string.candidate_subtitle)
+                state.uid == null -> stringResource(R.string.subtitle)
+                else -> stringResource(R.string.account_badge, state.account ?: "?")
+            },
+            modifier = Modifier.testTag(if (state.uid != null) "account" else "profile-badge"),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.labelSmall.copy(lineHeight = 14.sp, letterSpacing = 0.15.sp))
+    }
     Scaffold(
         modifier = Modifier.fillMaxSize().gravityBackdrop(theme).testTag("visual-theme-" + theme.id),
         containerColor = Color.Transparent,
         contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
-          // M3 TopAppBar otherwise tweens its container when the palette changes,
-          // briefly placing new-theme text on the previous theme's background.
-          Column {
-            TopAppBar(
-                modifier = Modifier.testTag("gravity-header-region"),
-                expandedHeight = maxOf(64.dp, ((if (expandedHeader) 82 else 58) * fontScale).dp),
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      Column(Modifier.weight(1f)) {
+            // Content-measured transparent header: no fixed oversized app bar,
+            // uninformative spacer, or cross-theme color transition. The full
+            // disclosure can wrap; always preserve the real 48dp actions.
+            Column(Modifier.fillMaxWidth().testTag("gravity-header-region")
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))) {
+                Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(start = 14.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
                         Text(buildAnnotatedString {
                             append("Task")
                             withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) { append("0s") }
-                        }, fontSize = if (expandedHeader) 28.sp else 32.sp,
-                            lineHeight = if (expandedHeader) 34.sp else 38.sp, letterSpacing = (-1.1).sp,
+                        }, fontSize = 28.sp, lineHeight = 32.sp, letterSpacing = (-0.8).sp,
                             fontWeight = FontWeight.Bold, modifier = Modifier.testTag("app-header").semantics { heading() }, maxLines = 1)
-                        Text(
-                            when {
-                                profile == ClientProfile.PERSONAL_CONFIGURATION_INVALID -> stringResource(R.string.personal_invalid_badge)
-                                profile.fixture -> stringResource(R.string.personal_fixture_badge)
-                                profile.personal && state.uid == null -> stringResource(R.string.personal_ready_badge)
-                                profile.personal -> stringResource(R.string.personal_account_badge)
-                                !profile.configured -> stringResource(R.string.candidate_subtitle)
-                                state.uid == null -> stringResource(R.string.subtitle)
-                                else -> stringResource(R.string.account_badge, state.account ?: "?")
-                            },
-                            modifier = Modifier.testTag(if (state.uid != null) "account" else "profile-badge"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
-                            maxLines = if (expandedHeader) 3 else 1, overflow = TextOverflow.Ellipsis,
-                        )
-                      }
+                        if (!expandedHeader) disclosure()
                     }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
-                actions = {
+                    if (inlineOrder && canOrder) orderButton()
                     if (state.uid != null) {
                         val searchLabel = stringResource(R.string.search)
                         IconButton(
@@ -425,10 +431,9 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             }
                         }
                     }
-                },
-            )
-
-          }
+                }
+                if (expandedHeader) Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 2.dp)) { disclosure() }
+            }
         },
         bottomBar = {
             if (state.uid != null) Column {
@@ -676,13 +681,9 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                         Modifier.testTag("gravity-overdue-count"), style = MaterialTheme.typography.labelSmall,
                                         color = Color(theme.palette.due))
                             }
-                            if (tab == "pending" && search.isBlank() && currentProjection && shown.size > 1) {
-                                TextButton(onClick = { dismissIme(); retireShownFeedback(); orderMode = !orderMode; scope.launch { listState.scrollToItem(0) } },
-                                    modifier = Modifier.heightIn(min = 48.dp).testTag("order-mode")) {
-                                    Text(stringResource(if (orderMode) R.string.gravity_order_done else R.string.gravity_order),
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Normal)
-                                }
-                            }
+                            // At compact width / enlarged text the order
+                            // control retains its separate full-size target here.
+                            if (!inlineOrder && canOrder) orderButton()
                         }
                         if (orderView) Text(stringResource(R.string.gravity_order_detail), Modifier.testTag("order-hint"),
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

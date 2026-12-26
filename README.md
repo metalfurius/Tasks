@@ -294,3 +294,11 @@ client UI, plus the separate Firebase/WebSDK contract suite. Four appearances,
 haptics and local reminder gates remain required. Review the actual screenshots
 against the chosen E reference before private publication; passing CI alone is not
 visual acceptance. [Native fidelity contract and evidence](android/README.md#an-04c--selected-gravity-e-composition).
+
+### AN-04d — Compact Gravity header
+
+The owner approved the calm E composition but requested a smaller upper bar.
+A measured, inset-aware header and inline full-size order action reclaim task
+space; enlarged/narrow layouts wrap the complete profile disclosure and retain
+the separate accessible order control. The hero, timeline, palettes, personality,
+dock and task behavior remain unchanged.

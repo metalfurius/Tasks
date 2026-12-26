@@ -901,3 +901,20 @@ The public unsigned/unconfigured personal template compiles versionCode 5,
 versionName 0.8-gravity; the separate throwaway-signed synthetic upgrade compiles
 version 6. Stable private signing/configuration remain outside public CI and this
 cut. No desktop runtime files, Firebase rules or provider settings change.
+
+### AN-04d — Compact header, same calm Gravity
+
+The header is content-measured rather than multiplying a fixed toolbar height
+by font scale. In normal width, the existing Ordenar/Listo action joins the
+28sp wordmark and search/account controls, each retaining at least 48dp input
+bounds, and the real task count no longer needs an extra button-height row.
+The complete account label wraps naturally; narrow or enlarged layouts reserve a
+separate full-size order control. The E fixture records its measured upper-area
+height and compares actual before/after screenshots, while preserving six fully
+visible tasks and all 320dp/150% accessibility tests. Nothing else in the
+approved calm design, task behavior or notification system changes.
+
+This personal template compiles versionCode 6, versionName 0.9-gravity; the
+isolated CI-only synthetic upgrade compiles version 7. The prior version 5
+remains a historical validated unsigned template. As before, actual physical
+installation, Google consent and notification timing are not proven by fixtures.
