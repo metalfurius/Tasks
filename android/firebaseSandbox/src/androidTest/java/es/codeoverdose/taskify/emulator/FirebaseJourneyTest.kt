@@ -272,8 +272,17 @@ class FirebaseJourneyTest {
             type("search", "Android round trip retained")
             compose.onNodeWithTag("search").performImeAction()
             waitImeHidden(scenario)
-            scroll(hasText("Android round trip retained"))
-            compose.onNodeWithText("Android round trip retained").assertIsDisplayed()
+            assertEquals("Android round trip retained",
+                compose.onNodeWithTag("search").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            val retained = list().single { it.getString("text") == "Android round trip retained" }
+            assertEquals(clients.auth.currentUser?.uid, retained.getString("userId"))
+            val retainedTag = "task-" + retained.id
+            // The search query intentionally equals the title. Target its persisted task row,
+            // not the other matching editable-text node in the active search field.
+            scroll(hasTestTag(retainedTag))
+            compose.onNodeWithTag(retainedTag).assertIsDisplayed()
+            compose.onNode(hasText("Android round trip retained") and (hasTestTag(retainedTag) or hasAnyAncestor(hasTestTag(retainedTag))),
+                useUnmergedTree = true).assertIsDisplayed()
             val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
             fun capture(name: String) {
                 val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())

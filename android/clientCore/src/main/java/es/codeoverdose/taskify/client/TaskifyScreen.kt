@@ -311,7 +311,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                 }
             }
 
-            if (state.error != null || state.loading || state.saving || state.tasksStale || state.confirmed) item {
+            if (state.error != null || state.loading || state.saving || state.tasksStale || (state.confirmed && state.feedback == null)) item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     state.error?.let { error ->
                         Text(stringResource(error), Modifier.testTag("error").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
@@ -326,7 +326,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                     }
                     if (state.tasksStale) Text(stringResource(R.string.tasks_stale), Modifier.testTag("tasks-stale").semantics { liveRegion = LiveRegionMode.Polite },
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (state.confirmed && !state.saving && !state.tasksStale) Text(stringResource(R.string.confirmed), Modifier.testTag("confirmed"), style = MaterialTheme.typography.labelSmall)
+                    if (state.confirmed && state.feedback == null && !state.saving && !state.tasksStale) Text(stringResource(R.string.confirmed), Modifier.testTag("confirmed"), style = MaterialTheme.typography.labelSmall)
                 }
             }
             if (state.uid != null) {
