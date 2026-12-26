@@ -1,13 +1,13 @@
 <resources>
     <string name="app_name">Taskify · Emulador</string>
     <string name="title">Taskify</string>
-    <string name="subtitle">PRUEBA FIREBASE LOCAL · NO ES GOOGLE</string>
+    <string name="subtitle">EMULADOR · SIN CUENTA REAL</string>
     <string name="disclaimer">Solo cuentas y tareas sintéticas de los emuladores locales. Sin conexión a tu cuenta real ni a la web publicada.</string>
     <string name="account_a">Cuenta de prueba A</string>
     <string name="account_b">Cuenta de prueba B</string>
     <string name="signed_out">Sin sesión de prueba</string>
     <string name="signed_in">Sesión de prueba %1$s</string>
-    <string name="sign_out">Cerrar sesión de prueba</string>
+    <string name="sign_out">Salir</string>
     <string name="draft_label">Nueva tarea</string>
     <string name="date_label">Fecha opcional: AAAA-MM-DD HH:mm</string>
     <string name="add">Añadir tarea</string>
@@ -32,4 +32,25 @@
     <string name="complete_task">Completar: %1$s</string>
     <string name="reopen_task">Volver a pendiente: %1$s</string>
     <string name="due_date">Fecha: %1$s</string>
+    <string name="login_title">Elige una cuenta de prueba</string>
+    <string name="history">Historial</string>
+    <string name="search">Buscar tareas o actividad</string>
+    <string name="clear_search">Limpiar</string>
+    <plurals name="result_count"><item quantity="one">%1$d tarea</item><item quantity="other">%1$d tareas</item></plurals>
+    <string name="no_matches">No hay coincidencias para esta búsqueda.</string>
+    <string name="history_window">Últimos 30 días</string>
+    <string name="refresh">Actualizar</string>
+    <string name="history_loading">Cargando historial confirmado…</string>
+    <string name="history_error">Historial no disponible o fuera del límite de prueba (500). Actualiza para reintentar.</string>
+    <string name="history_empty">No hay actividad en los últimos 30 días.</string>
+    <string name="action_created">Tarea creada</string>
+    <string name="action_edited">Tarea editada</string>
+    <string name="action_completed">Tarea completada</string>
+    <string name="action_reopened">Tarea reabierta</string>
+    <string name="action_deleted">Tarea eliminada</string>
+    <string name="action_cleared">Tareas pendientes eliminadas</string>
+    <string name="edit_label">Editar tarea</string>
+    <string name="history_stale">Última lectura confirmada; esperando conexión al servidor.</string>
+    <string name="tasks_stale">Última lista confirmada. Esperando conexión; no se pueden guardar cambios.</string>
+    <plurals name="stale_result_count"><item quantity="one">%1$d tarea en la última lectura</item><item quantity="other">%1$d tareas en la última lectura</item></plurals>
 </resources>

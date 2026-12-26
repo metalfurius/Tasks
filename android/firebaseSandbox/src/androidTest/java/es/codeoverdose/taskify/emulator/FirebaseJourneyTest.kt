@@ -25,6 +25,18 @@ class FirebaseJourneyTest {
     private fun waitFor(matcher: SemanticsMatcher) = compose.waitUntil(20000) {
         compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
     }
+    private fun waitVisible(tag: String) = compose.waitUntil(20000) {
+        try {
+            scroll(hasTestTag(tag))
+            compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        } catch (_: AssertionError) { false }
+    }
+    private fun waitHistoryReady() = compose.waitUntil(20000) {
+        try {
+            scroll(hasTestTag("history-retry"))
+            compose.onAllNodes(hasTestTag("history-retry") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        } catch (_: AssertionError) { false }
+    }
     private fun ready() = compose.waitUntil(20000) {
         // Login/reload is asynchronous; the form may not be composed yet.
         try {
@@ -32,7 +44,10 @@ class FirebaseJourneyTest {
             compose.onAllNodes(hasTestTag("draft") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         } catch (_: AssertionError) { false }
     }
-    private fun click(tag: String) { scroll(hasTestTag(tag)); compose.onNodeWithTag(tag).performClick() }
+    private fun click(tag: String) {
+        if (tag != "sign-out") scroll(hasTestTag(tag))
+        compose.onNodeWithTag(tag).performClick()
+    }
     private fun type(tag: String, text: String) {
         scroll(hasTestTag(tag))
         compose.onNodeWithTag(tag).performTextClearance()
@@ -149,10 +164,152 @@ class FirebaseJourneyTest {
             }
             capture("firebase-native-journey.png")
             compose.onNodeWithTag("firebase-list").performScrollToIndex(0)
+            compose.waitForIdle()
+            compose.onNodeWithTag("app-header").assertIsDisplayed()
+            compose.onNodeWithTag("account").assertIsDisplayed()
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             capture("firebase-native-entry.png")
         }
     }
-    @Test fun sdkRulesRejectForeignOwnersAndFieldScopedEditsPreserveTimestampAndExtensions() = runBlocking {
+    @Test fun searchAndThirtyDayHistoryAreOwnerScopedAndVisibleBeyondFive(): Unit = runBlocking {
+        val clients = EmulatorBackend.get(context)
+        clients.auth.signOut()
+        ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
+            waitFor(hasTestTag("login-A") and isEnabled())
+            click("login-A")
+            ready()
+            // Search is global within the loaded owner dataset, not just visible/first-page items.
+            type("search", "  áRbOl 🐉  ")
+            scroll(hasTestTag("task-fixture-6"))
+            compose.onNodeWithText("ÁRBOL 🐉 <b>literal</b>").assertIsDisplayed()
+            scroll(hasTestTag("result-count"))
+            compose.onNodeWithTag("result-count").assertTextEquals("1 tarea")
+            click("completed")
+            scroll(hasTestTag("empty"))
+            compose.onNodeWithTag("empty").assertIsDisplayed()
+            type("search", "cAfÉ")
+            scroll(hasTestTag("task-fixture-3"))
+            compose.onNodeWithText("Café FINAL ✨").assertIsDisplayed()
+            scenario.recreate()
+            scroll(hasTestTag("search"))
+            assertEquals("cAfÉ", compose.onNodeWithTag("search").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            scroll(hasTestTag("task-fixture-3"))
+            compose.onNodeWithText("Café FINAL ✨").assertIsDisplayed()
+            click("clear-search")
+            click("history")
+            // The fixture newest/oldest order and owner/age restrictions are checked against the real SDK.
+            val gate = SessionGate()
+            val ticket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
+            val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+            val rows = adapter.listHistory(ticket, TaskifyViews.cutoff())
+            assertTrue(rows.size >= 7)
+            val fixtureRows = rows.filter { it.id.startsWith("view-history-a-") }
+            assertEquals((7 downTo 1).map { "view-history-a-" + it }, fixtureRows.map { it.id })
+            assertTrue(rows.none { it.id == "view-history-old" || it.id == "view-history-b" })
+            assertTrue(rows.all { it.userId == ticket.uid })
+            try {
+                clients.db.collection("history").document("view-history-b").get(Source.SERVER).confirmed()
+                fail("Foreign history read must be denied")
+            } catch (denied: com.google.firebase.firestore.FirebaseFirestoreException) {
+                assertEquals(com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED, denied.code)
+            }
+            waitHistoryReady()
+            type("search", "  hÍSTORIA 🐙  ")
+            scroll(hasTestTag("history-view-history-a-1"))
+            compose.onNodeWithText("Hístoria 🐙 <script>literal</script>").assertIsDisplayed()
+            compose.onAllNodesWithText("Actividad privada B").assertCountEquals(0)
+            type("search", "actividad vencida")
+            scroll(hasTestTag("history-empty"))
+            compose.onNodeWithTag("history-empty").assertIsDisplayed()
+            click("clear-search")
+            // An out-of-band SDK write is observed through confirmed realtime history, without tab refresh.
+            clients.db.collection("history").document("history-live-proof").set(mapOf(
+                "userId" to ticket.uid, "action" to "Task edited", "taskText" to "Actualización en vivo",
+                "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+            )).confirmed()
+            type("search", "actualización en vivo")
+            compose.waitUntil(20000) {
+                try {
+                    scroll(hasTestTag("history-history-live-proof"))
+                    compose.onAllNodesWithText("Actualización en vivo").fetchSemanticsNodes().isNotEmpty()
+                } catch (_: AssertionError) { false }
+            }
+            compose.onNodeWithText("Actualización en vivo").assertIsDisplayed()
+            click("clear-search")
+            scroll(hasTestTag("history-view-history-a-7"))
+            compose.onNodeWithTag("history-view-history-a-7").assertIsDisplayed()
+            compose.waitForIdle()
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+            val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            File(evidence, "firebase-native-history.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+            type("search", "hístoria") // deliberately leave a nonempty query when changing accounts
+            click("sign-out")
+            waitFor(hasTestTag("signed-out"))
+            compose.onAllNodesWithText("Hístoria 🐙 <script>literal</script>").assertCountEquals(0)
+            click("login-B")
+            ready()
+            click("history")
+            waitHistoryReady()
+            scroll(hasTestTag("history-view-history-b"))
+            compose.onNodeWithText("Actividad privada B").assertIsDisplayed()
+            scroll(hasTestTag("search"))
+            assertEquals("", compose.onNodeWithTag("search").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            type("search", "hístoria")
+            scroll(hasTestTag("history-empty"))
+            compose.onNodeWithTag("history-empty").assertIsDisplayed()
+            click("sign-out")
+        }
+    }
+
+    @Test fun historyServerErrorIsNotAnEmptySuccessfulSearch(): Unit = runBlocking {
+        val clients = EmulatorBackend.get(context)
+        clients.auth.signOut()
+        clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
+        try {
+            ActivityScenario.launch(EmulatorActivity::class.java).use {
+                ready()
+                type("search", "no existe esta tarea")
+                waitVisible("empty")
+                clients.db.disableNetwork().confirmed()
+                waitVisible("tasks-stale")
+                scroll(hasTestTag("result-count"))
+                compose.onNodeWithTag("result-count").assertTextEquals("0 tareas en la última lectura")
+                compose.onNodeWithTag("empty").assertDoesNotExist()
+                scroll(hasTestTag("save"))
+                compose.onNodeWithTag("save").assertIsNotEnabled()
+                clients.db.enableNetwork().confirmed()
+                ready()
+                waitVisible("empty")
+                click("clear-search")
+
+                clients.db.disableNetwork().confirmed()
+                click("history")
+                waitVisible("history-error")
+                compose.onNodeWithTag("history-empty").assertDoesNotExist()
+                clients.db.enableNetwork().confirmed()
+                click("history-retry")
+                waitHistoryReady()
+                waitVisible("history-view-history-a-7")
+
+                // A previously confirmed history must visibly become stale on a later disconnect.
+                clients.db.disableNetwork().confirmed()
+                waitVisible("history-stale")
+                type("search", "no existe esta actividad")
+                scroll(hasTestTag("history-retry"))
+                compose.onNodeWithTag("history-stale").assertIsDisplayed()
+                compose.onNodeWithTag("history-empty").assertDoesNotExist()
+                clients.db.enableNetwork().confirmed()
+                waitVisible("history-empty")
+            }
+        } finally {
+            clients.db.enableNetwork().confirmed()
+            clients.auth.signOut()
+        }
+    }
+
+    @Test fun sdkRulesRejectForeignOwnersAndFieldScopedEditsPreserveTimestampAndExtensions(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
         clients.auth.signOut()
         clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
@@ -196,7 +353,7 @@ class FirebaseJourneyTest {
             } catch (_: IllegalStateException) { /* fenced before query */ }
         } finally { clients.auth.signOut() }
     }
-    @Test fun unavailableServerIsNotShownAsAnEmptySuccessfulList() = runBlocking {
+    @Test fun unavailableServerIsNotShownAsAnEmptySuccessfulList(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
         clients.auth.signOut()
         clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
@@ -217,14 +374,14 @@ class FirebaseJourneyTest {
         }
     }
     // The SDK token implementation requires Android's real main Looper.
-    @Test fun sdkCancellationIsAnOperationFailureNotLifecycleCancellation() = runBlocking {
+    @Test fun sdkCancellationIsAnOperationFailureNotLifecycleCancellation(): Unit = runBlocking {
         val token = CancellationTokenSource()
         val source = TaskCompletionSource<String>(token.token)
         token.cancel()
         try { source.task.confirmed(1000); fail("Expected SDK cancellation") }
         catch (_: SdkTaskCancelledException) { }
     }
-    @Test fun pendingWriteIsSharedAcrossReplacementAdaptersWithinTheProcess() = runBlocking {
+    @Test fun pendingWriteIsSharedAcrossReplacementAdaptersWithinTheProcess(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
         clients.auth.signOut()
         clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()

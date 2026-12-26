@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-search-history-ui",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Add literal owner-wide native task search, read-only confirmed history and Taskify-themed mobile navigation; keep native emulator-only and desktop bytes unchanged.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "contracts/README.md",
+    "android/firebaseSandbox/src/main/java/es/codeoverdose/taskify/emulator/TaskifyViews.kt",
+    "android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseJourneyTest.kt",
+    "scripts/native-firebase-roundtrip.mjs"
+  ]
+}

@@ -36,6 +36,15 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.ok(create);
     assert.match(create, /db\.batch\(\)/);
     assert.doesNotMatch(create, /transaction\.get\(ref\)/);
+    const historyQuery = adapter.split('private fun historyQuery(')[1]?.split('private fun history(ticket:')[0];
+    assert.ok(historyQuery);
+    assert.match(historyQuery, /whereEqualTo\("userId", ticket.uid\)/);
+    assert.match(historyQuery, /whereGreaterThanOrEqualTo\("timestamp",/);
+    assert.match(historyQuery, /Query.Direction.DESCENDING/);
+    assert.match(historyQuery, /get\(Source.SERVER\)/);
+    assert.match(historyQuery, /!result.metadata.isFromCache && !result.metadata.hasPendingWrites\(\)/);
+    assert.match(historyQuery, /snapshot.metadata.isFromCache \|\| snapshot.metadata.hasPendingWrites\(\)/);
+    assert.doesNotMatch(historyQuery, /\.delete\(|\.set\(|\.update\(/);
     const config = JSON.parse(await read('android/firebaseSandbox/emulators/firebase.json'));
     assert.deepEqual(config.emulators.auth, { host: '127.0.0.1', port: 9099 });
     assert.deepEqual(config.emulators.firestore, { host: '127.0.0.1', port: 8080 });

@@ -132,3 +132,41 @@ Both official Maven POMs were checked; hosted CI must validate the resulting too
 Native CI cancels superseded candidates only within the same pull-request workflow/ref group.
 Main validation is never cancelled by this setting, and the final reviewed SHA must still complete
 all existing and new gates. This avoids serializing obsolete emulator runs ahead of the current fix.
+
+
+## AN-02b — core browsing parity and mobile UI (emulator only)
+
+The native Firebase screen uses the existing desktop dark palette (background #141625, cards #1E2139,
+accessible lighter purple accent), persistent app header, explicit emulator badge, separate account card,
+compact task cards, Pending/Completed/History tabs, search, result count, labeled edit form and readable
+loading, empty, connection-stale and error states. When entering an edit from a task card, the editor
+scrolls into view. No dependency, endpoint, permission, production login or desktop asset changed.
+
+- Search trims and lowercases with a language-independent Unicode mapping (like the web's literal
+  case-insensitive substring behavior; no accent removal, regex, HTML, server calls per key or fuzzy
+  matching). It filters the complete confirmed owner task dataset already loaded (bounded 200) and
+  retains the term across tabs/rotation but clears it with the session.
+- History is read-only, owner-filtered on the server and checked again in the native projection. Its
+  initial cutoff is 30 local calendar days ago (the web initial-query behavior, including DST),
+  inclusive by exact timestamp, newest first with deterministic ID tie-break. The full test window
+  is bounded at 500 records; over-limit results are an explicit error, never a silently clipped list.
+  A fresh server read on entering or refreshing precedes the history watch; only confirmed server
+  snapshots replace the view. Task and history reads reject server responses with local pending
+  overlays as well as cache responses. Cache or pending metadata leaves only the last confirmed
+  records visible, explicitly labeled stale; definitive empty/missing-match messages are suppressed,
+  and task writes are disabled until a current confirmed snapshot returns.
+  Switching tabs/accounts cancels the query/listener and invalidates stale callbacks. No automatic
+  retention cleanup or historical deletion is performed; the desktop's later load-more implementation
+  may read outside its initial 30-day window, and that bug is not reproduced. Production composite
+  index, security rules, unbounded/paginated history and retention remain separate acceptance work.
+- Actual API36 journey must verify Unicode/literal search beyond five items in Pending/Completed,
+  rotation, different accounts, seven history fixtures in reverse time order, excluded old and
+  foreign history, live server-confirmed history write, offline error/retry, and unchanged previous
+  CRUD/date/recovery cases. The pinned Web SDK seeds these synthetic histories using the same Auth
+  accounts, then checks the exact read-only window, old row still present and native live-proof row.
+  UI evidence waits for composition idle and asserts the header/account are displayed before the
+  entry capture; a distinct frame is checked, alongside the actual task and history screenshots.
+- Manual ordering is intentionally the **next bounded product slice**. The web implementation
+  normalizes visible IDs, including partial lists; native must define full pending-list ordering,
+  concurrent modifications, confirmed server writes and owner/session failure behavior before it
+  exposes order controls. Do not claim that the entire web application already has native parity.
