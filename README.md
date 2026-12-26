@@ -196,3 +196,16 @@ overdue/fractional timestamps. The four actual desktop appearances (Light, Dark,
 are now selectable locally in the Android account menu with native contrast and bar icons.
 [Detailed date/appearance behavior and acceptance evidence](android/README.md). The candidate
 remains unconfigured and the web-PC runtime remains unchanged.
+
+
+### AN-03d — supported Google identity adapter preparation (isolated, not configured)
+
+A separate Android library now contains the supported explicit Google Credential Manager
+chooser and Firebase GoogleAuthProvider exchange. The gateway verifies the selected stable
+Google provider subject against the authenticated Firebase UID/provider result, issues exact
+process leases, retains ambiguous SDK attempts until settlement and performs app-local sign-out
+plus explicit credential-state cleanup and recovery. SDK and synthetic race tests run without
+any actual provider, production configuration, or network authentication.
+[Detailed architecture, proof and outstanding registration/signing gates](android/README.md).
+The candidate remains fail closed and has no dependency on this library; the real web and existing
+emulator contracts remain unchanged. No real Google sign-in or production APK is claimed.

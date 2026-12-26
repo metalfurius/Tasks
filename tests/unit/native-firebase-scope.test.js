@@ -60,6 +60,49 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(candidate, /withBuildType\("release"\)\) \{ it.enable = false/);
     assert.match(candidate, /implementation\(project\(":clientCore"\)\)/);
     assert.doesNotMatch(candidate, /firebaseClient|firebase-auth|firebase-firestore|google-services|credentials-play-services/);
+    // Google credential preparation is a compiled, tested but deliberately unbundled library.
+    for (const build of [demo, core, sandbox, transport, candidate]) {
+        assert.doesNotMatch(build, /project\(":googleIdentity"\)|credentials-play-services-auth|googleid:/);
+    }
+    const identityBuild = await read('android/googleIdentity/build.gradle.kts');
+    assert.match(identityBuild, /id\("com.android.library"\)/);
+    assert.match(identityBuild, /androidx.credentials:credentials:1\.6\.0/);
+    assert.match(identityBuild, /androidx.credentials:credentials-play-services-auth:1\.6\.0/);
+    assert.match(identityBuild, /com.google.android.libraries.identity.googleid:googleid:1\.2\.1/);
+    assert.match(identityBuild, /com.google.firebase:firebase-bom:35\.3\.0/);
+    assert.doesNotMatch(identityBuild, /com.android.application|google-services|firebase-firestore|applicationId\s*=/);
+    const identityManifest = await read('android/googleIdentity/src/main/AndroidManifest.xml');
+    assert.doesNotMatch(identityManifest, /uses-permission|provider|activity|service/);
+    const identityTestManifest = await read('android/googleIdentity/src/androidTest/AndroidManifest.xml');
+    assert.match(identityTestManifest, /android.permission.INTERNET" tools:node="remove"/);
+    assert.match(identityTestManifest, /com.google.firebase.provider.FirebaseInitProvider"[\s\S]*?tools:node="remove"/);
+    const identityAdapter = await read('android/googleIdentity/src/main/java/es/codeoverdose/taskify/googleidentity/GoogleSdkAdapter.kt');
+    assert.match(identityAdapter, /GetGoogleIdOption.Builder\(\)/);
+    assert.match(identityAdapter, /setFilterByAuthorizedAccounts\(false\)/);
+    assert.match(identityAdapter, /setAutoSelectEnabled\(false\)/);
+    assert.match(identityAdapter, /setNonce\(nonce\)/);
+    assert.match(identityAdapter, /receivedNonce != expectedNonce/);
+    assert.match(identityAdapter, /SelectedGoogleProof\(token, selected.uniqueId\)/);
+    assert.match(identityAdapter, /GoogleAuthProvider.getCredential\(proof.token, null\)/);
+    assert.match(identityAdapter, /auth.signInWithCredential\(GoogleCredentialCodec.firebaseCredential\(proof\)\)/);
+    assert.match(identityAdapter, /providerData.singleOrNull \{ it.providerId == GoogleAuthProvider.PROVIDER_ID \}/);
+    assert.match(identityAdapter, /app.options.projectId != config.projectId \|\| app.options.applicationId != config.firebaseApplicationId/);
+    assert.match(identityAdapter, /manager.clearCredentialState\(ClearCredentialStateRequest\(\)\)/);
+    assert.doesNotMatch(identityAdapter, /FirebaseApp.initializeApp|FirebaseAuth.getInstance|useEmulator|System.getenv|SharedPreferences|Log\.[a-z]+\(|selected\.id\b|selected\.email|GoogleSignInClient/);
+    const identitySession = await read('android/googleIdentity/src/main/java/es/codeoverdose/taskify/googleidentity/GoogleIdentitySession.kt');
+    assert.match(identitySession, /result.googleSubject != owner.expectedSubject \|\| raw != result/);
+    assert.match(identitySession, /owner.chooser\?\.isCompleted != false && owner.sdk\?\.isSettled != false/);
+    assert.match(identitySession, /attempt !== owner \|\| owner.sdk !== sdk \|\| !sdk.isSettled/);
+    assert.match(identitySession, /if \(currentLocked\(\) != expected\) return/);
+    assert.match(identitySession, /GoogleIdentityPhase.CLEANUP_FAILED/);
+    assert.match(identitySession, /fun retryCredentialCleanup\(\): Boolean/);
+    assert.match(identitySession, /processScope.async\(start = CoroutineStart.LAZY\)/);
+    assert.match(identitySession, /owner.chooser !== chooser \|\| !chooser.isCompleted/);
+    assert.match(identitySession, /return acceptDelivered\(owner, sdk, result, caller\)/);
+    assert.match(identitySession, /private fun acceptDelivered\(/);
+    assert.match(identitySession, /cleanupGeneration != generation/);
+    assert.match(identitySession, /cleanupJob.invokeOnCompletion/);
+    assert.match(identitySession, /GoogleIdentityFailure.PROCESS_UNAVAILABLE/);
     const candidateManifest = await read('android/taskify/src/main/AndroidManifest.xml');
     assert.doesNotMatch(candidateManifest, /uses-permission|FirebaseInitProvider/);
     assert.match(candidateManifest, /android:allowBackup="false"/);
@@ -135,5 +178,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(workflow, /:app:connectedDebugAndroidTest/);
     assert.match(workflow, /:clientCore:testDebugUnitTest/);
     assert.match(workflow, /:taskify:connectedDebugAndroidTest/);
+    assert.match(workflow, /:googleIdentity:testDebugUnitTest/);
+    assert.match(workflow, /:googleIdentity:connectedDebugAndroidTest/);
+    assert.doesNotMatch(workflow, /android\/googleIdentity\/build\/outputs\/apk/);
     assert.doesNotMatch(workflow, /android\/taskify\/build\/outputs\/apk/);
 });

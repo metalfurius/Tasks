@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-google-identity-preparation",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Prepare isolated supported Android Credential Manager/GoogleAuthProvider gateway with exact subject/UID/lease verification, late SDK settlement and explicit credential cleanup; retain fail-closed candidate and actual synthetic SDK tests without production registration.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "android/googleIdentity/src/main/java/es/codeoverdose/taskify/googleidentity/GoogleIdentitySession.kt",
+    "android/googleIdentity/src/main/java/es/codeoverdose/taskify/googleidentity/GoogleSdkAdapter.kt",
+    "android/googleIdentity/src/test/java/es/codeoverdose/taskify/googleidentity/GoogleIdentitySessionTest.kt",
+    "android/googleIdentity/src/androidTest/java/es/codeoverdose/taskify/googleidentity/GoogleSdkConstructionTest.kt",
+    ".github/workflows/android.yml"
+  ]
+}

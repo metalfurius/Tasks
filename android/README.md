@@ -413,3 +413,93 @@ clock, selected date and each appearance. A transient local Auth SDK error is re
 Google/Firebase production verification are not claimed. Remaining actual web parity includes
 foreground upcoming/overdue notices, bulk cleanup and richer ordering gestures; real auth,
 signing/private update and crash-durable operations remain separate gates.
+
+
+## AN-03d — isolated Google identity preparation (not a configured client)
+
+The standalone `:googleIdentity` Android library supplies the supported Credential Manager +
+Firebase GoogleAuthProvider path, compiled against the existing Firebase BoM 35.3.0, stable
+Credential Manager / Play-services bridge 1.6.0 and Google ID SDK 1.2.1. These exact Google Maven
+artifacts were verified: GoogleID 1.2.1 depends on Credential Manager 1.6.0. **No application has
+a dependency on this new library yet**. The existing candidate still fails closed, has no
+INTERNET permission, Firebase/credentials configuration or authentication control; the sandbox
+still uses only its original fixed synthetic local emulator configuration. No production
+Firebase app, OAuth client, provider launch, data access, signing, registration, rules, payment
+or new authority is included.
+
+- Future configured composition must inject its already verified FirebaseAuth, exact project and
+  Firebase Android application IDs, the verified **Web OAuth client ID** (not the Android OAuth
+  client ID), and an active foreground Activity via the weak host. The library neither selects nor
+  initializes a Firebase app, chooses an endpoint or reads configuration from the environment.
+  Format/package/project equality checks do not prove registration or ownership. It enforces one
+  process-owned gateway per injected Auth instance, which must be exclusively used through this
+  gateway for authentication; the unrelated emulator and candidate are never wired to it.
+- A future explicit sign-in action uses the documented GetGoogleIdOption chooser with
+  `filterByAuthorizedAccounts=false` and `autoSelectEnabled=false`; no automatic or silent request
+  on startup, attachment, observer, or lease claim. GoogleID 1.2.1's dedicated SiWG option permits
+  auto-selection, so this intentionally uses the configurable Google chooser. No automatic
+  second prompt or fallback, phone number, linked account, or additional OAuth scope is requested.
+  A fresh secure random nonce binds the returned token to that chooser request. The adapter
+  checks only the nonce claim locally: **it does not claim JWT signature, issuer, audience or
+  server-side nonce verification**. Firebase's actual GoogleAuthProvider credential exchange
+  authenticates the exact token. The chosen Google's stable `uniqueId` must match exactly one
+  google.com provider-data UID on the authenticated Firebase user, and that result's Firebase
+  UID and subject must also match the current raw SDK identity before a process lease can be
+  accepted. Never infer ownership from an email address or raw Auth listener; ID token data is
+  passed directly to the SDK, not logged, persisted, exposed through an error, or stored in the
+  accepted session.
+- A selection and SDK exchange occupy one attempt slot. The actual Credential Manager chooser
+  is awaited in the process scope: cancelling its caller invalidates the attempt but does not
+  cancel/forget the underlying provider, whose suspend wrapper can otherwise suppress late
+  callbacks. Back/dismiss returns an actual provider terminal response. Until that response
+  (or an already-submitted Firebase Task's terminal callback), the cancelled attempt retains its
+  slot; its late proof is never exchanged and no new chooser or credential clear starts early.
+  Expected provider failures are typed deferred results, not uncaught failures of the process
+  scope.
+  If a provider never settles, remain blocked rather than inventing a terminal result or
+  force-closing a chooser; physical provider lifecycle/restart recovery remains a future gate.
+  Lifecycle/explicit provider cancellation, failure, mismatch or a bounded SDK exchange deadline
+  never publishes identity or automatically retries an exchange. Check caller cancellation again
+  after foreign SDK reads. Keep the verified SDK receipt private throughout its cancellable
+  delivery to the requesting coroutine; no accepted identity, claim or SIGNED_IN state exists
+  while that result is queued. After the active caller receives it, revalidate the exact owner,
+  UID/provider and cancellation and commit synchronously without another suspension. A stale
+  terminal notification cannot sign out a newer confirmed lease. Claim rotates the full lease;
+  sign-out revokes only the exact current lease. An unaccepted raw user restored at process start
+  fails closed and is cleaned up; durable trusted-session restoration is not implemented.
+- Local Firebase sign-out and Credential Manager's app-specific `clearCredentialState()` are
+  distinct. The accepted session is fenced immediately, credential cleanup is process-owned,
+  and a pending/failed clear or failed raw Firebase sign-out is a specific status that blocks
+  new sign-in until an explicit cleanup retry. A cancelled process scope is terminal for this
+  gateway: no new chooser or claim, exact cleanup-job generation completion records the failed
+  state even if its coroutine never entered the body, and a real process restart is needed.
+  Clearing this app's active credential state is
+  **not** a claim to sign out of a Google account or revoke its granted permissions. Errors are
+  safe categories, not copied provider exceptions; the future configured UI must render truthful
+  cancellation, pending and retry states rather than the emulator's test-account wording.
+
+Independent JVM tests exercise the gateway via synthetic ports: exact UID/provider-subject
+matching, rejection of foreign/restored identities, one active attempt, chooser cancellation,
+late SDK success after deadline and lifecycle cancellation, SDK failure/cancellation, old
+callback isolation, same-UID new lease, and distinct app-local/provider cleanup and retry.
+Actual API36 instrumentation constructs the pinned Google ID request, checks no auto-selection,
+verifies `uniqueId`/nonce decoding and GoogleAuthProvider credential construction locally, and
+exercises actual Google SDK Task completion/cancellation with synthetic results only. Its test
+manifest removes INTERNET and FirebaseInitProvider; the installed-package test verifies no
+network permission, auto-init provider or configured Firebase app in target/test contexts. It NEVER invokes a real provider or sign-in network operation. The same
+CI job still exercises the real unconfigured candidate launcher and no-INTERNET APK provenance.
+Existing emulator Auth/Firestore and Web SDK compatibility, AN-01 upgrade, security/knowledge
+and 41-asset desktop Pages isolation remain required.
+
+Before any real connection: verify the existing web Firebase project, Google provider and
+existing account UID, final application ID and stable certificate fingerprints/custody,
+approved Android registration and matching Web client ID; deliver a scoped configured
+composition separately reviewed, test actual physical Google login and same UID with synthetic
+or owner-authorized data, handle consent/cancellation and cleanup recovery, and keep cost zero.
+No production-ready APK or successful Google login is claimed in this cut.
+
+Official current references: [Firebase Android Google sign-in](https://firebase.google.com/docs/auth/android/google-signin),
+[Credential Manager integration](https://developer.android.com/identity/sign-in/credential-manager-siwg-implementation),
+[Credential Manager stable versions](https://developer.android.com/jetpack/androidx/releases/credentials),
+[Google ID SDK releases](https://developers.google.com/identity/android-credential-manager/releases),
+[Google ID uniqueId property](https://developers.google.com/identity/android-credential-manager/android/reference/kotlin/com/google/android/libraries/identity/googleid/GoogleIdTokenCredential).
