@@ -9,6 +9,8 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.firestore.Source
+import com.google.android.gms.tasks.CancellationTokenSource
+import com.google.android.gms.tasks.TaskCompletionSource
 import es.codeoverdose.taskify.demo.TaskInstant
 import java.io.File
 import kotlinx.coroutines.runBlocking
@@ -192,6 +194,14 @@ class FirebaseJourneyTest {
             clients.db.enableNetwork().confirmed()
             clients.auth.signOut()
         }
+    }
+    // The SDK token implementation requires Android's real main Looper.
+    @Test fun sdkCancellationIsAnOperationFailureNotLifecycleCancellation() = runBlocking {
+        val token = CancellationTokenSource()
+        val source = TaskCompletionSource<String>(token.token)
+        token.cancel()
+        try { source.task.confirmed(1000); fail("Expected SDK cancellation") }
+        catch (_: SdkTaskCancelledException) { }
     }
     @Test fun pendingWriteIsSharedAcrossReplacementAdaptersWithinTheProcess() = runBlocking {
         val clients = EmulatorBackend.get(context)
