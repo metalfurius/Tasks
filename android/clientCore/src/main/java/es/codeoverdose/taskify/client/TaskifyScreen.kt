@@ -2,6 +2,7 @@ package es.codeoverdose.taskify.client
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -339,6 +340,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     Scaffold(
         modifier = Modifier.fillMaxSize().gravityBackdrop(theme).testTag("visual-theme-" + theme.id),
         containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurface,
         topBar = {
           // M3 TopAppBar otherwise tweens its container when the palette changes,
           // briefly placing new-theme text on the previous theme's background.
@@ -386,7 +388,12 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             },
                             modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("toggle-search")
                                 .semantics { contentDescription = searchLabel },
-                        ) { TaskGlyph(Glyph.SEARCH, if (search.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
+                        ) {
+                            Box(Modifier.size(38.dp).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), CircleShape)
+                                .border(0.7.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f), CircleShape), contentAlignment = Alignment.Center) {
+                                TaskGlyph(Glyph.SEARCH, if (search.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                            }
+                        }
                         Box {
                             val accountLabel = stringResource(R.string.account_menu)
                             IconButton(onClick = { hapticArm = null; dismissIme(); retireShownFeedback(); accountMenu = true }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
@@ -420,42 +427,38 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                     }
                 },
             )
-            val displayedFeedback = visibleFeedback
-            if (currentProjection && !showSearch && tab != "history" && eligibleFeedback && displayedFeedback != null && displayedFeedback == feedback && displayedFeedback.lease == state.sessionLease) {
-                // Only an applied eligible strip consumes the receipt, not an effect that merely
-                // scheduled a presentation before another stale/current-state transition.
-                SideEffect {
-                    if (consumedFeedback < displayedFeedback.operationId) {
-                        // Consume first, even when opted out, backgrounded or the
-                        // lease/receipt changed before this frame. Never replay on return.
-                        consumedFeedback = displayedFeedback.operationId
-                        val armed = hapticArm
-                        hapticArm = null
-                        if (touchAllowed() && lifecycle.currentState == Lifecycle.State.RESUMED &&
-                            armed != null && armed.preferenceRevision == touchRevision.longValue &&
-                            runCatching { model.currentFeedback(displayedFeedback, armed.marker) }.getOrDefault(false)) {
-                            // Standard action feedback follows Android's touch setting.
-                            // A missing motor or platform error is not a task error.
-                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.Confirm) }
-                        }
-                    }
-                }
 
-            }
           }
         },
         bottomBar = {
             if (state.uid != null) Column {
                 // One distinct personality capsule; an actual ACK temporarily
                 // replaces workload copy, never inventing task progress.
-                if (currentProjection && !showSearch && tab != "history") {
+                val displayedFeedback = visibleFeedback?.takeIf {
+                    eligibleFeedback && it == feedback && it.lease == state.sessionLease
+                }
+                if (currentProjection && (displayedFeedback != null || (!showSearch && tab != "history"))) {
                     val pending = state.tasks.count { it.userId == state.uid && !it.completed }
-                    val message = visibleFeedback?.takeIf { eligibleFeedback && it == feedback && it.lease == state.sessionLease }
-                    Box(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
-                        .then(if (message != null) Modifier.testTag("personality-feedback")
+                    Box(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                        .then(if (displayedFeedback != null) Modifier.testTag("personality-feedback")
                             .semantics { liveRegion = LiveRegionMode.Polite } else Modifier)) {
-                        GravityPersonality(if (message != null) stringResource(message.kind.message)
-                            else pluralStringResource(R.plurals.gravity_personality, pending, pending), theme, message)
+                        if (displayedFeedback != null) SideEffect {
+                            if (consumedFeedback < displayedFeedback.operationId) {
+                                // Consume before requesting standard haptics, at the
+                                // same eligible capsule composition in every tab/filter.
+                                consumedFeedback = displayedFeedback.operationId
+                                val armed = hapticArm
+                                hapticArm = null
+                                if (touchAllowed() && lifecycle.currentState == Lifecycle.State.RESUMED &&
+                                    armed != null && armed.preferenceRevision == touchRevision.longValue &&
+                                    runCatching { model.currentFeedback(displayedFeedback, armed.marker) }.getOrDefault(false)) {
+                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.Confirm) }
+                                }
+                            }
+                        }
+                        val workload = pluralStringResource(R.plurals.gravity_personality, pending, pending)
+                        GravityPersonality(if (displayedFeedback != null) stringResource(displayedFeedback.kind.message)
+                            else if (state.saving) stringResource(R.string.gravity_last_confirmed, workload) else workload, theme, displayedFeedback, onDismiss = { hapticArm = null; retireShownFeedback() })
                     }
                 }
                 GravityDock(tab, theme, canNavigate = !state.saving, canAdd = enabled,
@@ -467,8 +470,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
      ) { inner ->
         LazyColumn(
             Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding().testTag("firebase-list"), state = listState,
-            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
             if (!profile.configured || state.uid == null) {
                 item {
@@ -653,7 +656,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         }
                         Box(Modifier.fillMaxWidth().testTag("task-" + task.id)) {
                             if (featured) GravityHero(task, TaskDatePolicy.relativeSummary(dateText(task), previewNow), theme,
-                                enabled = enabled, onEdit = { openEditor(task) }, actions = controls)
+                                enabled = enabled, updating = state.saving, onEdit = { openEditor(task) }, actions = controls)
                             else GravityTaskPill(task, task.dueDate?.let { TaskDatePolicy.summarize(dateText(task)) }, theme,
                                 first = index == 0, last = index == displayedRows.lastIndex, enabled = enabled,
                                 onEdit = { openEditor(task) }, actions = controls)
@@ -661,10 +664,16 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                     }
                     if (state.loaded) item(key = "task-count-order") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (orderView) stringResource(R.string.gravity_order_title)
-                                else pluralStringResource(if (state.tasksStale) R.plurals.stale_result_count else R.plurals.result_count, shown.size, shown.size),
-                                Modifier.weight(1f).testTag("result-count").semantics { heading() },
-                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Column(Modifier.weight(1f)) {
+                                Text(if (orderView) stringResource(R.string.gravity_order_title)
+                                    else pluralStringResource(if (state.tasksStale) R.plurals.stale_result_count else R.plurals.result_count, shown.size, shown.size),
+                                    Modifier.testTag("result-count").semantics { heading() },
+                                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                if (featuredTask != null && gravityFocus != null && gravityFocus.overdue > 0 && !state.saving)
+                                    Text(pluralStringResource(R.plurals.gravity_overdue_count, gravityFocus.overdue, gravityFocus.overdue),
+                                        Modifier.testTag("gravity-overdue-count"), style = MaterialTheme.typography.labelSmall,
+                                        color = Color(theme.palette.due))
+                            }
                             if (tab == "pending" && search.isBlank() && currentProjection && shown.size > 1) {
                                 TextButton(onClick = { dismissIme(); retireShownFeedback(); orderMode = !orderMode; scope.launch { listState.scrollToItem(0) } },
                                     modifier = Modifier.heightIn(min = 48.dp).testTag("order-mode")) {
@@ -677,14 +686,14 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         if (tab == "pending" && search.isNotBlank() && !state.tasksStale) Text(stringResource(R.string.order_filter_hint),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (featuredTask != null) item(key = featuredTask.id) { renderTask(featuredTask, -1, true) }
+                    if (featuredTask != null) item(key = "task:" + featuredTask.id) { renderTask(featuredTask, -1, true) }
                     else if (showFocus && gravityFocus != null) item(key = "gravity-summary") {
                         GravitySummary(if (gravityFocus.overdue > 0)
                             pluralStringResource(R.plurals.gravity_overdue_count, gravityFocus.overdue, gravityFocus.overdue)
                             else stringResource(R.string.gravity_no_due), theme)
                     }
                     if (state.loaded && !state.loading && !state.tasksStale && shown.isEmpty()) item { EmptyView(if (search.isBlank()) R.string.empty else R.string.no_matches, "empty") }
-                    itemsIndexed(displayedRows, key = { _, task -> task.id }) { index, task ->
+                    itemsIndexed(displayedRows, key = { _, task -> "task:" + task.id }) { index, task ->
                         Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null,
                             placementSpec = tween(GravityMotion.ACCENT_MS, easing = FastOutSlowInEasing))) { renderTask(task, index, false) }
                     }

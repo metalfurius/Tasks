@@ -46,7 +46,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(gravity, /DockTab\(stringResource\(R.string.history\)/);
     assert.deepEqual((gravity.match(/testTag\("add-task"\)/g) ?? []).length, 1);
     assert.match(gravity, /fun GravityHero\(/);
-    assert.match(gravity, /GravityHeroShape = GenericShape/);
+    assert.match(gravity, /fun gravityHeroShape\(topDepth: Float\) = GenericShape/);
     assert.match(gravity, /cubicTo\(/);
     assert.match(gravity, /fun GravityTaskPill\(/);
     assert.match(gravity, /Role.Checkbox/);
@@ -58,8 +58,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(screen, /TaskifyViews.gravityLayout\(/);
     assert.match(screen, /val orderView = orderMode && tab == "pending" && search.isBlank\(\)/);
     assert.match(screen, /val displayedIds = if \(orderView\) fullPendingIds else emptyList\(\)/);
-    assert.match(screen, /itemsIndexed\(displayedRows/);
-    assert.match(screen, /if \(featuredTask != null\) item\(key = featuredTask.id\)/);
+    assert.match(screen, /itemsIndexed\(displayedRows, key = \{ _, task -> "task:" \+ task.id \}/);
+    assert.match(screen, /if \(featuredTask != null\) item\(key = "task:" \+ featuredTask.id\)/);
     assert.doesNotMatch(screen, /item\(key = "task-filter"\)/);
     assert.match(screen, /handler.removeCallbacks\(refresh\)/);
     const focus = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViews.kt');
@@ -74,7 +74,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(fidelity, /gravity-e-native-dark.png/);
     assert.match(fidelity, /canonicalOrderMode/);
     assert.match(fidelity, /assertEquals\(0, rows.writes\)/);
-    assert.match(fidelity, /visible >= 5/);
+    assert.match(fidelity, /all five complete timeline tasks"[, ]+6, visible/);
     const gravityRoundtrip = await read('scripts/native-firebase-roundtrip.mjs');
     assert.match(gravityRoundtrip, /nativeHomeVisibleRows >= 5/);
     assert.match(gravityRoundtrip, /firebase-native-focus-target.png/);
@@ -120,11 +120,14 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(motionTest, /moveToState\(Lifecycle.State.STARTED\)/);
     assert.match(motionTest, /session.loseOwner\(\)/);
     assert.match(motionTest, /normalConfirmedRequests/);
+    assert.match(motionTest, /searchedTaskReceiptIsVisibleAndConsumedBeforeQueryClearAndRestore/);
+    assert.match(gravity, /testTag\("dismiss-feedback"\)/);
     assert.match(motionTest, /conflatedStaleSilent/);
     assert.match(motionTest, /conflatedOptOutSilent/);
     assert.match(motionTest, /themeContrastSnaps/);
     assert.match(motionTest, /headerAndCheckboxSnapBothDirections/);
     assert.match(screen, /gravityBackdrop\(theme\)/);
+    assert.match(screen, /contentColor = MaterialTheme.colorScheme.onSurface/);
     assert.match(screen, /topAppBarColors\(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent\)/);
     assert.match(screen, /GravityCompletion\(task.completed/);
     assert.match(motionTest, /backgroundPixel\("gravity-header-region", 0.5f, 0.15f\)/);
@@ -147,7 +150,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(theme, /toggleable\(value = touchFeedback, role = Role.Switch/);
     assert.match(theme, /getSharedPreferences\(FILE, Context.MODE_PRIVATE\)/);
     assert.doesNotMatch(theme, /Firebase|INTERNET|userId|GoogleAuthProvider/);
-    assert.match(screen, /displayedFeedback == feedback && displayedFeedback.lease == state.sessionLease/);
+    assert.match(screen, /eligibleFeedback && it == feedback && it.lease == state.sessionLease/);
     assert.match(coreVm, /fun retireFeedback\(lease: Long, operationId: Long\)/);
     assert.doesNotMatch(screen, /FirebaseApp|FirebaseAuth|CredentialManager|EmulatorBackend|android.permission.INTERNET/);
     const candidate = await read('android/taskify/build.gradle.kts');

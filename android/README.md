@@ -882,7 +882,7 @@ no stale/account-loss/error projection is featured.
 
 `PersonalGravityFidelityTest` drives the actual Compose client with six ordinary
 synthetic records equivalent to E, captures four real rendered themes and verifies
-one canonical hero + five timeline records, >=5 complete tasks in the standard test
+one canonical hero + five timeline records, all six complete in the standard test
 viewport, one add action, explicit full order mode and zero implicit writes. This
 client-repository fixture is not a production Firebase account or Firebase SDK
 capture; the separate emulator/WebSDK suite still checks the same data contracts.

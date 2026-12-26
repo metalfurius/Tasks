@@ -184,4 +184,9 @@
     <string name="gravity_order_title">Orden manual</string>
     <string name="gravity_order_detail">Lista completa · mueve las tareas desde su menú.</string>
     <plurals name="gravity_personality"><item quantity="one">%1$d tarea pendiente. Una carga manejable. Por ahora.</item><item quantity="other">%1$d tareas pendientes. Qué optimismo.</item></plurals>
+    <string name="gravity_previous_feature">ÚLTIMA CONFIRMACIÓN</string>
+    <string name="gravity_last_confirmed">Última confirmación · %1$s</string>
+    <string name="gravity_pending_short">Pend.</string>
+    <string name="gravity_completed_short">Hechas</string>
+    <string name="gravity_history_short">Hist.</string>
 </resources>

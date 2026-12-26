@@ -130,15 +130,27 @@ class PersonalMotionTest {
         File(folder, "gravity-motion-" + name + ".png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
     private fun backgroundPixel(tag: String, xFraction: Float = 0.125f, yFraction: Float = 0.5f): Int {
-        val image = compose.onNodeWithTag(tag).captureToImage()
-        return image.toPixelMap()[(image.width * xFraction).toInt(), (image.height * yFraction).toInt()].toArgb()
+        val root = compose.onRoot()
+        val origin = root.fetchSemanticsNode().boundsInRoot
+        val bounds = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        // Canvas child nodes can have no independently capturable RenderNode
+        // during a controlled frozen frame. Sample its exact real root pixels.
+        val image = root.captureToImage()
+        val x = (bounds.left - origin.left + bounds.width * xFraction).toInt().coerceIn(0, image.width - 1)
+        val y = (bounds.top - origin.top + bounds.height * yFraction).toInt().coerceIn(0, image.height - 1)
+        return image.toPixelMap()[x, y].toArgb()
     }
 
     private fun uncheckedOutline(expected: Int): Int {
-        val image = compose.onNodeWithContentDescription("Completar: " + title).captureToImage()
-        val pixels = image.toPixelMap()
+        val root = compose.onRoot(); val origin = root.fetchSemanticsNode().boundsInRoot
+        val bounds = compose.onNodeWithContentDescription("Completar: " + title).fetchSemanticsNode().boundsInRoot
+        val image = root.captureToImage(); val pixels = image.toPixelMap()
         var count = 0
-        for (y in 0 until image.height) for (x in 0 until image.width)
+        val left = (bounds.left - origin.left).toInt().coerceAtLeast(0)
+        val top = (bounds.top - origin.top).toInt().coerceAtLeast(0)
+        val right = (bounds.right - origin.left).toInt().coerceAtMost(image.width)
+        val bottom = (bounds.bottom - origin.top).toInt().coerceAtMost(image.height)
+        for (y in top until bottom) for (x in left until right)
             if (pixels[x, y].toArgb() == expected) count++
         assertTrue("Actual circular unchecked outline uses solid current-theme pixels", count > 20)
         return expected
@@ -178,8 +190,9 @@ class PersonalMotionTest {
         capture(evidenceName)
     }
     private fun plusPixels(): Int {
-        val image = compose.onNodeWithTag("add-task").captureToImage()
-        val pixels = image.toPixelMap()
+        val root = compose.onRoot(); val origin = root.fetchSemanticsNode().boundsInRoot
+        val bounds = compose.onNodeWithTag("add-task").fetchSemanticsNode().boundsInRoot
+        val image = root.captureToImage(); val pixels = image.toPixelMap()
         val palette = TaskThemePreferences.read(context).palette
         val ink = palette.onPrimary.toInt()
         val surface = palette.primary.toInt()
@@ -190,8 +203,11 @@ class PersonalMotionTest {
         var count = 0
         // Only the glyph's central region, classifying pixels by nearer color.
         // The real press ripple may tint both colors; it cannot count as glyph scale.
-        for (y in image.height / 4 until image.height * 3 / 4)
-            for (x in image.width / 4 until image.width * 3 / 4) {
+        val left = (bounds.left - origin.left + bounds.width / 4).toInt()
+        val top = (bounds.top - origin.top + bounds.height / 4).toInt()
+        val right = (bounds.left - origin.left + bounds.width * 3 / 4).toInt()
+        val bottom = (bounds.top - origin.top + bounds.height * 3 / 4).toInt()
+        for (y in top until bottom) for (x in left until right) {
                 val pixel = pixels[x, y].toArgb()
                 if (distance(pixel, ink) < distance(pixel, surface)) count++
             }
@@ -424,4 +440,33 @@ class PersonalMotionTest {
             compose.runOnIdle { store.clear() }
         }
     }
+    @Test fun searchedTaskReceiptIsVisibleAndConsumedBeforeQueryClearAndRestore() {
+        val store = ViewModelStore(); val rows = FixtureRows(owner.uid, title); val recorder = Recorder()
+        lateinit var model: TaskifyViewModel
+        compose.runOnIdle { model = makeModel(store, FixtureSession(owner), rows) }
+        val restoration = StateRestorationTester(compose)
+        try {
+            restoration.setContent { CompositionLocalProvider(LocalHapticFeedback provides recorder) { TaskifyApp(model) } }
+            ready()
+            compose.onNodeWithTag("toggle-search").performClick()
+            compose.onNodeWithTag("search").performTextInput("movimiento")
+            tapRow(false)
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 1 }
+            compose.runOnIdle { rows.settle(true) }
+            compose.waitUntil(20000) { recorder.confirms.get() == 1 && !model.state.value.saving }
+            compose.onNodeWithTag("personality-feedback").assertIsDisplayed()
+            compose.onNodeWithText("Tarea completada. Estadísticamente improbable, pero confirmado.").assertIsDisplayed()
+            capture("searched-feedback")
+            compose.onNodeWithTag("dismiss-feedback").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("personality-feedback").assertDoesNotExist()
+            compose.onNodeWithTag("clear-search").performClick()
+            ready()
+            assertEquals(1, recorder.confirms.get())
+            restoration.emulateSavedInstanceStateRestore()
+            ready()
+            compose.onNodeWithTag("personality-feedback").assertDoesNotExist()
+            assertEquals(1, recorder.confirms.get())
+        } finally { compose.runOnIdle { store.clear() } }
+    }
+
 }

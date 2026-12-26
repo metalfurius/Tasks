@@ -2,6 +2,7 @@ package es.codeoverdose.taskify.client
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
@@ -11,6 +12,7 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,12 +31,15 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -71,12 +76,15 @@ internal fun Modifier.gravityBackdrop(theme: TaskTheme): Modifier = drawBehind {
         center = Offset(size.width * 1.03f, size.height * 0.05f), radius = size.width * 0.83f))
 }
 
-private val GravityHeroShape = GenericShape { size, _ ->
+private fun gravityHeroShape(topDepth: Float) = GenericShape { size, _ ->
     val w = size.width; val h = size.height
-    moveTo(0f, h * 0.20f)
-    cubicTo(0f, h * 0.02f, w * 0.12f, 0f, w * 0.29f, h * 0.07f)
-    cubicTo(w * 0.48f, h * 0.15f, w * 0.49f, h * 0.24f, w * 0.70f, h * 0.08f)
-    cubicTo(w * 0.89f, -h * 0.05f, w, h * 0.02f, w, h * 0.24f)
+    // The crown never sinks below the fixed safe label inset, including when
+    // enlarged text grows the card. Bottom curves can still follow its height.
+    val d = minOf(h * 0.24f, topDepth)
+    moveTo(0f, d * 0.8f)
+    cubicTo(0f, d * 0.08f, w * 0.12f, 0f, w * 0.29f, d * 0.29f)
+    cubicTo(w * 0.48f, d * 0.625f, w * 0.49f, d, w * 0.70f, d * 0.33f)
+    cubicTo(w * 0.89f, -d * 0.2f, w, d * 0.08f, w, d)
     lineTo(w, h * 0.76f)
     cubicTo(w, h * 1.01f, w * 0.90f, h * 1.02f, w * 0.76f, h * 0.92f)
     cubicTo(w * 0.60f, h * 0.82f, w * 0.54f, h * 1.02f, w * 0.30f, h * 0.98f)
@@ -86,54 +94,76 @@ private val GravityHeroShape = GenericShape { size, _ ->
 
 @Composable
 internal fun GravityHero(task: TaskRecord, due: String, theme: TaskTheme, onEdit: () -> Unit,
-    enabled: Boolean, actions: @Composable () -> Unit) {
+    enabled: Boolean, updating: Boolean, actions: @Composable () -> Unit) {
     val p = theme.gravityPalette()
-    val expanded = LocalDensity.current.fontScale >= 1.3f
+    val density = LocalDensity.current
+    val viewportWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val expanded = density.fontScale >= 1.3f || viewportWidth < 360.dp
+    val topDepth = with(density) { 24.dp.toPx() }
+    val heroShape = remember(topDepth) { gravityHeroShape(topDepth) }
+    val titleContent: @Composable () -> Unit = {
+        Text(stringResource(if (updating) R.string.gravity_previous_feature else R.string.gravity_featured),
+            color = Color(p.onHero), style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.7.sp), fontWeight = FontWeight.Medium)
+        Text(task.text, Modifier.testTag("gravity-focus-title"), color = Color(p.onHero),
+            fontSize = if (expanded) 24.sp else 28.sp, lineHeight = if (expanded) 29.sp else 33.sp,
+            fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+    }
     Box(Modifier.fillMaxWidth().testTag("gravity-focus")) {
-        // Only decorative layers clip to the silhouette. Enlarged semantic
-        // content is never cropped by a proportional wave as its height grows.
-        Box(Modifier.matchParentSize().clip(GravityHeroShape)
+        // Only decoration clips; the capped crown is below the safe text inset
+        // for all font scales and the semantic controls retain rectangular bounds.
+        Box(Modifier.matchParentSize().clip(heroShape)
             .background(Brush.linearGradient(listOf(Color(p.heroStart), Color(p.heroEnd))))) {
-        Canvas(Modifier.matchParentSize()) {
-            val w = size.width; val h = size.height
-            val wave = Path().apply {
-                moveTo(w * 0.48f, h)
-                cubicTo(w * 0.68f, h * 0.67f, w * 0.56f, h * 0.23f, w, h * 0.12f)
-                lineTo(w, h); close()
+            Canvas(Modifier.matchParentSize()) {
+                val w = size.width; val h = size.height
+                drawPath(Path().apply {
+                    moveTo(w * 0.48f, h)
+                    cubicTo(w * 0.68f, h * 0.67f, w * 0.56f, h * 0.23f, w, h * 0.12f)
+                    lineTo(w, h); close()
+                }, Brush.linearGradient(listOf(Color(p.heroWave).copy(alpha = 0.12f), Color(p.heroWave))))
+                drawPath(Path().apply {
+                    moveTo(w * 0.31f, h)
+                    cubicTo(w * 0.70f, h * 0.88f, w * 0.64f, h * 0.28f, w, h * 0.24f)
+                }, Color(p.onHero).copy(alpha = 0.06f), style = Stroke(1.dp.toPx()))
             }
-            drawPath(wave, Brush.linearGradient(listOf(Color(p.heroWave).copy(alpha = 0.12f), Color(p.heroWave))))
-            drawPath(Path().apply {
-                moveTo(w * 0.31f, h)
-                cubicTo(w * 0.70f, h * 0.88f, w * 0.64f, h * 0.28f, w, h * 0.24f)
-            }, Color(p.onHero).copy(alpha = 0.06f), style = Stroke(1.dp.toPx()))
         }
-        }
-        Row(Modifier.fillMaxWidth().heightIn(min = if (expanded) 168.dp else 124.dp)
+        if (expanded) Column(Modifier.fillMaxWidth().padding(start = 22.dp, end = 4.dp, top = 28.dp, bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(end = 18.dp)
+                .clickable(enabled = enabled, role = Role.Button, onClickLabel = stringResource(R.string.edit), onClick = onEdit),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) { titleContent() }
+            // Give enlarged title its full width; date and real actions share a
+            // separate row, so they never squeeze words or semantic targets.
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f).padding(end = 4.dp)) { GravityDueChip(due, p) }
+                actions()
+            }
+        } else Row(Modifier.fillMaxWidth().heightIn(min = 124.dp)
             .padding(start = 22.dp, end = 4.dp, top = 24.dp, bottom = 18.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).heightIn(min = 48.dp)
                 .clickable(enabled = enabled, role = Role.Button, onClickLabel = stringResource(R.string.edit), onClick = onEdit),
                 verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(stringResource(R.string.gravity_featured), color = Color(p.onHero),
-                    style = MaterialTheme.typography.labelMedium.copy(letterSpacing = 0.7.sp), fontWeight = FontWeight.Medium)
-                Text(task.text, Modifier.testTag("gravity-focus-title"), color = Color(p.onHero),
-                    fontSize = if (expanded) 24.sp else 28.sp, lineHeight = if (expanded) 29.sp else 33.sp,
-                    fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Surface(shape = RoundedCornerShape(50), color = Color(p.dueChip)) {
-                    Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Canvas(Modifier.size(13.dp)) {
-                            val w = size.width; val ink = Color(p.onDueChip); val line = 1.3.dp.toPx()
-                            drawRoundRect(ink, Offset(w * 0.12f, w * 0.2f), Size(w * 0.76f, w * 0.68f),
-                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.08f), style = Stroke(line))
-                            drawLine(ink, Offset(w * 0.12f, w * 0.41f), Offset(w * 0.88f, w * 0.41f), line)
-                            for (x in listOf(0.3f, 0.7f)) drawLine(ink, Offset(w * x, w * 0.07f), Offset(w * x, w * 0.28f), line, StrokeCap.Round)
-                        }
-                        Text(due, Modifier.testTag("gravity-focus-date"), color = Color(p.onDueChip), fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+                titleContent()
+                GravityDueChip(due, p)
             }
             actions()
+        }
+    }
+}
+
+@Composable
+private fun GravityDueChip(due: String, palette: GravityPalette) {
+    Surface(shape = RoundedCornerShape(50), color = Color(palette.dueChip)) {
+        Row(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            Canvas(Modifier.padding(top = 2.dp).size(13.dp)) {
+                val w = size.width; val ink = Color(palette.onDueChip); val line = 1.3.dp.toPx()
+                drawRoundRect(ink, Offset(w * 0.12f, w * 0.2f), Size(w * 0.76f, w * 0.68f),
+                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(w * 0.08f), style = Stroke(line))
+                drawLine(ink, Offset(w * 0.12f, w * 0.41f), Offset(w * 0.88f, w * 0.41f), line)
+                for (x in listOf(0.3f, 0.7f)) drawLine(ink, Offset(w * x, w * 0.07f), Offset(w * x, w * 0.28f), line, StrokeCap.Round)
+            }
+            Text(due, Modifier.testTag("gravity-focus-date"), color = Color(palette.onDueChip), fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
 }
@@ -166,13 +196,14 @@ internal fun GravityTaskPill(task: TaskRecord, date: String?, theme: TaskTheme, 
         Box(Modifier.width(20.dp).fillMaxHeight().testTag("gravity-timeline")) {
             Canvas(Modifier.fillMaxSize()) {
                 val x = size.width * 0.43f
-                drawLine(rail.copy(alpha = 0.6f), Offset(x, if (first) size.height / 2 else -3.dp.toPx()),
-                    Offset(x, if (last) size.height / 2 else size.height + 3.dp.toPx()), 1.dp.toPx())
+                drawLine(rail.copy(alpha = 0.6f), Offset(x, if (first) size.height / 2 else -2.5.dp.toPx()),
+                    Offset(x, if (last) size.height / 2 else size.height + 2.5.dp.toPx()), 1.dp.toPx())
                 drawCircle(rail, 4.dp.toPx(), Offset(x, size.height / 2))
             }
         }
-        Row(Modifier.weight(1f).clip(RoundedCornerShape(50))
-            .background(Brush.horizontalGradient(listOf(Color(theme.palette.surface), Color(p.rowEnd))))
+        Row(Modifier.weight(1f)
+            .background(Brush.horizontalGradient(listOf(Color(theme.palette.surface), Color(p.rowEnd))), shape = RoundedCornerShape(50))
+            .border(0.7.dp, Color(theme.palette.primary).copy(alpha = 0.12f), RoundedCornerShape(50))
             .heightIn(min = 50.dp).padding(start = 16.dp, end = 1.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled,
                 role = Role.Button, onClickLabel = stringResource(R.string.edit), onClick = onEdit)
@@ -200,7 +231,7 @@ internal fun GravitySummary(title: String, theme: TaskTheme) {
 }
 
 @Composable
-internal fun GravityPersonality(text: String, theme: TaskTheme, receipt: TaskFeedback? = null) {
+internal fun GravityPersonality(text: String, theme: TaskTheme, receipt: TaskFeedback? = null, onDismiss: (() -> Unit)? = null) {
     val p = theme.gravityPalette()
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
         .background(Brush.horizontalGradient(listOf(Color(theme.palette.primaryContainer), Color(p.rowEnd))))
@@ -217,8 +248,22 @@ internal fun GravityPersonality(text: String, theme: TaskTheme, receipt: TaskFee
             drawPath(star, Color(theme.palette.primary))
             drawCircle(Color(theme.palette.primary), w * 0.055f, Offset(w * 0.89f, w * 0.12f))
         }
+        if (receipt == null) Box(Modifier.width(1.dp).height(18.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)))
         Text(text, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, lineHeight = 18.sp,
-            fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f), maxLines = 3, overflow = TextOverflow.Ellipsis)
+            fontWeight = FontWeight.Medium, fontStyle = if (receipt == null) FontStyle.Italic else FontStyle.Normal,
+            modifier = Modifier.weight(1f), maxLines = if (receipt == null) 3 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
+        if (receipt != null && onDismiss != null) {
+            val dismissLabel = stringResource(R.string.dismiss_feedback)
+            val ink = MaterialTheme.colorScheme.onSurface
+            IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp).testTag("dismiss-feedback")
+                .semantics { contentDescription = dismissLabel }) {
+                Canvas(Modifier.size(18.dp)) {
+                    val w = size.width; val stroke = 1.8.dp.toPx()
+                    drawLine(ink, Offset(w * 0.2f, w * 0.2f), Offset(w * 0.8f, w * 0.8f), stroke, StrokeCap.Round)
+                    drawLine(ink, Offset(w * 0.8f, w * 0.2f), Offset(w * 0.2f, w * 0.8f), stroke, StrokeCap.Round)
+                }
+            }
+        }
     }
 }
 
@@ -279,7 +324,7 @@ internal fun GravityDock(tab: String, theme: TaskTheme, canNavigate: Boolean, ca
         }
         Row(Modifier.fillMaxWidth().navigationBarsPadding().selectableGroup().padding(horizontal = 8.dp, vertical = 6.dp),
             verticalAlignment = Alignment.Bottom) {
-            DockTab(stringResource(R.string.pending), "pending", DockIcon.TASKS, tab == "pending", canNavigate, Modifier.weight(1f), theme, onPending)
+            DockTab(stringResource(R.string.pending), "pending", DockIcon.TASKS, tab == "pending", canNavigate, Modifier.weight(1.2f), theme, onPending)
             Box(Modifier.weight(0.8f).heightIn(min = 82.dp).padding(bottom = 16.dp), contentAlignment = Alignment.TopCenter) {
                 val addSource = remember { MutableInteractionSource() }; val addScale = GravityMotion.pressed(addSource)
                 val addLabel = stringResource(R.string.draft_label)
@@ -307,13 +352,23 @@ private fun DockTab(label: String, tag: String, icon: DockIcon, selected: Boolea
     modifier: Modifier, theme: TaskTheme, onClick: () -> Unit) {
     val tint by GravityMotion.selection(if (selected) Color(theme.gravityPalette().onDock) else MaterialTheme.colorScheme.primary, "gravity-dock-background")
     val foreground = if (enabled) tint else MaterialTheme.colorScheme.outline
+    val viewportWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
+    val compact = LocalDensity.current.fontScale >= 1.3f || viewportWidth < 360.dp
+    val visibleLabel = if (!compact) label else stringResource(when (tag) {
+        "pending" -> R.string.gravity_pending_short
+        "completed" -> R.string.gravity_completed_short
+        else -> R.string.gravity_history_short
+    })
     Column(modifier.heightIn(min = 76.dp)
         .testTag(tag).selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick)
+        .semantics { contentDescription = label }
         .padding(horizontal = 2.dp, vertical = 10.dp), verticalArrangement = Arrangement.Bottom,
         horizontalAlignment = Alignment.CenterHorizontally) {
         GravityDockIcon(icon, foreground, Modifier.testTag("dock-icon-" + tag))
         Spacer(Modifier.height(4.dp))
-        Text(label, color = if (enabled) Color(theme.gravityPalette().onDock) else MaterialTheme.colorScheme.outline, fontSize = 10.sp, lineHeight = 13.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            maxLines = 2, overflow = TextOverflow.Ellipsis)
+        Text(visibleLabel, Modifier.clearAndSetSemantics {},
+            color = if (enabled) Color(theme.gravityPalette().onDock) else MaterialTheme.colorScheme.outline,
+            fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }

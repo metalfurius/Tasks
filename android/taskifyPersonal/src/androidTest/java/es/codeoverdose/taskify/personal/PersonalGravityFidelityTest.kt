@@ -37,10 +37,10 @@ class PersonalGravityFidelityTest {
         override fun signOut(expected: ClientIdentity) = Unit
         override fun authStatus() = ClientAuthStatus(ClientAuthPhase.SIGNED_IN)
     }
-    private class Rows(owner: String) : ClientTaskRepository {
+    private class Rows(owner: String, ids: List<String> = List(6) { "gravity-e-$it" }) : ClientTaskRepository {
         private val due = Instant.now().atZone(ZoneId.systemDefault()).plusDays(1).withHour(18).withMinute(0).withSecond(0).withNano(0).toInstant()
         val values = listOf("Preparar entrenamiento", "Revisar Task0s", "Ordenar apuntes", "Comprar café", "Revisar calendario", "Planificar semana")
-            .mapIndexed { i, text -> TaskRecord("gravity-e-$i", text, false, owner, i.toDouble(), TaskInstant(1, 0),
+            .mapIndexed { i, text -> TaskRecord(ids[i], text, false, owner, i.toDouble(), TaskInstant(1, 0),
                 if (i == 3) TaskInstant(due.epochSecond, due.nano) else null) }
         var writes = 0
         override fun hasRecovery(ticket: SessionTicket) = false
@@ -91,7 +91,7 @@ class PersonalGravityFidelityTest {
                     it.boundsInRoot.height >= it.size.height - 1f && it.boundsInRoot.bottom <= dockTop
                 } == true
             }
-            assertTrue("E must display hero and at least four complete timeline tasks", visible >= 5)
+            assertEquals("E-equivalent fixture must show the hero and all five complete timeline tasks", 6, visible)
             compose.onNodeWithTag("personality-workload", useUnmergedTree = true).assertIsDisplayed()
             capture("gravity-e-native-dark.png")
             // Same exact data and owner under every selectable theme.
@@ -146,9 +146,21 @@ class PersonalGravityFidelityTest {
                 assertTrue(bounds.width >= 48 * density - 1 && bounds.height >= 48 * density - 1)
             }
             for (tag in listOf("pending", "completed", "history", "add-task", "account-menu", "toggle-search")) target(compose.onNodeWithTag(tag))
+            compose.onNodeWithTag("pending").assertContentDescriptionEquals("Pendientes")
+            compose.onNodeWithTag("completed").assertContentDescriptionEquals("Completadas")
+            compose.onNodeWithTag("history").assertContentDescriptionEquals("Historial")
             target(compose.onNodeWithContentDescription("Completar: Comprar café"))
             target(compose.onNodeWithTag("task-menu-gravity-e-3"))
             capture("gravity-e-320-font.png")
+            for (theme in listOf(TaskTheme.LIGHT, TaskTheme.SEPIA)) {
+                compose.onNodeWithTag("account-menu").performClick()
+                compose.onNodeWithTag("appearance-settings").performClick()
+                compose.onNodeWithTag("theme-" + theme.id).performScrollTo().performClick()
+                compose.onNodeWithTag("gravity-focus-title", useUnmergedTree = true).assertTextEquals("Comprar café").assertIsDisplayed()
+                target(compose.onNodeWithContentDescription("Completar: Comprar café"))
+                target(compose.onNodeWithTag("task-menu-gravity-e-3"))
+                capture("gravity-e-320-font-" + theme.id + ".png")
+            }
             for (row in rows.values) {
                 compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("task-" + row.id))
                 compose.onAllNodesWithTag("task-" + row.id).assertCountEquals(1)
@@ -156,6 +168,27 @@ class PersonalGravityFidelityTest {
             }
             assertEquals(0, rows.writes)
         } finally { compose.runOnIdle { store.clear() }; TaskThemePreferences.write(context, original) }
+    }
+
+    @Test fun taskIdsEqualToStructuralKeysRemainCanonicalAndSearchable() {
+        val store = ViewModelStore()
+        val ids = listOf("task-count-order", "gravity-summary", "task-search", "gravity-focus-card", "task-filter", "task-history")
+        val rows = Rows(owner.uid, ids)
+        lateinit var vm: TaskifyViewModel
+        compose.runOnIdle { vm = model(store, rows) }
+        try {
+            compose.setContent { TaskifyApp(vm) }
+            ready()
+            for (id in ids) {
+                compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("task-" + id))
+                compose.onAllNodesWithTag("task-" + id).assertCountEquals(1)
+            }
+            compose.onNodeWithTag("toggle-search").performClick()
+            compose.onNodeWithTag("search").performTextInput("Ordenar")
+            compose.onNodeWithTag("task-task-search").assertIsDisplayed()
+            compose.onNodeWithTag("gravity-focus").assertDoesNotExist()
+            assertEquals(0, rows.writes)
+        } finally { compose.runOnIdle { store.clear() } }
     }
 
 }
