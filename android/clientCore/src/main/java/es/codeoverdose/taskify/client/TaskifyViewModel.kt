@@ -8,6 +8,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
 
@@ -15,6 +16,7 @@ data class TaskifyUiState(
     val uid: String? = null, val account: String? = null, val sessionLease: Long? = null, val tasks: List<TaskRecord> = emptyList(),
     val loaded: Boolean = false, val loading: Boolean = false, val saving: Boolean = false,
     val error: Int? = null, val confirmed: Boolean = false, val tasksStale: Boolean = false,
+    val lastConfirmedAt: Instant? = null,
     val authStatus: ClientAuthStatus = ClientAuthStatus(),
     val formReset: Long = 0, val deleteReset: Long = 0,
     val feedback: TaskFeedback? = null,
@@ -28,6 +30,7 @@ class TaskifyViewModel(
     val profile: ClientProfile,
     private val existingBackendFactory: ((SessionGate) -> ClientBackend?)? = null,
     private val reminderHooks: ClientReminderHooks? = null,
+    private val confirmationTime: () -> Instant = Instant::now,
     private val backendFactory: (SessionGate) -> ClientBackend,
 ) : ViewModel() {
     // A UID and numeric SDK lease can repeat after process death. A retained VM
@@ -53,6 +56,10 @@ class TaskifyViewModel(
     // conflates stale→fresh before Compose sees an intermediate frame.
     private var feedbackFreshnessEpoch = 0L
     private var feedbackIssuedAtFreshness: Long? = null
+    // Same-model presentation only, never disk/SDK cache or a restored identity.
+    // A successful SERVER projection is retained against its exact local ticket.
+    private data class ConfirmedSnapshot(val ticket: SessionTicket, val tasks: List<TaskRecord>, val at: Instant)
+    private var lastConfirmed: ConfirmedSnapshot? = null
     private var acceptedIdentity: ClientIdentity? = null
     private var loginEpoch = 0L
     private var loginPending = false
@@ -113,7 +120,27 @@ class TaskifyViewModel(
         }
     }
 
+    private fun rememberConfirmed(ticket: SessionTicket, tasks: List<TaskRecord>): ConfirmedSnapshot {
+        check(gate.accepts(ticket, backend?.session?.current()))
+        require(tasks.all { it.userId == ticket.uid } && tasks.map { it.id }.toSet().size == tasks.size)
+        return ConfirmedSnapshot(ticket, tasks.toList(), confirmationTime()).also { lastConfirmed = it }
+    }
+
+    private fun sameSessionSnapshot(ticket: SessionTicket): ConfirmedSnapshot? =
+        lastConfirmed?.takeIf { it.ticket == ticket && gate.accepts(ticket, backend?.session?.current()) }
+
+    /** Preserve only the last successful server view; loaded stays false so
+     * recovery/editor/write gates are NOT unlocked by having read-only content. */
+    private fun unavailableTasks(ticket: SessionTicket, loading: Boolean, error: Int?) {
+        val known = sameSessionSnapshot(ticket)
+        feedbackFreshnessEpoch++
+        mutableState.value = mutableState.value.copy(tasks = known?.tasks.orEmpty(),
+            loaded = false, loading = loading, saving = false, error = error,
+            confirmed = false, tasksStale = known != null, lastConfirmedAt = known?.at, feedback = null)
+    }
+
     private fun discardBackend() {
+        lastConfirmed = null
         acceptedIdentity?.let { identity -> reminder { revoked(identity) } }
         authListener?.close()
         authStatusListener?.close()
@@ -130,6 +157,7 @@ class TaskifyViewModel(
     }
 
     private fun publishIdentity(identity: ClientIdentity?) {
+        lastConfirmed = null
         val ticket = gate.change(identity)
         if (identity != null) reminder { accepted(identity) }
         subscriptionEpoch += 1
@@ -304,7 +332,7 @@ class TaskifyViewModel(
         val watching = subscriptionEpoch
         val loading = operationEpoch
         feedbackVerification = null
-        mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = true, error = null, confirmed = false, tasksStale = false, feedback = null)
+        unavailableTasks(ticket, loading = true, error = null)
         loadingJob = viewModelScope.launch {
             try {
                 val tasks = repository.list(ticket)
@@ -316,13 +344,14 @@ class TaskifyViewModel(
                     // verify the exact intent, even when its retained Task later succeeds.
                     val knownIntent = prior != null && (prior.verifyAfter == null || matches != null)
                     val presentation = RecoveryPresentation.choose(savedAfterDeadline, knownIntent, matches)
-                    mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false,
+                    val snapshot = rememberConfirmed(ticket, tasks)
+                    mutableState.value = mutableState.value.copy(tasks = snapshot.tasks, loaded = true, loading = false,
                         error = when (presentation) {
                             RecoveryPresentation.SUPERSEDED -> prior?.supersededMessage ?: R.string.operation_superseded
                             RecoveryPresentation.UNKNOWN_INTENT -> if (prior != null) R.string.operation_unverified else R.string.recovered_unknown
                             else -> null
                         },
-                        confirmed = presentation == RecoveryPresentation.CONFIRMED, tasksStale = false)
+                        confirmed = presentation == RecoveryPresentation.CONFIRMED, tasksStale = false, lastConfirmedAt = snapshot.at)
                     if (savedAfterDeadline) prior?.onSaved?.invoke()
                     recovery = null
                     reminderConfirmed(ticket, tasks)
@@ -330,26 +359,36 @@ class TaskifyViewModel(
                         if (!gate.accepts(ticket, clients.session.current()) || watching != subscriptionEpoch || mutableState.value.saving) return@watch
                         val before = mutableState.value
                         if (stale || error != null || tasks == null) reminderInvalidate(ticket)
-                        else reminderConfirmed(ticket, tasks)
                         mutableState.value = if (stale) {
                             feedbackFreshnessEpoch += 1
                             // Keep an undisplayed exact ACK receipt through a transient metadata
                             // notification, but the UI must hide it while stale. Reverify on server data.
-                            before.copy(tasksStale = true)
+                            val known = sameSessionSnapshot(ticket)
+                            before.copy(tasks = known?.tasks.orEmpty(), tasksStale = known != null,
+                                lastConfirmedAt = known?.at)
                         } else if (error != null || tasks == null) {
                             feedbackVerification = null
-                            before.copy(tasks = emptyList(), loaded = false, loading = false, error = R.string.load_error, confirmed = false, tasksStale = false, feedback = null)
+                            unavailableTasks(ticket, loading = false, error = R.string.load_error)
+                            mutableState.value
                         } else {
+                            val snapshot = try { rememberConfirmed(ticket, tasks) } catch (_: Exception) {
+                                reminderInvalidate(ticket)
+                                feedbackVerification = null
+                                unavailableTasks(ticket, loading = false, error = R.string.load_error)
+                                return@watch
+                            }
+                            reminderConfirmed(ticket, snapshot.tasks)
                             val guard = feedbackVerification?.takeIf { it.operationId == before.feedback?.operationId }
                             val matches = guard?.verify?.invoke(tasks)
                             val changed = guard != null && matches != true
                             if (changed) feedbackVerification = null
-                            before.copy(tasks = tasks, loaded = true, loading = false,
+                            before.copy(tasks = snapshot.tasks, loaded = true, loading = false,
                                 error = if (changed) {
                                     if (matches == false) guard?.supersededMessage ?: R.string.operation_superseded else R.string.operation_unverified
                                 } else before.error?.takeIf { it == R.string.order_changed_after || it == R.string.recovered_unknown ||
                                     it == R.string.operation_superseded || it == R.string.operation_unverified },
-                                confirmed = before.confirmed && !changed, tasksStale = false, feedback = if (changed) null else before.feedback)
+                                confirmed = before.confirmed && !changed, tasksStale = false,
+                                lastConfirmedAt = snapshot.at, feedback = if (changed) null else before.feedback)
                         }
                     }
                 }
@@ -358,7 +397,7 @@ class TaskifyViewModel(
             } catch (_: Exception) {
                 if (gate.accepts(ticket, clients.session.current()) && loading == operationEpoch) {
                     reminderInvalidate(ticket)
-                    mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, error = R.string.load_error)
+                    unavailableTasks(ticket, loading = false, error = R.string.load_error)
                 }
             }
         }
@@ -480,12 +519,13 @@ class TaskifyViewModel(
                     val confirmedCurrent = verifyAfter == null || matches == true
                     // A confirmed SDK write is consumed even if its result has since been superseded.
                     // Only a matching *current* read-back can claim success or present personality.
+                    val snapshot = rememberConfirmed(ticket, tasks)
                     val event = feedbackKind?.takeIf { confirmedCurrent }?.let { TaskFeedback(operationId, ticket.lease, it) }
                     feedbackIssuedAtFreshness = event?.let { feedbackFreshnessEpoch }
                     feedbackVerification = if (event != null && verifyAfter != null) FeedbackVerification(operationId, verifyAfter, supersededMessage) else null
-                    mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, saving = false,
+                    mutableState.value = mutableState.value.copy(tasks = snapshot.tasks, loaded = true, loading = false, saving = false,
                         error = if (confirmedCurrent) null else if (matches == false) supersededMessage else R.string.operation_unverified,
-                        confirmed = confirmedCurrent, tasksStale = false, feedback = event)
+                        confirmed = confirmedCurrent, tasksStale = false, lastConfirmedAt = snapshot.at, feedback = event)
                     reminderConfirmed(ticket, tasks)
                     onSaved()
                 }
@@ -499,13 +539,14 @@ class TaskifyViewModel(
                     subscriptionEpoch += 1
                     listener?.close()
                     listener = null
-                    mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, saving = false, error = if (failure is OrderConflictException && !pendingResult) R.string.order_conflict else R.string.save_error,
-                        confirmed = false, tasksStale = false, feedback = null)
+                    unavailableTasks(ticket, loading = false,
+                        error = if (failure is OrderConflictException && !pendingResult) R.string.order_conflict else R.string.save_error)
                 }
             }
         }
     }
     override fun onCleared() {
+        lastConfirmed = null
         loginEpoch += 1
         loginPending = false
         loginJob?.cancel()

@@ -547,17 +547,22 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     state.error?.let { error ->
                         Text(stringResource(error), Modifier.testTag("error").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
-                        if (state.uid != null && !state.loaded) TextButton(onClick = model::reload, modifier = Modifier.testTag("retry")) {
-                            Text(stringResource(R.string.retry))
-                        }
                     }
                     if (state.loading || state.saving) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                         Text(stringResource(if (state.saving) taskCopy.saving else taskCopy.loading), Modifier.testTag("busy").semantics { liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.bodySmall)
                     }
-                    if (state.tasksStale) Text(stringResource(R.string.tasks_stale), Modifier.testTag("tasks-stale").semantics { liveRegion = LiveRegionMode.Polite },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (state.uid != null && (!state.loaded || state.tasksStale) && !state.loading && !state.saving) {
+                        TextButton(onClick = model::reload, modifier = Modifier.heightIn(min = 48.dp).testTag("retry")) {
+                            Text(stringResource(R.string.retry))
+                        }
+                    }
+                    if (state.tasksStale) {
+                        Text(stringResource(R.string.tasks_stale), Modifier.testTag("tasks-stale").semantics { liveRegion = LiveRegionMode.Polite },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LastConfirmedStatus(state, "last-confirmed")
+                    }
                     if (state.confirmed && state.feedback == null && !state.saving && !state.tasksStale) Text(stringResource(taskCopy.confirmed), Modifier.testTag("confirmed"), style = MaterialTheme.typography.labelSmall)
                 }
             }
@@ -669,7 +674,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                 onEdit = { openEditor(task) }, actions = controls)
                         }
                     }
-                    if (state.loaded) item(key = "task-count-order") {
+                    if (state.loaded || (state.tasksStale && state.lastConfirmedAt != null)) item(key = "task-count-order") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(if (orderView) stringResource(R.string.gravity_order_title)
@@ -695,6 +700,11 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         GravitySummary(if (gravityFocus.overdue > 0)
                             pluralStringResource(R.plurals.gravity_overdue_count, gravityFocus.overdue, gravityFocus.overdue)
                             else stringResource(R.string.gravity_no_due), theme)
+                    }
+                    if (state.tasksStale && state.lastConfirmedAt != null && shown.isEmpty()) item(key = "last-known-empty") {
+                        Text(stringResource(if (search.isBlank()) R.string.last_confirmed_empty else R.string.last_confirmed_no_matches),
+                            Modifier.testTag("last-known-empty"), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (state.loaded && !state.loading && !state.tasksStale && shown.isEmpty()) item { EmptyView(if (search.isBlank()) R.string.empty else R.string.no_matches, "empty") }
                     itemsIndexed(displayedRows, key = { _, task -> "task:" + task.id }) { index, task ->
@@ -781,10 +791,15 @@ private fun TaskEditor(
             state.error?.let {
                 Text(stringResource(it), color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("editor-error").semantics { liveRegion = LiveRegionMode.Polite })
-                if (!state.loaded && !state.loading) TextButton(onClick = onRetry, modifier = Modifier.testTag("editor-retry")) { Text(stringResource(R.string.retry)) }
             }
-            if (state.tasksStale) Text(stringResource(R.string.tasks_stale), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("editor-stale").semantics { liveRegion = LiveRegionMode.Polite })
+            if ((!state.loaded || state.tasksStale) && !state.loading && !state.saving) {
+                TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp).testTag("editor-retry")) { Text(stringResource(R.string.retry)) }
+            }
+            if (state.tasksStale) {
+                Text(stringResource(R.string.tasks_stale), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("editor-stale").semantics { liveRegion = LiveRegionMode.Polite })
+                LastConfirmedStatus(state, "editor-last-confirmed")
+            }
             if (state.saving || state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             val saveSource = remember { MutableInteractionSource() }
             val saveScale = GravityMotion.pressed(saveSource, contraction = 0.97f)
@@ -794,6 +809,16 @@ private fun TaskEditor(
                     Modifier.graphicsLayer { scaleX = saveScale.value; scaleY = saveScale.value })
             }
         }
+    }
+}
+
+@Composable
+private fun LastConfirmedStatus(state: TaskifyUiState, tag: String) {
+    state.lastConfirmedAt?.let { confirmed ->
+        val stamp = confirmed.atZone(ZoneId.systemDefault()).format(
+            DateTimeFormatter.ofPattern("d MMM uuuu · HH:mm:ss z", java.util.Locale.forLanguageTag("es-ES")))
+        Text(stringResource(R.string.last_confirmed_at, stamp), Modifier.testTag(tag),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 

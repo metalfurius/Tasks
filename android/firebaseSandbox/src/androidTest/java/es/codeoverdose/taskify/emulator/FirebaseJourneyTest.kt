@@ -15,6 +15,10 @@ import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ActivityScenario
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
@@ -865,11 +869,20 @@ class FirebaseJourneyTest {
                 clients.db.disableNetwork().confirmed()
                 waitFor(hasTestTag("editor-stale"))
                 compose.onNodeWithTag("save").assertIsNotEnabled()
+                // Deliberate retry while actually offline must retain the prior
+                // successful server list and this unsent draft, never a fresh empty.
+                click("editor-retry")
+                waitFor(hasTestTag("editor-error"))
+                compose.onNodeWithTag("editor-last-confirmed").performScrollTo().assertTextContains("Solo lectura", substring = true)
+                compose.onNodeWithTag("save").assertIsNotEnabled()
+                compose.onNodeWithTag("editor-error").performScrollTo().assertIsDisplayed()
+                captureCurrentRootEvidence("firebase-read-continuity-draft.png", "editor-error")
                 scenario.recreate()
                 waitFor(hasTestTag("editor-stale"))
                 assertEquals("Borrador sin conexión", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
                 compose.onNodeWithTag("save").assertIsNotEnabled()
                 clients.db.enableNetwork().confirmed()
+                click("editor-retry")
                 waitFor(hasTestTag("save") and isEnabled())
                 assertEquals("Borrador sin conexión", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
                 click("cancel-editor")
@@ -1158,6 +1171,75 @@ class FirebaseJourneyTest {
             }
         } finally {
             clients.db.enableNetwork().confirmed()
+            clients.signOutAccepted()
+        }
+    }
+    @Test fun realAcknowledgedWriteReadFailureRetainsOnlyPriorProjectionUntilExplicitServerRecovery(): Unit = runBlocking {
+        val clients = EmulatorBackend.get(context)
+        clients.signOutAccepted(); clients.session.login("A")
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val store = ViewModelStore()
+        lateinit var model: TaskifyViewModel
+        val created = java.util.concurrent.atomic.AtomicReference<String?>(null)
+        val writeCount = java.util.concurrent.atomic.AtomicInteger()
+        val marker = "Una sola creación de continuidad SDK"
+        try {
+            instrumentation.runOnMainSync {
+                model = ViewModelProvider.create(store,
+                    viewModelFactory {
+                        initializer {
+                            TaskifyViewModel(ClientProfile.EMULATOR) { gate ->
+                                val original = clients.client(gate)
+                                val real = original.tasks
+                                val controlled = object : ClientTaskRepository by real {
+                                    override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String {
+                                        writeCount.incrementAndGet()
+                                        val id = real.create(ticket, text, due)
+                                        created.set(id)
+                                        // Commit genuinely completed, then the actual SDK SERVER
+                                        // read fails offline. No fake success, exception or cache read.
+                                        clients.db.disableNetwork().confirmed()
+                                        return id
+                                    }
+                                }
+                                original.copy(tasks = controlled)
+                            }
+                        }
+                    })[TaskifyViewModel::class]
+            }
+            compose.waitUntil(20_000) { model.state.value.loaded }
+            val before = model.state.value.tasks.toList()
+            val stamp = checkNotNull(model.state.value.lastConfirmedAt)
+            val historyBefore = clients.db.collection("history").whereEqualTo("userId", checkNotNull(model.state.value.uid))
+                .whereEqualTo("taskText", marker).get(Source.SERVER).confirmed().documents.map { it.id }.toSet()
+            instrumentation.runOnMainSync { model.create(marker, "") }
+            compose.waitUntil(25_000) { model.state.value.error == es.codeoverdose.taskify.client.R.string.save_error }
+            assertEquals(before, model.state.value.tasks)
+            assertEquals(stamp, model.state.value.lastConfirmedAt)
+            assertFalse(model.state.value.loaded); assertTrue(model.state.value.tasksStale)
+            assertEquals(0L, model.state.value.formReset); assertNull(model.state.value.feedback)
+            assertEquals(1, writeCount.get())
+            instrumentation.runOnMainSync { model.create(marker, ""); model.reload() }
+            compose.waitUntil(25_000) { !model.state.value.loading }
+            assertEquals(1, writeCount.get()); assertEquals(before, model.state.value.tasks)
+            clients.db.enableNetwork().confirmed()
+            instrumentation.runOnMainSync { model.reload() }
+            compose.waitUntil(20_000) { model.state.value.loaded && !model.state.value.tasksStale }
+            assertEquals(1, writeCount.get()); assertEquals(1L, model.state.value.formReset)
+            assertNull(model.state.value.feedback)
+            assertEquals(1, model.state.value.tasks.count { it.id == created.get() && it.text == marker })
+            val historyAfter = clients.db.collection("history").whereEqualTo("userId", checkNotNull(model.state.value.uid))
+                .whereEqualTo("taskText", marker).get(Source.SERVER).confirmed()
+            assertEquals(historyBefore.size + 1, historyAfter.size())
+            val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+            File(evidence, "firebase-read-continuity-contract.json").writeText(
+                """{"realSdkCommit":true,"actualServerReadFailedOffline":true,"priorProjectionRetained":true,"readOnlyUntilServer":true,"noReplay":true,"oneCreateOneHistory":true,"explicitRecovery":true,"durableOffline":false}""")
+            // Cleanup only this synthetic record and exact synthetic history row.
+            created.get()?.let { clients.db.collection("tasks").document(it).delete().confirmed() }
+            historyAfter.documents.filter { it.id !in historyBefore }.forEach { it.reference.delete().confirmed() }
+        } finally {
+            clients.db.enableNetwork().confirmed()
+            instrumentation.runOnMainSync { store.clear() }
             clients.signOutAccepted()
         }
     }

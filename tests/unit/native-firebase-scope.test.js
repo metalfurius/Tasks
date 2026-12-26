@@ -31,6 +31,21 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(coreVm, /TaskFeedback\(operationId, ticket.lease, it\)/);
     assert.match(coreVm, /val confirmedCurrent = verifyAfter == null \|\| matches == true/);
     assert.match(coreVm, /MutationRecovery\(ticket, onSaved, verifyAfter, supersededMessage\)/);
+    assert.match(coreVm, /private data class ConfirmedSnapshot\(val ticket: SessionTicket, val tasks: List<TaskRecord>, val at: Instant\)/);
+    assert.match(coreVm, /it.ticket == ticket && gate.accepts\(ticket, backend\?\.session\?\.current\(\)\)/);
+    assert.match(coreVm, /tasks.toList\(\), confirmationTime\(\)/);
+    assert.match(coreVm, /loaded = false, loading = loading, saving = false/);
+    assert.match(coreVm, /lastConfirmedAt = known\?\.at, feedback = null/);
+    assert.match(coreVm, /private fun publishIdentity\(identity: ClientIdentity\?\) \{\s*lastConfirmed = null/);
+    assert.match(coreVm, /override fun onCleared\(\) \{\s*lastConfirmed = null/);
+    assert.doesNotMatch(coreVm, /SharedPreferences|FileOutputStream|AtomicFile|DiskCacheSettings|DataStore/);
+    const continuity = await read('android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalReadContinuityTest.kt');
+    assert.match(continuity, /StateRestorationTester/);
+    assert.match(continuity, /cancel-editor"\).assertIsNotEnabled/);
+    assert.match(continuity, /read-continuity-contract.json/);
+    assert.match(continuity, /assertEquals\(1, rows.writes\)/);
+    assert.match(continuity, /assertNull\(model.state.value.lastConfirmedAt\)/);
+
     const screen = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyScreen.kt');
     assert.match(screen, /Scaffold\(/);
     assert.doesNotMatch(screen, /FloatingActionButton\(|floatingActionButton\s*=/);
@@ -219,8 +234,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(personal, /!enableTemplate \|\| it.buildType != "release"/);
     assert.match(personal, /isDebuggable = false/);
     assert.match(personal, /signingConfig = null/);
-    assert.match(personal, /versionCode = if \(upgradeProbe == "7"\) 7 else 6/);
-    assert.match(personal, /upgradeProbe == "7" &&[\s\S]*?GITHUB_ACTIONS"\).orNull == "true"/);
+    assert.match(personal, /versionCode = if \(upgradeProbe == "8"\) 8 else 7/);
+    assert.match(personal, /upgradeProbe == "8" &&[\s\S]*?GITHUB_ACTIONS"\).orNull == "true"/);
     assert.match(personal, /withFlavor\("connection" to "fixture"\)\)[\s\S]*?if \(it.buildType != "debug"\) it.enable = false/);
     assert.match(personal, /implementation\(project\(":googleIdentity"\)\)/);
     assert.match(personal, /implementation\(project\(":firebaseClient"\)\)/);
@@ -407,8 +422,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(templateProbe, /airplane-mode enable/);
     assert.match(templateProbe, /--v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true/);
     assert.match(templateProbe, /:taskifyPersonal:assemblePersonalRelease/);
-    assert.match(templateProbe, /-PtaskifyPersonalTemplateUpgradeProbe=7/);
-    assert.match(templateProbe, /adb install -r "\$work\/v7-signed.apk"/);
+    assert.match(templateProbe, /-PtaskifyPersonalTemplateUpgradeProbe=8/);
+    assert.match(templateProbe, /adb install -r "\$work\/v8-signed.apk"/);
     assert.match(templateProbe, /test "\$\(first_install\)" = "\$initial"/);
     assert.match(workflow, /:taskifyPersonal:tasks -PtaskifyPersonalEnable=true/);
     assert.match(personal, /androidx.work:work-runtime-ktx:2.12.0/);

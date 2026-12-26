@@ -1,6 +1,6 @@
-# Taskify native Android — AN-01 local sandbox
+# Task0s native Android — current personal client and isolated test foundations
 
-The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desktop web client**, on 2026-12-25. This module is the first reversible vertical slice, not a wrapper or a production replacement.
+The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desktop web client**, on 2026-12-25. The current personal composition and Gravity UI are described in AN-03e through AN-06a below. The original AN-01 section is historical test-foundation documentation, not the current product status.
 
 ## What this slice does
 - Native launcher, Compose task list, create, complete and reopen.
@@ -918,3 +918,38 @@ This personal template compiles versionCode 6, versionName 0.9-gravity; the
 isolated CI-only synthetic upgrade compiles version 7. The prior version 5
 remains a historical validated unsigned template. As before, actual physical
 installation, Google consent and notification timing are not proven by fixtures.
+
+
+### AN-06a — Read continuity within the exact accepted model/session
+
+The native core copies each successful confirmed SERVER task list into an in-memory snapshot
+bound to the exact `SessionTicket` (UID, gateway lease, local gate generation) and model. A
+reload, listener failure or failed mutation readback retains that snapshot as read-only rather
+than blanking the screen. Its last-confirmed wall time is explicitly informational. Cache or
+pending-write SDK metadata cannot replace it; foreign/duplicate rows are rejected. An initial
+read failure has no snapshot. A prior empty snapshot is labeled historical, not current empty.
+
+Authoritative `loaded` remains false on reload/read errors/uncertain writes. Retained content
+cannot unlock create/edit/complete/reopen/delete/order, the featured hero, current workload,
+ACK/haptic or local reminder preparation. Explicit Retry requires a fresh server read and the
+existing WriteFence recovery before unlocking. A submitted ambiguous editor stays blocked and
+its draft cannot replay; an unsent same-session draft remains intact through recreation.
+Known owner/lease loss, logout, model clear and cold model initialization clear the snapshot.
+No task persistence, SDK disk cache, login restoration, offline mutation queue, new permission,
+server query or backend change is introduced. History retains its separate confirmed/cutoff
+policy; this cut does not persist or retain failed history responses.
+
+The new pure JVM tests cover first-load/true-empty/nonempty/reload/listener/stale/invalid data,
+all write gates, immutable copy and wall-clock reversal, known late/foreign/same-UID new-lease
+callbacks and model disposal. Actual synthetic 320dp/150% Compose tests prove a retained literal
+row, disabled controls, last-confirmed status, restored unsent draft, blocked uncertain submitted
+editor and explicit one-write recovery. Actual Auth/Firestore emulator tests force a successful
+SDK commit followed by an offline SERVER read and verify the old list remains visible to the
+model until explicit online recovery, with one task and history entry, not automatic retry.
+These proofs do not certify physical airplane mode, process-death persistence or real account data.
+
+The personal prerelease compiles versionCode **7**, versionName **0.9.1-continuity**; its public
+synthetic same-signer upgrade compiles version **8**. Stable private signer/configuration remain
+outside CI. The previous compact Gravity appearance is unchanged apart from honest unavailable
+status/retry text shown only in the affected states. Stable 1.0 remains a release-acceptance goal,
+not a version-name shortcut; consult the root roadmap for remaining bounded work.

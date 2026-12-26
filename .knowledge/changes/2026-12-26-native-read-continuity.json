@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-read-continuity",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Preserve the exact accepted model session last-confirmed task projection read-only during transient server failures without weakening editor, recovery, owner or write fences; reconcile the living 1.0 roadmap.",
+  "documents": ["README.md"],
+  "evidence": ["android/README.md", "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViewModel.kt", "android/clientCore/src/test/java/es/codeoverdose/taskify/client/TaskReadContinuityTest.kt", "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalReadContinuityTest.kt", "android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseJourneyTest.kt"]
+}
