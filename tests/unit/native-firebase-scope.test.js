@@ -24,7 +24,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     const coreVm = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViewModel.kt');
     assert.doesNotMatch(coreVm, /com\.google\.firebase|EmulatorBackend|FirebaseTaskAdapter/);
     assert.match(coreVm, /if \(profile.configured\) \{/);
-    assert.match(coreVm, /val clients = backendFactory\(gate\)/);
+    assert.match(coreVm, /val clients = if \(profile.personal\) existingBackendFactory\?\.invoke\(gate\) else backendFactory\(gate\)/);
     assert.match(coreVm, /check\(identity.loginKey == account && identity == auth.current\(\)\)/);
     assert.match(coreVm, /acceptedIdentity = clients.session.claim\(\)/);
     assert.match(coreVm, /session\?\.signOut\(lease\)/);
@@ -60,7 +60,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(candidate, /withBuildType\("release"\)\) \{ it.enable = false/);
     assert.match(candidate, /implementation\(project\(":clientCore"\)\)/);
     assert.doesNotMatch(candidate, /firebaseClient|firebase-auth|firebase-firestore|google-services|credentials-play-services/);
-    // Google credential preparation is a compiled, tested but deliberately unbundled library.
+    // The demo, emulator and unconfigured candidate never bundle the personal Google adapter.
     for (const build of [demo, core, sandbox, transport, candidate]) {
         assert.doesNotMatch(build, /project\(":googleIdentity"\)|credentials-play-services-auth|googleid:/);
     }
@@ -103,6 +103,68 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(identitySession, /cleanupGeneration != generation/);
     assert.match(identitySession, /cleanupJob.invokeOnCompletion/);
     assert.match(identitySession, /GoogleIdentityFailure.PROCESS_UNAVAILABLE/);
+
+    const personal = await read('android/taskifyPersonal/build.gradle.kts');
+    assert.match(personal, /applicationId = "es.codeoverdose.taskify"/);
+    assert.match(personal, /applicationIdSuffix = ".personalfixture"/);
+    assert.match(personal, /check\(enablePersonal == \(suppliedPath != null\)\)/);
+    assert.match(personal, /file.isAbsolute && file.isFile/);
+    assert.match(personal, /!canonical.toPath\(\).startsWith\(rootProject.rootDir.parentFile.canonicalFile.toPath\(\)\)/);
+    assert.match(personal, /!enablePersonal \|\| it.buildType != "release"/);
+    assert.match(personal, /withFlavor\("connection" to "fixture"\)\)[\s\S]*?if \(it.buildType != "debug"\) it.enable = false/);
+    assert.match(personal, /implementation\(project\(":googleIdentity"\)\)/);
+    assert.match(personal, /implementation\(project\(":firebaseClient"\)\)/);
+    assert.doesNotMatch(personal, /google-services|signingConfig|System.getenv|keystore/);
+    const personalManifest = await read('android/taskifyPersonal/src/main/AndroidManifest.xml');
+    assert.match(personalManifest, /android:allowBackup="false"/);
+    assert.match(personalManifest, /android:usesCleartextTraffic="false"/);
+    assert.match(personalManifest, /com.google.firebase.provider.FirebaseInitProvider"[\s\S]*?tools:node="remove"/);
+    assert.doesNotMatch(personalManifest, /android.permission.INTERNET/);
+    for (const source of ['fixture', 'androidTest']) {
+        const noNetwork = await read('android/taskifyPersonal/src/' + source + '/AndroidManifest.xml');
+        assert.match(noNetwork, /android.permission.INTERNET" tools:node="remove"/);
+    }
+    const liveManifest = await read('android/taskifyPersonal/src/personal/AndroidManifest.xml');
+    assert.match(liveManifest, /android.permission.INTERNET/);
+    const personalConfig = await read('android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalConfiguration.kt');
+    assert.match(personalConfig, /signing.apkContentsSigners/);
+    assert.match(personalConfig, /signatures\).single\(\)/);
+    assert.match(personalConfig, /installed.packageName == expectedPackage/);
+    assert.match(personalConfig, /installed.signingSha256.lowercase\(Locale.ROOT\) == signingSha256/);
+    assert.match(personalConfig, /value.keySet\(\) == fields/);
+    const runtime = await read('android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalRuntime.kt');
+    assert.match(runtime, /config.mode == PersonalMode.LIVE && context.packageName == PERSONAL_PACKAGE/);
+    assert.match(runtime, /override fun existing\(gate: SessionGate\): ClientBackend\? = clients\?\.backend\(gate\)/);
+    const opening = runtime.split('override fun open(gate: SessionGate): ClientBackend {')[1]?.split('private inner class LiveClients')[0];
+    assert.ok(opening);
+    assert.ok(opening.indexOf('config.verify(InstalledIdentity.read(context))') < opening.indexOf('FirebaseApp.initializeApp'));
+    assert.match(opening, /FirebaseApp.initializeApp\(context, options, APP_NAME\)/);
+    assert.match(opening, /FirebaseAuth.getInstance\(app\)/);
+    assert.match(opening, /host, config.owner\)/);
+    assert.match(runtime, /private val db by lazy/);
+    assert.match(runtime, /setLocalCacheSettings\(MemoryCacheSettings.newBuilder\(\).build\(\)\)/);
+    assert.match(runtime, /GuardedLazyTasks\(config.owner.firebaseUid, session, gate\)/);
+    assert.match(runtime, /FirebaseTaskAdapter\(auth, db, gate, writes, session::current\)/);
+    assert.doesNotMatch(runtime, /FirebaseApp.getInstance\(\)|FirebaseAuth.getInstance\(\)|FirebaseFirestore.getInstance\(\)|useEmulator|Log\.[a-z]+\(/);
+    const guarded = await read('android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/GuardedLazyTasks.kt');
+    assert.match(guarded, /private val delegate by lazy\(factory\)/);
+    assert.match(guarded, /identity\?\.uid == owner && identity.loginKey == PERSONAL_GOOGLE_KEY/);
+    assert.match(guarded, /ticket.uid == owner && gate.accepts\(ticket, identity\)/);
+    assert.ok(guarded.indexOf('gate.accepts(ticket, identity)') < guarded.indexOf('return delegate'));
+    assert.match(coreVm, /if \(backend == null && profile.personal\)/);
+    assert.match(coreVm, /account != PERSONAL_GOOGLE_KEY \|\| !before.authStatus.canChoose/);
+    assert.match(identitySession, /proof.subject != ownerPolicy.googleSubject/);
+    assert.ok(identitySession.indexOf('proof.subject != ownerPolicy.googleSubject') < identitySession.indexOf('firebase.signIn(proof)'));
+    assert.match(identitySession, /result.uid != ownerPolicy.firebaseUid/);
+    const fixtureEntry = await read('android/taskifyPersonal/src/fixture/java/es/codeoverdose/taskify/personal/FlavorComposition.kt');
+    assert.doesNotMatch(fixtureEntry, /FirebaseApp|FirebaseAuth|FirebaseFirestore|CredentialManager|AndroidPersonalRuntime|LiveComposition/);
+    const personalEntry = await read('android/taskifyPersonal/src/personal/java/es/codeoverdose/taskify/personal/FlavorComposition.kt');
+    assert.match(personalEntry, /check\(BuildConfig.PERSONAL_LIVE\)/);
+    assert.match(personalEntry, /LiveComposition.obtain\(context, BuildConfig.PERSONAL_CONFIGURATION\)/);
+    assert.doesNotMatch(personalEntry, /FixtureRuntime|FixtureProof/);
+    const personalActivity = await read('android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalActivity.kt');
+    assert.match(personalActivity, /ClientProfile.PERSONAL_CONFIGURATION_INVALID/);
+    assert.match(personalActivity, /existingBackendFactory = connection\?\.let \{ it::existing \}/);
     const candidateManifest = await read('android/taskify/src/main/AndroidManifest.xml');
     assert.doesNotMatch(candidateManifest, /uses-permission|FirebaseInitProvider/);
     assert.match(candidateManifest, /android:allowBackup="false"/);
@@ -182,4 +244,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(workflow, /:googleIdentity:connectedDebugAndroidTest/);
     assert.doesNotMatch(workflow, /android\/googleIdentity\/build\/outputs\/apk/);
     assert.doesNotMatch(workflow, /android\/taskify\/build\/outputs\/apk/);
+    assert.match(workflow, /:taskifyPersonal:testFixtureDebugUnitTest/);
+    assert.match(workflow, /:taskifyPersonal:connectedFixtureDebugAndroidTest/);
+    assert.doesNotMatch(workflow, /:taskifyPersonal:assemblePersonalRelease|taskifyPersonalEnable|android\/taskifyPersonal\/build\/outputs\/apk/);
 });

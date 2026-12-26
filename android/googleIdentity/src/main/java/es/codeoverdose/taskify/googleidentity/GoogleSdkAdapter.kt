@@ -86,19 +86,21 @@ object GoogleIdentityAdapter {
     private data class Entry(
         val config: GoogleIdentityConfiguration,
         val host: GoogleLoginHost,
+        val ownerPolicy: GoogleOwnerPolicy,
         val session: GoogleIdentitySession,
     )
     private val processes = IdentityHashMap<FirebaseAuth, Entry>()
 
     /** Future composition must supply a preconfigured, verified FirebaseAuth and the Web
      * OAuth client ID (not an Android client ID), matching the existing web project.
-     * One process gateway owns each injected Auth instance. No app uses this method yet. */
+     * One process gateway owns each injected Auth instance; only the explicitly configured personal composition supplies it. */
     @Synchronized
     fun fromVerifiedConfiguration(
         context: Context,
         auth: FirebaseAuth,
         config: GoogleIdentityConfiguration,
         host: GoogleLoginHost,
+        ownerPolicy: GoogleOwnerPolicy,
     ): GoogleIdentitySession {
         val appContext = context.applicationContext
         val app = auth.app
@@ -107,7 +109,7 @@ object GoogleIdentityAdapter {
         ) throw GoogleIdentityException(GoogleIdentityFailure.CONFIGURATION_MISMATCH)
 
         processes[auth]?.let { existing ->
-            if (existing.config != config || existing.host !== host) {
+            if (existing.config != config || existing.host !== host || existing.ownerPolicy != ownerPolicy) {
                 throw GoogleIdentityException(GoogleIdentityFailure.CONFIGURATION_MISMATCH)
             }
             return existing.session
@@ -118,9 +120,9 @@ object GoogleIdentityAdapter {
         val process = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val session = GoogleIdentitySession(
             AndroidGoogleCredentialPort(manager, config.webOAuthClientId, host),
-            AndroidFirebaseGooglePort(auth), process,
+            AndroidFirebaseGooglePort(auth), process, ownerPolicy = ownerPolicy,
         )
-        processes[auth] = Entry(config, host, session)
+        processes[auth] = Entry(config, host, ownerPolicy, session)
         return session
     }
 }

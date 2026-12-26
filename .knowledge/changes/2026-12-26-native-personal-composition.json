@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-personal-composition",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Compose the verified personal Android Google/owner/Firestore path with cold startup and exact signer boundaries; exercise separated synthetic no-network fixture UI and keep actual registration, private signing and real data access gated.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "android/taskifyPersonal/build.gradle.kts",
+    "android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalConfiguration.kt",
+    "android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalRuntime.kt",
+    "android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/GuardedLazyTasks.kt",
+    "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalFixtureJourneyTest.kt",
+    ".github/workflows/android.yml"
+  ]
+}

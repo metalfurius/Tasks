@@ -104,10 +104,10 @@ class GoogleIdentitySessionTest {
         }
     }
 
-    private class Fixture(scope: CoroutineScope, initial: RawFirebaseIdentity? = null) {
+    private class Fixture(scope: CoroutineScope, initial: RawFirebaseIdentity? = null, policy: GoogleOwnerPolicy? = null) {
         val credentials = FakeCredentials()
         val firebase = FakeFirebase(initial)
-        val session = GoogleIdentitySession(credentials, firebase, scope, exchangeDeadlineMillis = 1_000)
+        val session = GoogleIdentitySession(credentials, firebase, scope, exchangeDeadlineMillis = 1_000, ownerPolicy = policy)
         fun phase() = session.status.value.phase
         fun failure() = session.status.value.failure
     }
@@ -140,6 +140,40 @@ class GoogleIdentitySessionTest {
         pending.success(identity)
         runCurrent()
         return task.await()
+    }
+
+    @Test fun personalOwnerPolicyRejectsOtherSubjectBeforeAnyFirebaseExchange(): Unit = runTest {
+        val f = Fixture(backgroundScope, policy = GoogleOwnerPolicy(userA.uid, checkNotNull(userA.googleSubject)))
+        val operation = async { runCatching { f.session.login(GOOGLE_LOGIN_KEY) } }
+        runCurrent()
+        f.credentials.select(checkNotNull(userB.googleSubject))
+        runCurrent()
+        assertEquals(GoogleIdentityFailure.ACCOUNT_NOT_AUTHORIZED, failure(operation.await()))
+        assertEquals(0, f.firebase.attempts.size)
+        assertNull(f.session.current())
+        assertNull(f.session.claim())
+        assertEquals(1, f.credentials.clears)
+        assertEquals(GoogleIdentityPhase.READY, f.phase())
+        val valid = accept(f, userA)
+        assertEquals(userA.uid, valid.uid)
+    }
+
+    @Test fun personalOwnerPolicyRejectsUnexpectedFirebaseUidEvenWithSameGoogleSubject(): Unit = runTest {
+        val f = Fixture(backgroundScope, policy = GoogleOwnerPolicy(userA.uid, checkNotNull(userA.googleSubject)))
+        val operation = async { runCatching { f.session.login(GOOGLE_LOGIN_KEY) } }
+        runCurrent()
+        f.credentials.select(checkNotNull(userA.googleSubject))
+        runCurrent()
+        val wrongUid = userA.copy(uid = userB.uid)
+        f.firebase.rawIdentityChanged(wrongUid)
+        f.firebase.attempts.single().success(wrongUid)
+        runCurrent()
+        assertEquals(GoogleIdentityFailure.ACCOUNT_NOT_AUTHORIZED, failure(operation.await()))
+        assertNull(f.session.current())
+        assertNull(f.session.claim())
+        assertNull(f.firebase.rawIdentity())
+        assertEquals(GoogleIdentityPhase.READY, f.phase())
+        assertEquals(userA.uid, accept(f, userA).uid)
     }
 
     @Test fun constructionAndClaimDoNotLaunchProviderOrAcceptRawProjection(): Unit = runTest {

@@ -95,6 +95,35 @@ class TaskifyClientTest {
         override suspend fun delete(ticket: SessionTicket, id: String) = error("Not used by this fake")
     }
 
+    @Test fun personalProfileColdFactoryWaitsForExplicitGoogleAndNeverAdoptsRawCallback() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val session = FakeSession()
+            var opens = 0
+            lateinit var repository: FakeRepository
+            val authorized = ClientIdentity("synthetic-personal", PERSONAL_GOOGLE_KEY, 1)
+            val model = TaskifyViewModel(ClientProfile.PERSONAL_CONFIGURED, existingBackendFactory = { null }) { gate ->
+                opens++
+                repository = FakeRepository(gate, session)
+                ClientBackend(session, repository)
+            }
+            model.login("A"); model.create("not authorized", ""); model.reload(); model.openHistory()
+            runCurrent()
+            assertEquals(0, opens)
+            model.login(PERSONAL_GOOGLE_KEY); runCurrent()
+            assertEquals(1, opens)
+            assertEquals(PERSONAL_GOOGLE_KEY, session.attempts.single().first)
+            session.emit(authorized); runCurrent()
+            assertNull(model.state.value.uid)
+            assertTrue(repository.reads.isEmpty())
+            session.attempts.single().second.complete(authorized); runCurrent()
+            assertEquals(authorized.uid, model.state.value.uid)
+            assertEquals(repository.rows(authorized.uid), model.state.value.tasks)
+            model.signOut()
+            assertTrue(model.state.value.tasks.isEmpty())
+        } finally { Dispatchers.resetMain() }
+    }
+
     @Test fun unconfiguredProfileDoesNotEvenEvaluateConnectionFactory() = runTest {
         var constructed = false
         val model = TaskifyViewModel(ClientProfile.CANDIDATE_UNCONFIGURED) {

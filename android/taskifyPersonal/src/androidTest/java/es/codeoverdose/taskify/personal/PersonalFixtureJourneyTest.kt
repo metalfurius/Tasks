@@ -1,0 +1,128 @@
+package es.codeoverdose.taskify.personal
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createEmptyComposeRule
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import com.google.firebase.FirebaseApp
+import es.codeoverdose.taskify.client.ClientAuthIssue
+import java.io.File
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+
+class PersonalFixtureJourneyTest {
+    @get:Rule val compose = createEmptyComposeRule()
+
+    @Suppress("DEPRECATION")
+    private fun assertIsolation(context: Context) {
+        assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.INTERNET))
+        val providers = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PROVIDERS).providers.orEmpty()
+        assertFalse(providers.any { it.name == "com.google.firebase.provider.FirebaseInitProvider" })
+    }
+
+    private fun ready(tag: String) {
+        compose.waitUntil(20_000) {
+            compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
+    }
+
+    private fun absent(tag: String) {
+        compose.waitUntil(20_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() }
+    }
+
+    private fun capture(context: Context, name: String) {
+        compose.waitForIdle()
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+        val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        File(evidence, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+    }
+
+    @Test fun explicitPersonalFlowAndTaskEntryRemainSyntheticAndOwnerScoped() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+        assertEquals(FIXTURE_PACKAGE, context.packageName)
+        assertIsolation(context)
+        assertIsolation(InstrumentationRegistry.getInstrumentation().context)
+        assertTrue(FirebaseApp.getApps(context).isEmpty())
+        assertThrows(IllegalArgumentException::class.java) { LiveComposition.obtain(context, "") }
+        assertEquals(0, FixtureProof.opened)
+        ActivityScenario.launch(PersonalActivity::class.java).use { scenario ->
+            ready("login-google")
+            compose.onNodeWithTag("profile-badge").assertTextEquals("PRUEBA PERSONAL · SIN CUENTA REAL")
+            compose.onNodeWithTag("login-google").assertTextEquals("Probar acceso a Google (simulado)")
+            compose.onNodeWithTag("login-A").assertDoesNotExist()
+            compose.onNodeWithTag("login-B").assertDoesNotExist()
+            compose.onNodeWithTag("add-task").assertDoesNotExist()
+            compose.runOnIdle {
+                assertEquals(0, FixtureProof.opened)
+                assertEquals(0, FixtureProof.chooserCalls)
+                assertEquals(0, FixtureProof.taskFactories)
+                FixtureProof.nextLoginIssue = ClientAuthIssue.WRONG_ACCOUNT
+            }
+            capture(context, "personal-fixture-signed-out.png")
+            compose.onNodeWithTag("login-google").performClick()
+            ready("login-google")
+            compose.onNodeWithTag("personal-auth-status").assertTextEquals("Selecciona la cuenta de Google autorizada para esta aplicación.")
+            compose.onNodeWithTag("add-task").assertDoesNotExist()
+            compose.runOnIdle {
+                assertEquals(1, FixtureProof.opened)
+                assertEquals(1, FixtureProof.chooserCalls)
+                assertEquals(0, FixtureProof.taskFactories)
+            }
+            compose.onNodeWithTag("login-google").performClick()
+            ready("add-task")
+            compose.onNodeWithTag("task-personal-fixture-1").assertIsDisplayed()
+            compose.onNodeWithTag("account").assertTextEquals("PRUEBA PERSONAL · SIN CUENTA REAL")
+            compose.runOnIdle {
+                assertEquals(1, FixtureProof.opened)
+                assertEquals(2, FixtureProof.chooserCalls)
+                assertEquals(1, FixtureProof.taskFactories)
+            }
+            capture(context, "personal-fixture-home.png")
+            compose.onNodeWithTag("add-task").performClick()
+            ready("draft")
+            compose.onNodeWithTag("draft").performTextInput("Nueva tarea personal sintética")
+            ready("save")
+            compose.onNodeWithTag("save").performClick()
+            absent("editor-sheet")
+            ready("add-task")
+            compose.onNodeWithTag("task-personal-task-1").assertIsDisplayed()
+            compose.onNodeWithText("Nueva tarea personal sintética").assertIsDisplayed()
+            scenario.recreate()
+            ready("add-task")
+            compose.onNodeWithTag("task-personal-task-1").assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(2, FixtureProof.chooserCalls)
+                FixtureProof.nextClearFails = true
+            }
+            compose.onNodeWithTag("account-menu").performClick()
+            ready("sign-out")
+            compose.onNodeWithTag("sign-out").performClick()
+            ready("retry-credential-cleanup")
+            compose.onNodeWithTag("login-google").assertIsNotEnabled()
+            compose.onNodeWithTag("task-personal-task-1").assertDoesNotExist()
+            compose.onNodeWithTag("add-task").assertDoesNotExist()
+            compose.onNodeWithTag("retry-credential-cleanup").performClick()
+            ready("login-google")
+            compose.runOnIdle { assertEquals(2, FixtureProof.chooserCalls) }
+            compose.onNodeWithTag("login-google").performClick()
+            ready("add-task")
+            compose.onNodeWithTag("task-personal-task-1").assertIsDisplayed()
+            compose.runOnIdle { assertEquals(3, FixtureProof.chooserCalls) }
+            compose.onNodeWithTag("account-menu").performClick()
+            ready("sign-out")
+            compose.onNodeWithTag("sign-out").performClick()
+            ready("login-google")
+            compose.onNodeWithTag("task-personal-task-1").assertDoesNotExist()
+            assertTrue(FirebaseApp.getApps(context).isEmpty())
+        }
+    }
+}

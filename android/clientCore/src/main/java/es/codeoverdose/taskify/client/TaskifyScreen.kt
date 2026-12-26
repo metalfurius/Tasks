@@ -202,8 +202,15 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         Text(stringResource(R.string.title), style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold, modifier = Modifier.testTag("app-header").semantics { heading() })
                         Text(
-                            if (!profile.configured) stringResource(R.string.candidate_subtitle) else if (state.uid == null) stringResource(R.string.subtitle)
-                            else stringResource(R.string.account_badge, state.account ?: "?"),
+                            when {
+                                profile == ClientProfile.PERSONAL_CONFIGURATION_INVALID -> stringResource(R.string.personal_invalid_badge)
+                                profile.fixture -> stringResource(R.string.personal_fixture_badge)
+                                profile.personal && state.uid == null -> stringResource(R.string.personal_ready_badge)
+                                profile.personal -> stringResource(R.string.personal_account_badge)
+                                !profile.configured -> stringResource(R.string.candidate_subtitle)
+                                state.uid == null -> stringResource(R.string.subtitle)
+                                else -> stringResource(R.string.account_badge, state.account ?: "?")
+                            },
                             modifier = Modifier.testTag(if (state.uid != null) "account" else "profile-badge"),
                             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
@@ -230,14 +237,21 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                 .testTag("account-menu").semantics { contentDescription = accountLabel }) {
                                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(34.dp)) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text(state.account ?: "?", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
+                                        Text(if (profile.personal) "G" else state.account ?: "?", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
                             DropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
-                                Text(stringResource(R.string.signed_in, state.account ?: "?"), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                                    style = MaterialTheme.typography.labelMedium)
-                                Text(stringResource(R.string.account_local_only), Modifier.widthIn(max = 240.dp).padding(horizontal = 16.dp, vertical = 4.dp),
+                                Text(when {
+                                    profile.fixture -> stringResource(R.string.personal_fixture_account)
+                                    profile.personal -> stringResource(R.string.personal_account_title)
+                                    else -> stringResource(R.string.signed_in, state.account ?: "?")
+                                }, Modifier.padding(horizontal = 16.dp, vertical = 8.dp), style = MaterialTheme.typography.labelMedium)
+                                Text(stringResource(when {
+                                    profile.fixture -> R.string.personal_fixture_disclaimer
+                                    profile.personal -> R.string.personal_account_note
+                                    else -> R.string.account_local_only
+                                }), Modifier.widthIn(max = 240.dp).padding(horizontal = 16.dp, vertical = 4.dp),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 DropdownMenuItem(text = { Text(stringResource(R.string.appearance)) },
                                     onClick = { accountMenu = false; themeDialog = true }, modifier = Modifier.testTag("appearance-settings"))
@@ -293,16 +307,48 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         ) {
             if (!profile.configured || state.uid == null) {
                 item {
-                    Text(stringResource(if (profile.configured) R.string.disclaimer else R.string.candidate_disclaimer),
+                    Text(stringResource(when {
+                        profile == ClientProfile.PERSONAL_CONFIGURATION_INVALID -> R.string.personal_invalid_disclaimer
+                        profile.fixture -> R.string.personal_fixture_disclaimer
+                        profile.personal -> R.string.personal_disclaimer
+                        profile.configured -> R.string.disclaimer
+                        else -> R.string.candidate_disclaimer
+                    }),
                         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 item {
                     if (!profile.configured) {
                         Card(Modifier.fillMaxWidth().testTag("configuration-required"), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(stringResource(R.string.candidate_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                                Text(stringResource(R.string.candidate_explanation), style = MaterialTheme.typography.bodyLarge)
-                                Text(stringResource(R.string.candidate_web_available), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                Text(stringResource(if (profile.personal) R.string.personal_invalid_title else R.string.candidate_title),
+                                    Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(if (profile.personal) R.string.personal_invalid_explanation else R.string.candidate_explanation), style = MaterialTheme.typography.bodyLarge)
+                                Text(stringResource(if (profile.personal) R.string.personal_invalid_web else R.string.candidate_web_available), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    } else if (profile.personal) {
+                        Text(stringResource(R.string.personal_signed_out), Modifier.testTag("signed-out"))
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(stringResource(R.string.personal_login_title), style = MaterialTheme.typography.titleLarge)
+                                Button(onClick = { model.login(PERSONAL_GOOGLE_KEY) },
+                                    enabled = !state.loading && state.authStatus.canChoose,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("login-google")) {
+                                    Text(stringResource(if (profile.fixture) R.string.personal_fixture_login else R.string.personal_google_login))
+                                }
+                                personalAuthMessage(state.authStatus)?.let { message ->
+                                    Text(stringResource(message), Modifier.testTag("personal-auth-status")
+                                        .semantics { liveRegion = LiveRegionMode.Polite },
+                                        color = if (state.authStatus.issue != null && state.authStatus.issue != ClientAuthIssue.CANCELLED)
+                                            MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        style = MaterialTheme.typography.bodySmall)
+                                }
+                                if (state.authStatus.canRetryCleanup) {
+                                    TextButton(onClick = model::retryAuthCleanup, enabled = !state.loading,
+                                        modifier = Modifier.testTag("retry-credential-cleanup")) {
+                                        Text(stringResource(R.string.personal_retry_cleanup))
+                                    }
+                                }
                             }
                         }
                     } else {
@@ -585,4 +631,28 @@ private fun historyAction(action: String): String = when (action) {
     "Task deleted" -> stringResource(R.string.action_deleted)
     "Cleared all pending tasks" -> stringResource(R.string.action_cleared)
     else -> action
+}
+
+
+private fun personalAuthMessage(status: ClientAuthStatus): Int? = when (status.phase) {
+    ClientAuthPhase.SELECTING -> R.string.personal_choosing
+    ClientAuthPhase.EXCHANGING -> R.string.personal_confirming
+    ClientAuthPhase.WAITING -> R.string.personal_waiting
+    ClientAuthPhase.CLEARING -> R.string.personal_clearing
+    ClientAuthPhase.SIGNED_IN -> R.string.personal_other_session
+    ClientAuthPhase.CLEANUP_FAILED -> when (status.issue) {
+        ClientAuthIssue.LOCAL_SIGN_OUT_FAILED -> R.string.personal_local_signout_failed
+        ClientAuthIssue.PROCESS_UNAVAILABLE -> R.string.personal_restart_required
+        else -> R.string.personal_clear_failed
+    }
+    ClientAuthPhase.READY -> when (status.issue) {
+        null -> null
+        ClientAuthIssue.CANCELLED -> R.string.personal_cancelled
+        ClientAuthIssue.NO_CREDENTIAL -> R.string.personal_no_account
+        ClientAuthIssue.PROVIDER_UNAVAILABLE -> R.string.personal_provider_unavailable
+        ClientAuthIssue.WRONG_ACCOUNT -> R.string.personal_wrong_account
+        ClientAuthIssue.AUTH_DEADLINE -> R.string.personal_auth_deadline
+        ClientAuthIssue.PROCESS_UNAVAILABLE -> R.string.personal_restart_required
+        else -> R.string.personal_auth_error
+    }
 }
