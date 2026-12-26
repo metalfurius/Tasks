@@ -2,11 +2,44 @@
 
 Taskify is now **Android-first with a maintained desktop web client**. The owner explicitly chose native **Kotlin + Jetpack Compose**, desktop web as the secondary client, and no further PWA investment on 2026-12-25. This supersedes the earlier web-first/conditional-APK sequence. The existing web application stays available; its installation controls and manifest are preserved, not destructively removed.
 
-The first native slice is an isolated [local Android sandbox](android/README.md): native list/create/complete/reopen with atomic local persistence, shared synthetic field-contract tests and emulator/build evidence. **It has no account, network, Firebase production connection or web synchronization.** Its separate package and visible demonstration label prevent confusion with the current web product. Do not treat a debug APK as the complete app or move real tasks into it.
+## Current product — 26 December 2026
 
-A second [emulator-only native Firebase SDK screen](android/README.md#an-02a--real-firebase-sdks-isolated-local-emulators-only) now prepares account/session and interoperable CRUD against local Auth/Firestore test services. It is not Google login or production synchronization. The no-network local demo remains isolated.
+**Task0s is the personal native Android client**, with the approved compact, calm Gravity E design.
+It supports Google/Firebase identity through its explicit accepted-owner gate; pending/completed
+CRUD, optional native date/time selection, literal search, manual order, 30-day history,
+four themes, reduced-motion-aware microinteractions, optional touch feedback and generic
+opt-in local reminders. The public build is deliberately unsigned and unconfigured; actual
+personal configuration and stable signing are handled privately by the owner-authorized release
+workflow, never public CI or Pages. Synthetic emulator/SDK/WebSDK tests are not a physical
+phone, real Google consent or notification-punctuality certification.
 
-The intended production clients will share Firebase identity, documents and compatible task behavior, not necessarily UI code or every device-specific feature. Adding actual Android authentication/configuration, production synchronization, signing ownership and account-safe offline behavior are subsequent scoped acceptance gates.
+The isolated no-network demo and Firebase emulator applications remain **test tools**, not the
+current product or a migration destination. Read [the native contract](android/README.md)
+for identity, uncertainty, signing, reminder and privacy limits. Desktop web remains available
+at [codeoverdose.es/Tasks](https://codeoverdose.es/Tasks/), with unchanged published assets.
+
+**Next release is a prerelease, not stable 1.0.** Its first reliability improvement keeps the
+same accepted process/model's last successful server list readable during a transient read
+failure or ambiguous write result, with an explicit read-only/last-confirmed-time label and
+safe server retry. It does not restore identity, write offline, replay actions, persist task
+content or recover a previous process's snapshot. No new backend, permission or retention
+contract is introduced.
+
+### Gates toward a real 1.0
+
+1. Close reproducible core reliability gaps first: same-session read continuity, draft safety,
+   ambiguous-write recovery, owner/lease boundaries, deliberate deletion and capacity/error UX.
+2. Deliver real useful views in bounded native slices (Calendar/agenda next, then Kanban using
+   existing pending/completed state), with local-time semantics and existing mutation routes.
+   The date picker is **not** a task calendar. Web sidebar placeholders are not delivered views.
+3. Reconcile the documented EN/ES/FR roadmap, offline/cold-process expectations and supported
+   dataset bounds before declaring stable scope. Durable task/draft storage or offline replay
+   needs its own privacy/retention/security design; no implied expansion from a 1.0 label.
+   Collaboration, new backend/roles and paid services are not prerequisites to invent silently.
+4. Preserve the owner-approved Gravity UI and Android accessibility, then require exact-source
+   regression tests, two independent reviews, green main, stable-signature upgrade and private
+   artifact verification. Report physical Google/device/notification limits honestly rather
+   than pretending fixtures prove them. Never rename a prerelease to 1.0 merely to close a task.
 
 ## Published source baseline reviewed 2026-12-24
 
@@ -23,7 +56,7 @@ The source baseline is [`b491ba0`](https://github.com/metalfurius/Tasks/commit/b
 | Reminders | [Notification monitor](src/services/notificationMonitor.js) is foreground, in-page toast/timer behavior. It is not Android background or push notifications. |
 | PWA | [Manifest](manifest.json) has a standalone display and 192/512 px icons; the entry references it. No service worker or service-worker registration exists on the baseline. Installability, standalone navigation and cold/offline/update behavior are not yet accepted. |
 | Offline / data | Firestore is initialized with a cache size setting and long polling; the code does not establish durable, per-account offline task storage or a reconciled offline mutation queue. Do not infer persistence from the comment or from a reconnect fixture. |
-| Native Android | Initial Kotlin/Compose local sandbox in [android/](android/README.md), with a separate demo ID and no production connection. Native build/emulator evidence is distinct from physical-device or real-account acceptance. |
+| Native Android | Current Task0s personal composition, approved Gravity UI, private stable-signature delivery and isolated synthetic suites; no claim of physical-device/real-account acceptance. Separate demo IDs are tests only. |
 | Deployment | Documented canonical URL: [https://codeoverdose.es/Tasks/](https://codeoverdose.es/Tasks/), GitHub Pages behind the existing proxy. Last successful Pages workflow does not prove the canonical response or an installed client matches this source. |
 
 The active project and technical source links are tracked in [Project Knowledge](https://github.com/metalfurius/project-knowledge/blob/main/projects/Tasks/README.md) (private hub; optional for local validation). The central status reports knowledge coverage separately from production acceptance.
@@ -45,10 +78,10 @@ This is the single ordered roadmap and delivery queue, not a list of already-shi
 | --- | --- | --- |
 | TF-00 | Truthful knowledge, roadmap and cross-client contracts | Maintained with each slice |
 | TF-01a / TF-01c | Existing web installation controls and reliable canonical delivery | Preserve existing source and evidence; not Android-native acceptance |
-| AN-01 | Kotlin/Compose local list/create/complete/reopen sandbox, atomic local save, shared fixtures, build/emulator checks | Current first bounded native slice; no real account or sync |
-| AN-02a | Native account/session and compatible Firebase task adapter against isolated local emulators | Current bounded SDK/CRUD/Web SDK compatibility slice; no real Google account or production connection |
-| AN-02b | Supported Android Google identity, existing UID and production Firebase adapter configuration | Separate design/authorization gate for registration/certificate/configuration; emulator evidence first |
-| AN-03 | Stable native signing, two-APK upgrades, account-safe offline/sync and recovery | Planned in separately testable slices; never expose signing material |
+| AN-01 | Kotlin/Compose local sandbox and shared fixtures | Historical accepted test foundation; preserve isolation |
+| AN-02a | Native Firebase adapter and WebSDK compatibility | Synthetic SDK/CRUD regression delivered; retain all gates |
+| AN-02b | Supported Android Google identity and exact-owner personal composition | Client/configuration/signing implemented under scoped approval; physical Google consent not certified |
+| AN-03 | Signing/upgrades and recovery | Stable private signing/upgrades delivered; same-process read continuity next; durable offline/cold recovery still separate design gate |
 | TF-04a / TF-04b | Native calendar and Kanban, compatible desktop task operations | Planned after native core and data/identity validation |
 | TF-04c | Actual EN/ES/FR localization across supported core clients | Planned |
 | TF-03 | Per-account durable data, conflicts/replay/deletion and honest pending state | Native-first; separate retention/backend gates where applicable |
@@ -302,3 +335,28 @@ A measured, inset-aware header and inline full-size order action reclaim task
 space; enlarged/narrow layouts wrap the complete profile disclosure and retain
 the separate accessible order control. The hero, timeline, palettes, personality,
 dock and task behavior remain unchanged.
+
+### AN-06a — Same-session last-confirmed read continuity (prerelease)
+
+A transient reload/listener/readback failure no longer replaces a previously confirmed list
+with an apparently empty screen. The native ViewModel retains a copied last successful SERVER
+projection and its local confirmation time against the exact UID, accepted lease and local
+session generation. The rows are read-only, labeled as the last confirmed list, and may be
+searched or viewed by pending/completed state. A previously confirmed empty list is described
+as **historically empty**, never fresh empty. No snapshot exists after first-load failure.
+
+`loaded` stays false for a failed reload or uncertain mutation even when rows are retained;
+this intentionally preserves the existing submitted-editor/WriteFence recovery gate. No create,
+edit, complete/reopen, delete, reorder, hero, success receipt, haptic or reminder is authorized
+from retained content. An explicit retry reads the server and reconciles any retained SDK task
+without replay. Same-session unsent drafts survive read failure/recreation; an uncertain submitted
+draft cannot be cancelled or resent before reconciliation. Logout, owner/lease change, model
+clear and cold startup remove this presentation. It is **not durable offline** or restored Auth.
+The displayed wall-clock time is informational, not a trusted age or synchronization guarantee.
+
+Actual synthetic tests cover retained nonempty/empty snapshots, failed first load, late/foreign
+callbacks, same UID/new lease, stale metadata, immutable copies, all write gates, actual 320dp/
+150% editor/read-only controls and real Firebase-emulator commit→offline SERVER-read failure→
+explicit recovery with one create/history entry. Web assets, Firebase rules and private signing
+remain unchanged. Template versionCode 7 / `0.9.1-continuity`, with a separately compiled synthetic
+version 8 upgrade probe; no stable-1.0 or physical-device claim.

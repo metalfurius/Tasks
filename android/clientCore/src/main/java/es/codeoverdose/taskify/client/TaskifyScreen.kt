@@ -192,6 +192,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     var originalText by rememberSaveable { mutableStateOf("") }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteReadEpoch by rememberSaveable { mutableLongStateOf(-1L) }
     var accountMenu by remember { mutableStateOf(false) }
     var reminderDialog by rememberSaveable { mutableStateOf(false) }
     var themeDialog by rememberSaveable { mutableStateOf(false) }
@@ -314,13 +315,21 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         }
     }
 
-    val selectedDelete = state.tasks.singleOrNull { it.id == deleteId }
+    LaunchedEffect(state.readInvalidationEpoch) {
+        if (deleteReadEpoch != state.readInvalidationEpoch) deleteId = null
+    }
+    // The immutable generation makes an old prompt absent immediately, even if
+    // StateFlow conflates stale→fresh into one Compose frame. The model checks
+    // the captured generation again when a queued confirm callback is invoked.
+    val expectedDeleteEpoch = deleteReadEpoch
+    val selectedDelete = if (expectedDeleteEpoch == state.readInvalidationEpoch)
+        state.tasks.singleOrNull { it.id == deleteId } else null
     if (selectedDelete != null) AlertDialog(
         onDismissRequest = { if (!state.saving) deleteId = null },
         title = { Text(stringResource(taskCopy.deleteTitle)) },
         text = { Text(stringResource(taskCopy.deleteDetail)) },
         confirmButton = {
-            TextButton(enabled = enabled, onClick = { performTaskAction { model.delete(selectedDelete.id) } }, modifier = Modifier.testTag("confirm-delete")) {
+            TextButton(enabled = enabled, onClick = { performTaskAction { model.delete(selectedDelete.id, expectedDeleteEpoch) } }, modifier = Modifier.testTag("confirm-delete")) {
                 Text(stringResource(R.string.delete))
             }
         },
@@ -547,17 +556,22 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     state.error?.let { error ->
                         Text(stringResource(error), Modifier.testTag("error").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
-                        if (state.uid != null && !state.loaded) TextButton(onClick = model::reload, modifier = Modifier.testTag("retry")) {
-                            Text(stringResource(R.string.retry))
-                        }
                     }
                     if (state.loading || state.saving) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
                         Text(stringResource(if (state.saving) taskCopy.saving else taskCopy.loading), Modifier.testTag("busy").semantics { liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.bodySmall)
                     }
-                    if (state.tasksStale) Text(stringResource(R.string.tasks_stale), Modifier.testTag("tasks-stale").semantics { liveRegion = LiveRegionMode.Polite },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (state.uid != null && (!state.loaded || state.tasksStale) && !state.loading && !state.saving) {
+                        TextButton(onClick = model::reload, modifier = Modifier.heightIn(min = 48.dp).testTag("retry")) {
+                            Text(stringResource(R.string.retry))
+                        }
+                    }
+                    if (state.tasksStale) {
+                        Text(stringResource(R.string.tasks_stale), Modifier.testTag("tasks-stale").semantics { liveRegion = LiveRegionMode.Polite },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LastConfirmedStatus(state, "last-confirmed")
+                    }
                     if (state.confirmed && state.feedback == null && !state.saving && !state.tasksStale) Text(stringResource(taskCopy.confirmed), Modifier.testTag("confirmed"), style = MaterialTheme.typography.labelSmall)
                 }
             }
@@ -657,7 +671,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                             modifier = Modifier.testTag("move-down-" + task.id).semantics { contentDescription = downLabel })
                                     }
                                     DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
-                                        onClick = { menuOpen = false; deleteId = task.id }, enabled = enabled, modifier = Modifier.testTag("delete-" + task.id))
+                                        onClick = { menuOpen = false; deleteReadEpoch = state.readInvalidationEpoch; deleteId = task.id }, enabled = enabled, modifier = Modifier.testTag("delete-" + task.id))
                                 }
                             }
                         }
@@ -669,7 +683,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                 onEdit = { openEditor(task) }, actions = controls)
                         }
                     }
-                    if (state.loaded) item(key = "task-count-order") {
+                    if (state.loaded || (state.tasksStale && state.lastConfirmedAt != null)) item(key = "task-count-order") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text(if (orderView) stringResource(R.string.gravity_order_title)
@@ -695,6 +709,11 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         GravitySummary(if (gravityFocus.overdue > 0)
                             pluralStringResource(R.plurals.gravity_overdue_count, gravityFocus.overdue, gravityFocus.overdue)
                             else stringResource(R.string.gravity_no_due), theme)
+                    }
+                    if (state.tasksStale && state.lastConfirmedAt != null && shown.isEmpty()) item(key = "last-known-empty") {
+                        Text(stringResource(if (search.isBlank()) R.string.last_confirmed_empty else R.string.last_confirmed_no_matches),
+                            Modifier.testTag("last-known-empty"), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (state.loaded && !state.loading && !state.tasksStale && shown.isEmpty()) item { EmptyView(if (search.isBlank()) R.string.empty else R.string.no_matches, "empty") }
                     itemsIndexed(displayedRows, key = { _, task -> "task:" + task.id }) { index, task ->
@@ -781,10 +800,15 @@ private fun TaskEditor(
             state.error?.let {
                 Text(stringResource(it), color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("editor-error").semantics { liveRegion = LiveRegionMode.Polite })
-                if (!state.loaded && !state.loading) TextButton(onClick = onRetry, modifier = Modifier.testTag("editor-retry")) { Text(stringResource(R.string.retry)) }
             }
-            if (state.tasksStale) Text(stringResource(R.string.tasks_stale), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.testTag("editor-stale").semantics { liveRegion = LiveRegionMode.Polite })
+            if ((!state.loaded || state.tasksStale) && !state.loading && !state.saving) {
+                TextButton(onClick = onRetry, modifier = Modifier.heightIn(min = 48.dp).testTag("editor-retry")) { Text(stringResource(R.string.retry)) }
+            }
+            if (state.tasksStale) {
+                Text(stringResource(R.string.tasks_stale), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.testTag("editor-stale").semantics { liveRegion = LiveRegionMode.Polite })
+                LastConfirmedStatus(state, "editor-last-confirmed")
+            }
             if (state.saving || state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
             val saveSource = remember { MutableInteractionSource() }
             val saveScale = GravityMotion.pressed(saveSource, contraction = 0.97f)
@@ -794,6 +818,16 @@ private fun TaskEditor(
                     Modifier.graphicsLayer { scaleX = saveScale.value; scaleY = saveScale.value })
             }
         }
+    }
+}
+
+@Composable
+private fun LastConfirmedStatus(state: TaskifyUiState, tag: String) {
+    state.lastConfirmedAt?.let { confirmed ->
+        val stamp = confirmed.atZone(ZoneId.systemDefault()).format(
+            DateTimeFormatter.ofPattern("d MMM uuuu · HH:mm:ss z", java.util.Locale.forLanguageTag("es-ES")))
+        Text(stringResource(R.string.last_confirmed_at, stamp), Modifier.testTag(tag),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
