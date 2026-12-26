@@ -7,9 +7,9 @@ plugins {
 // No private file, build property, environment variable or secret can configure it.
 val enableTemplate = providers.gradleProperty("taskifyPersonalTemplate").orNull == "true"
 val upgradeProbe = providers.gradleProperty("taskifyPersonalTemplateUpgradeProbe").orNull
-check(upgradeProbe == null || (enableTemplate && upgradeProbe == "4" &&
+check(upgradeProbe == null || (enableTemplate && upgradeProbe == "5" &&
     providers.environmentVariable("GITHUB_ACTIONS").orNull == "true")) {
-    "Only the public synthetic upgrade probe may compile version 4"
+    "Only the public synthetic upgrade probe may compile version 5"
 }
 check(!providers.gradleProperty("taskifyPersonalEnable").isPresent &&
     !providers.gradleProperty("taskifyPersonalConfigFile").isPresent) {
@@ -30,8 +30,8 @@ android {
         applicationId = "es.codeoverdose.taskify"
         minSdk = 26
         targetSdk = 37
-        versionCode = if (upgradeProbe == "4") 4 else 3
-        versionName = "0.6-motion"
+        versionCode = if (upgradeProbe == "5") 5 else 4
+        versionName = "0.7-reminders"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     flavorDimensions += "connection"
@@ -79,6 +79,8 @@ dependencies {
     implementation(project(":clientCore"))
     implementation(project(":firebaseClient"))
     implementation(project(":googleIdentity"))
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
+    androidTestImplementation("androidx.work:work-testing:2.12.0")
     implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.activity:activity-ktx:1.13.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1")

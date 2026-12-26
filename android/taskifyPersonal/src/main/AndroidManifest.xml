@@ -1,5 +1,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
+    <!-- Only this personal installation asks on explicit opt-in. WorkManager may
+         retain its normal job/boot/wake permissions; no exact alarm or foreground service. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
     <application android:name="es.codeoverdose.taskify.personal.PersonalApplication" android:allowBackup="false" android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="@string/personal_app_name" android:icon="@drawable/ic_taskify_personal"

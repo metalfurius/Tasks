@@ -27,6 +27,7 @@ internal data class FeedbackMarker(val lease: Long, val operationId: Long, val f
 class TaskifyViewModel(
     val profile: ClientProfile,
     private val existingBackendFactory: ((SessionGate) -> ClientBackend?)? = null,
+    private val reminderHooks: ClientReminderHooks? = null,
     private val backendFactory: (SessionGate) -> ClientBackend,
 ) : ViewModel() {
     // A UID and numeric SDK lease can repeat after process death. A retained VM
@@ -105,12 +106,15 @@ class TaskifyViewModel(
             if (loginPending) return@observe
             // Another valid window may own a newly accepted lease. Clear local view/ticket,
             // never globally sign out in response to somebody else's callback.
+            val previous = acceptedIdentity
             acceptedIdentity = null
+            if (identity == null && previous != null) reminder { revoked(previous) }
             publishIdentity(null)
         }
     }
 
     private fun discardBackend() {
+        acceptedIdentity?.let { identity -> reminder { revoked(identity) } }
         authListener?.close()
         authStatusListener?.close()
         listener?.close()
@@ -127,6 +131,7 @@ class TaskifyViewModel(
 
     private fun publishIdentity(identity: ClientIdentity?) {
         val ticket = gate.change(identity)
+        if (identity != null) reminder { accepted(identity) }
         subscriptionEpoch += 1
         operationEpoch += 1
         recovery = null
@@ -145,6 +150,7 @@ class TaskifyViewModel(
         if (!profile.configured || before.loading || before.saving || before.uid != null || loginPending) return
         if (profile.personal && (account != PERSONAL_GOOGLE_KEY || !before.authStatus.canChoose)) return
         if (!profile.personal && backend == null) return
+        reminder { loginStarted() }
         val attempt = ++loginEpoch
         loginPending = true
         mutableState.value = TaskifyUiState(loading = true, authStatus = accountStatus)
@@ -188,6 +194,7 @@ class TaskifyViewModel(
                         discardBackend()
                     } else {
                         if (profile.personal) accountStatus = backend?.session?.authStatus() ?: accountStatus
+                        if (backend?.session?.current() == null && (accountStatus.issue == ClientAuthIssue.WRONG_ACCOUNT || accountStatus.issue == ClientAuthIssue.SESSION_MISMATCH)) reminder { revoked(null) }
                         publishIdentity(null)
                         // Specific provider/cancellation/cleanup status has truthful copy in
                         // the personal UI; the emulator's test-account error must not leak.
@@ -211,6 +218,7 @@ class TaskifyViewModel(
 
     fun signOut() {
         val lease = acceptedIdentity
+        if (lease != null && lease == backend?.session?.current()) reminder { revoked(lease) }
         loginEpoch += 1
         loginPending = false
         loginJob?.cancel()
@@ -268,10 +276,27 @@ class TaskifyViewModel(
     }
 
     fun reload() { gate.current()?.let(::reload) }
+    private fun reminder(action: ClientReminderHooks.() -> Unit) {
+        // Failure of local scheduling must not alter a confirmed account/task operation.
+        reminderHooks?.let { runCatching { it.action() } }
+    }
+    private fun reminderInvalidate(ticket: SessionTicket) {
+        acceptedIdentity?.takeIf { it.uid == ticket.uid && it.lease == ticket.lease }?.let {
+            reminder { invalidate(it) }
+        }
+    }
+    private fun reminderConfirmed(ticket: SessionTicket, tasks: List<TaskRecord>) {
+        val identity = acceptedIdentity?.takeIf { it.uid == ticket.uid && it.lease == ticket.lease } ?: return
+        if (!gate.accepts(ticket, backend?.session?.current()) || tasks.any { it.userId != identity.uid }) {
+            reminder { invalidate(identity) }; return
+        }
+        reminder { confirmed(identity, tasks.filterNot { it.completed }.mapNotNull { it.dueDate }) }
+    }
     private fun reload(ticket: SessionTicket) {
         val clients = backend ?: return
         val repository = adapter ?: return
         if (!gate.accepts(ticket, clients.session.current())) return
+        reminderInvalidate(ticket)
         listener?.close()
         loadingJob?.cancel()
         subscriptionEpoch += 1
@@ -300,9 +325,12 @@ class TaskifyViewModel(
                         confirmed = presentation == RecoveryPresentation.CONFIRMED, tasksStale = false)
                     if (savedAfterDeadline) prior?.onSaved?.invoke()
                     recovery = null
+                    reminderConfirmed(ticket, tasks)
                     listener = repository.watch(ticket) { tasks, error, stale ->
                         if (!gate.accepts(ticket, clients.session.current()) || watching != subscriptionEpoch || mutableState.value.saving) return@watch
                         val before = mutableState.value
+                        if (stale || error != null || tasks == null) reminderInvalidate(ticket)
+                        else reminderConfirmed(ticket, tasks)
                         mutableState.value = if (stale) {
                             feedbackFreshnessEpoch += 1
                             // Keep an undisplayed exact ACK receipt through a transient metadata
@@ -329,6 +357,7 @@ class TaskifyViewModel(
                 throw cancelled
             } catch (_: Exception) {
                 if (gate.accepts(ticket, clients.session.current()) && loading == operationEpoch) {
+                    reminderInvalidate(ticket)
                     mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, error = R.string.load_error)
                 }
             }
@@ -433,6 +462,7 @@ class TaskifyViewModel(
         val repository = adapter ?: return
         val before = mutableState.value
         if (!before.loaded || before.loading || before.saving || before.tasksStale || !gate.accepts(ticket, clients.session.current())) return
+        reminderInvalidate(ticket)
         clearHistory()
         loadingJob?.cancel()
         operationEpoch += 1
@@ -456,6 +486,7 @@ class TaskifyViewModel(
                     mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, saving = false,
                         error = if (confirmedCurrent) null else if (matches == false) supersededMessage else R.string.operation_unverified,
                         confirmed = confirmedCurrent, tasksStale = false, feedback = event)
+                    reminderConfirmed(ticket, tasks)
                     onSaved()
                 }
             } catch (cancelled: CancellationException) {

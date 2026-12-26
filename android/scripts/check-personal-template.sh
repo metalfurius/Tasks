@@ -160,7 +160,7 @@ PY
     echo "Expected synthetic $name launcher state not observed"; return 1
 }
 adb install "$work/absent-signed.apk"
-adb shell dumpsys package "$package" | grep 'versionCode=3 '
+adb shell dumpsys package "$package" | grep 'versionCode=4 '
 initial="$(first_install)"
 test -n "$initial"
 assert_state closed absent
@@ -172,29 +172,29 @@ adb install -r "$work/matching-signed.apk"
 assert_state ready matching
 test "$(first_install)" = "$initial"
 
-# Compile a separate synthetic version 4, never modify an APK manifest or the
-# copied, verified version-3 public artifact. No test behavior is in the runtime.
+# Compile a separate synthetic version 5, never modify an APK manifest or the
+# copied, verified version-4 public artifact. No test behavior is in the runtime.
 gradle -p android --no-daemon :taskifyPersonal:assemblePersonalRelease \
-    -PtaskifyPersonalTemplate=true -PtaskifyPersonalTemplateUpgradeProbe=4
+    -PtaskifyPersonalTemplate=true -PtaskifyPersonalTemplateUpgradeProbe=5
 shopt -s nullglob
-v4=(android/taskifyPersonal/build/outputs/apk/personal/release/*-unsigned.apk)
-test "${#v4[@]}" -eq 1
-cp "${v4[0]}" "$work/v4-template.apk"
-"$tools/aapt2" dump badging "$work/v4-template.apk" | grep -E "^package: name='es.codeoverdose.taskify' versionCode='4'"
-v4sha="$(sha256sum "$work/v4-template.apk" | cut -d ' ' -f1)"
-python3 "$helper" inject --template "$work/v4-template.apk" --template-sha256 "$v4sha" \
-    --config "$work/matching.json" --out "$work/v4-unsigned.apk" >/dev/null
-sign "$work/v4-unsigned.apk" v4
-python3 "$helper" verify --template "$work/v4-template.apk" --template-sha256 "$v4sha" \
-    --config "$work/matching.json" --apk "$work/v4-aligned.apk" >/dev/null
-python3 "$helper" verify --template "$work/v4-template.apk" --template-sha256 "$v4sha" \
-    --config "$work/matching.json" --apk "$work/v4-signed.apk" --signed >/dev/null
-adb install -r "$work/v4-signed.apk"
-adb shell dumpsys package "$package" | grep 'versionCode=4 '
+v5=(android/taskifyPersonal/build/outputs/apk/personal/release/*-unsigned.apk)
+test "${#v5[@]}" -eq 1
+cp "${v5[0]}" "$work/v5-template.apk"
+"$tools/aapt2" dump badging "$work/v5-template.apk" | grep -E "^package: name='es.codeoverdose.taskify' versionCode='5'"
+v5sha="$(sha256sum "$work/v5-template.apk" | cut -d ' ' -f1)"
+python3 "$helper" inject --template "$work/v5-template.apk" --template-sha256 "$v5sha" \
+    --config "$work/matching.json" --out "$work/v5-unsigned.apk" >/dev/null
+sign "$work/v5-unsigned.apk" v5
+python3 "$helper" verify --template "$work/v5-template.apk" --template-sha256 "$v5sha" \
+    --config "$work/matching.json" --apk "$work/v5-aligned.apk" >/dev/null
+python3 "$helper" verify --template "$work/v5-template.apk" --template-sha256 "$v5sha" \
+    --config "$work/matching.json" --apk "$work/v5-signed.apk" --signed >/dev/null
+adb install -r "$work/v5-signed.apk"
+adb shell dumpsys package "$package" | grep 'versionCode=5 '
 test "$(first_install)" = "$initial"
 assert_state ready upgraded
 test "$(sha256sum "$template" | cut -d ' ' -f1)" = "$original_sha"
-printf '%s\n' '{"offline":true,"absentClosed":true,"malformedClosed":true,"wrongSignerClosed":true,"matchingReadyWithoutLogin":true,"signerMatched":true,"onlyV2V3":true,"entriesPreserved":true,"version3To4SameInstall":true,"preferencesNotExercised":true,"publicTemplateUnchanged":true}' \
+printf '%s\n' '{"offline":true,"absentClosed":true,"malformedClosed":true,"wrongSignerClosed":true,"matchingReadyWithoutLogin":true,"signerMatched":true,"onlyV2V3":true,"entriesPreserved":true,"version4To5SameInstall":true,"preferencesNotExercised":true,"publicTemplateUnchanged":true}' \
     > "$evidence/synthetic-personal-template-contract.json"
 adb shell am force-stop "$package"
 adb uninstall "$package"

@@ -2,6 +2,7 @@ package es.codeoverdose.taskify.googleidentity
 
 import android.app.Activity
 import android.content.Context
+import es.codeoverdose.taskify.client.ClientIdentity
 import androidx.credentials.ClearCredentialStateRequest
 import androidx.credentials.Credential
 import androidx.credentials.CredentialManager
@@ -101,6 +102,7 @@ object GoogleIdentityAdapter {
         config: GoogleIdentityConfiguration,
         host: GoogleLoginHost,
         ownerPolicy: GoogleOwnerPolicy,
+        onAcceptedRevoked: (ClientIdentity) -> Unit = {},
     ): GoogleIdentitySession {
         val appContext = context.applicationContext
         val app = auth.app
@@ -120,7 +122,7 @@ object GoogleIdentityAdapter {
         val process = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         val session = GoogleIdentitySession(
             AndroidGoogleCredentialPort(manager, config.webOAuthClientId, host),
-            AndroidFirebaseGooglePort(auth), process, ownerPolicy = ownerPolicy,
+            AndroidFirebaseGooglePort(auth), process, ownerPolicy = ownerPolicy, onAcceptedRevoked = onAcceptedRevoked,
         )
         processes[auth] = Entry(config, host, ownerPolicy, session)
         return session

@@ -5,6 +5,9 @@ import android.app.Application
 /** Process application owns the live gateway and transport; no static Context or
  * Activity is retained, and Application startup creates no Firebase SDK objects. */
 class PersonalApplication : Application() {
+    private val localReminders by lazy { ReminderController(this) }
+    internal fun reminders(): ReminderController = localReminders
+
     private var runtime: Pair<PersonalConfiguration, AndroidPersonalRuntime>? = null
 
     @Synchronized

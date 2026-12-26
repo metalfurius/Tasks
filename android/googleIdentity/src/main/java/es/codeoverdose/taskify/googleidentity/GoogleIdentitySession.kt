@@ -33,6 +33,7 @@ class GoogleIdentitySession internal constructor(
     private val processScope: CoroutineScope,
     private val exchangeDeadlineMillis: Long = 20_000L,
     private val ownerPolicy: GoogleOwnerPolicy? = null,
+    private val onAcceptedRevoked: (ClientIdentity) -> Unit = {},
 ) : ClientSession {
     private val lock = Any()
     private val observers = mutableSetOf<(ClientIdentity?) -> Unit>()
@@ -62,6 +63,14 @@ class GoogleIdentitySession internal constructor(
         // not accepted as a restored Google session in this slice.
         firebase.observe(::rawChanged)
         rawChanged()
+    }
+
+    /** Synchronous exact accepted-lease revocation, before SDK cleanup or queued UI
+     * callbacks. Optional local reminder observer must not call back into this gateway. */
+    private fun revokeAcceptedLocked() {
+        val previous = accepted?.identity
+        if (previous != null) runCatching { onAcceptedRevoked(previous) }
+        accepted = null
     }
 
     private fun currentLocked(): ClientIdentity? {
@@ -147,7 +156,7 @@ class GoogleIdentitySession internal constructor(
             fail(GoogleIdentityFailure.ALREADY_SIGNED_IN)
         }
         if (observation.isFailure || before != null || raw != null) {
-            accepted = null
+            revokeAcceptedLocked()
             startCleanupLocked(GoogleIdentityFailure.SESSION_MISMATCH)
             fail(GoogleIdentityFailure.SESSION_MISMATCH)
         }
@@ -299,7 +308,7 @@ class GoogleIdentitySession internal constructor(
     private fun invalidateLocked(owner: Attempt, reason: GoogleIdentityFailure) {
         owner.invalidated = true
         if (owner.failure == null) owner.failure = reason
-        accepted = null
+        revokeAcceptedLocked()
         mutableStatus.value = GoogleIdentityStatus(
             GoogleIdentityPhase.WAITING_FOR_PREVIOUS_ATTEMPT, owner.failure)
         clearLocalFirebaseLocked()
@@ -345,7 +354,7 @@ class GoogleIdentitySession internal constructor(
             val pending = attempt
             if (established != null) {
                 if (observation.isSuccess && raw == established.raw) return
-                accepted = null
+                revokeAcceptedLocked()
                 startCleanupLocked(GoogleIdentityFailure.SESSION_MISMATCH)
             } else if (pending != null) {
                 if (observation.isFailure || pending.invalidated ||
@@ -374,7 +383,7 @@ class GoogleIdentitySession internal constructor(
      * a dead cleanup generation is reported as failed rather than ready. */
     private fun processStopped() {
         synchronized(lock) {
-            accepted = null
+            revokeAcceptedLocked()
             val pending = attempt
             if (pending != null) {
                 invalidateLocked(pending, GoogleIdentityFailure.PROCESS_UNAVAILABLE)
@@ -403,7 +412,7 @@ class GoogleIdentitySession internal constructor(
 
     private fun startCleanupLocked(reason: GoogleIdentityFailure?) {
         check(attempt == null)
-        accepted = null
+        revokeAcceptedLocked()
         if (cleanupRunning) {
             clearLocalFirebaseLocked()
             return
@@ -459,7 +468,7 @@ class GoogleIdentitySession internal constructor(
     override fun signOut(expected: ClientIdentity) {
         synchronized(lock) {
             if (currentLocked() != expected) return
-            accepted = null
+            revokeAcceptedLocked()
             epoch += 1
             startCleanupLocked(null)
         }

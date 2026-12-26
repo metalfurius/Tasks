@@ -158,4 +158,22 @@
     <string name="gravity_no_due">Sin próximos vencimientos</string>
     <string name="gravity_open_due">Ir a esta tarea de la lista</string>
     <plurals name="gravity_overdue_count"><item quantity="one">%1$d tarea vencida</item><item quantity="other">%1$d tareas vencidas</item></plurals>
+    <string name="reminder_settings">Recordatorios</string>
+    <string name="reminder_disclosure">Avisos orientativos de tu última lista confirmada, durante un máximo de 24 h. Pueden estar desactualizados si cambias tareas en la web. No inician sesión ni muestran datos de tareas. Android puede retrasarlos; tras reiniciar el móvil hay que sincronizar de nuevo.</string>
+    <string name="reminder_failure">No se pudo guardar o retirar el aviso local. Comprueba los permisos del sistema.</string>
+    <string name="reminder_blocked">Notificaciones bloqueadas por Android. Puedes cambiarlo en los ajustes del sistema.</string>
+    <string name="reminder_prepared">Activados · Próximo aviso orientativo preparado.</string>
+    <string name="reminder_enabled">Activados · Sin próximo aviso elegible.</string>
+    <string name="reminder_disabled">Desactivados.</string>
+    <string name="reminder_needs_sync">Para activar, inicia sesión y espera una lista confirmada.</string>
+    <string name="reminder_enable">Activar avisos locales</string>
+    <string name="reminder_disable">Desactivar avisos</string>
+    <string name="reminder_quiet">Horas de silencio</string>
+    <string name="reminder_quiet_start">Desde (HH:mm)</string>
+    <string name="reminder_quiet_end">Hasta (HH:mm)</string>
+    <string name="reminder_quiet_detail">Hora local del móvil. No se enviarán avisos durante esta franja ni se acumularán para después.</string>
+    <string name="reminder_quiet_invalid">Introduce dos horas distintas (00:00–23:59).</string>
+    <string name="reminder_save_hours">Guardar horario</string>
+    <string name="reminder_system_settings">Ajustes de Android</string>
+    <string name="reminder_close">Cerrar</string>
 </resources>

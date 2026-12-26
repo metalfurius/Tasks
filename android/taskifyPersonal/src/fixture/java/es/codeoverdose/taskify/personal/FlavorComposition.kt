@@ -13,7 +13,7 @@ internal object FlavorComposition {
         check(!BuildConfig.PERSONAL_LIVE)
         val installed = InstalledIdentity.read(context)
         val config = PersonalConfiguration.fixture(installed).verify(installed)
-        return runtime ?: FixtureRuntime(config).also { runtime = it }
+        return runtime ?: FixtureRuntime(config, (context.applicationContext as PersonalApplication).reminders()).also { runtime = it }
     }
 }
 
@@ -23,12 +23,13 @@ internal object FixtureProof {
     var taskFactories = 0
     var nextLoginIssue: ClientAuthIssue? = null
     var nextClearFails = false
+    var nextInitialDue: TaskInstant? = null
 }
 
-private class FixtureRuntime(config: VerifiedPersonalConfiguration) : PersonalRuntime {
+private class FixtureRuntime(config: VerifiedPersonalConfiguration, reminders: ReminderController) : PersonalRuntime {
     init { check(config.value.mode == PersonalMode.FIXTURE) }
     private val owner = config.value.owner.firebaseUid
-    private val session = FixtureSession(owner)
+    private val session = FixtureSession(owner, reminders::revoked)
     private var repository: FixtureRepository? = null
     private var opened = false
     override val profile = ClientProfile.PERSONAL_FIXTURE
@@ -48,7 +49,7 @@ private class FixtureRuntime(config: VerifiedPersonalConfiguration) : PersonalRu
     })
 }
 
-private class FixtureSession(private val owner: String) : ClientSession {
+private class FixtureSession(private val owner: String, private val onRevoked: (ClientIdentity) -> Unit) : ClientSession {
     private var identity: ClientIdentity? = null
     private var epoch = 0L
     private var status = ClientAuthStatus()
@@ -92,6 +93,7 @@ private class FixtureSession(private val owner: String) : ClientSession {
     }
     override fun signOut(expected: ClientIdentity) {
         if (identity != expected) return
+        onRevoked(expected)
         updateIdentity(null)
         updateStatus(ClientAuthStatus(ClientAuthPhase.CLEARING))
         if (FixtureProof.nextClearFails) {
@@ -109,7 +111,7 @@ private class FixtureSession(private val owner: String) : ClientSession {
 private class FixtureRepository(private val owner: String) : ClientTaskRepository {
     private var serial = 0
     private var rows = listOf(TaskRecord("personal-fixture-1", "Tarea personal sintética", false, owner,
-        1000.0, TaskInstant.now(), null))
+        1000.0, TaskInstant.now(), FixtureProof.nextInitialDue.also { FixtureProof.nextInitialDue = null }))
     private var history = emptyList<HistoryRecord>()
     private val watchers = mutableSetOf<(List<TaskRecord>?, Exception?, Boolean) -> Unit>()
     private val historyWatchers = mutableSetOf<(List<HistoryRecord>?, Exception?, Boolean) -> Unit>()
