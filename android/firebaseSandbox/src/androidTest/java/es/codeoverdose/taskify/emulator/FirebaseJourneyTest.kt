@@ -1255,14 +1255,11 @@ class FirebaseJourneyTest {
         } finally {
             try {
                 clients.db.enableNetwork().confirmed()
-                // Cleanup is exact and unconditional, even when an assertion fails;
-                // never contaminate the seven-record SDK/Web journey that follows.
-                created.get()?.let { id ->
-                    clients.db.collection("tasks").document(id).delete().confirmed()
-                    clients.db.collection("history").whereEqualTo("userId", ownerUid)
-                        .whereEqualTo("taskText", marker).get(Source.SERVER).confirmed().documents
-                        .filter { it.id !in historyBefore }.forEach { it.reference.delete().confirmed() }
-                }
+                // Remove only this synthetic task, even if an assertion fails,
+                // so the seven-record SDK/Web journey stays isolated. Owned
+                // audit history is intentionally append-only under unchanged
+                // rules; keep its verified single create entry until emulator teardown.
+                created.get()?.let { id -> clients.db.collection("tasks").document(id).delete().confirmed() }
             } catch (cleanupFailure: Throwable) {
                 val original = assertionFailure
                 if (original != null) original.addSuppressed(cleanupFailure) else throw cleanupFailure
