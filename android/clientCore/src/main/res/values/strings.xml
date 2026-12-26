@@ -40,7 +40,7 @@
     <string name="history_window">Últimos 30 días</string>
     <string name="refresh">Actualizar</string>
     <string name="history_loading">Cargando historial confirmado…</string>
-    <string name="history_error">Historial no disponible o fuera del límite de prueba (500). Actualiza para reintentar.</string>
+    <string name="history_error">Historial no disponible. Actualiza para reintentar.</string>
     <string name="history_empty">No hay actividad en los últimos 30 días.</string>
     <string name="action_created">Tarea creada</string>
     <string name="action_edited">Tarea editada</string>
@@ -49,7 +49,7 @@
     <string name="action_deleted">Tarea eliminada</string>
     <string name="action_cleared">Tareas pendientes eliminadas</string>
     <string name="edit_label">Editar tarea</string>
-    <string name="history_stale">Última lectura confirmada; esperando conexión al servidor.</string>
+    <string name="history_stale">Última lectura confirmada del historial. El estado actual no está verificado.</string>
     <string name="tasks_stale">Última lista confirmada. El estado actual no está verificado; no se pueden guardar cambios.</string>
     <plurals name="stale_result_count"><item quantity="one">%1$d tarea en la última lectura</item><item quantity="other">%1$d tareas en la última lectura</item></plurals>
     <string name="order_hint">Orden manual · menú</string>
@@ -146,7 +146,7 @@
     <string name="personal_tasks_confirmed">Cambios confirmados por el servidor.</string>
     <string name="personal_delete_title">¿Eliminar esta tarea?</string>
     <string name="personal_delete_detail">Se eliminará de tu cuenta de Task0s. Esta acción no se puede deshacer.</string>
-    <string name="personal_history_error">Historial no disponible o superior al límite de 500 registros. Actualiza para reintentar.</string>
+    <string name="personal_history_error">Historial no disponible. Actualiza para reintentar.</string>
     <string name="fixture_tasks_loading">Cargando tareas sintéticas…</string>
     <string name="fixture_tasks_saving">Confirmando cambios de la prueba local…</string>
     <string name="fixture_tasks_confirmed">Cambios confirmados en la prueba local.</string>
@@ -213,4 +213,12 @@
     <plurals name="calendar_month_count"><item quantity="one">%1$d tarea en este mes</item><item quantity="other">%1$d tareas en este mes</item></plurals>
     <plurals name="calendar_no_date_count"><item quantity="one">%1$d tarea sin fecha</item><item quantity="other">%1$d tareas sin fecha</item></plurals>
     <plurals name="calendar_old_count"><item quantity="one">%1$d tarea en la última lectura</item><item quantity="other">%1$d tareas en la última lectura</item></plurals>
+    <string name="task_capacity_full">Límite de tareas de Android: %1$d en total (pendientes y completadas). Para añadir otra, elimina una; completar no libera espacio.</string>
+    <string name="task_capacity_overflow">Se han confirmado al menos %1$d tareas; Android admite %2$d en total. No se ha cargado una lista completa. Gestiona tareas en la web y reintenta aquí.</string>
+    <string name="capacity_web">Web para PC · codeoverdose.es/Tasks/</string>
+    <string name="history_capacity_overflow">Se han confirmado al menos %1$d registros en esta ventana; Android admite %2$d. No se ha cargado un historial completo.</string>
+    <string name="history_capacity_full">%1$d registros confirmados en esta ventana: límite de lectura del historial. No afecta al límite de tareas.</string>
+    <string name="history_fixed_cutoff">Desde %1$s (30 días al abrir esta vista).</string>
+    <string name="history_last_confirmed">Última lectura del historial: %1$s. Los resultados son históricos.</string>
+    <string name="history_last_known_empty">No había coincidencias en la última lectura de esta ventana. El estado actual no está disponible.</string>
 </resources>

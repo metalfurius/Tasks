@@ -35,6 +35,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -208,6 +209,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     var reminderDialog by rememberSaveable { mutableStateOf(false) }
     var themeDialog by rememberSaveable { mutableStateOf(false) }
     var consumedFormReset by rememberSaveable { mutableLongStateOf(0L) }
+    var consumedCreateRefusal by rememberSaveable { mutableLongStateOf(0L) }
     var consumedDeleteReset by rememberSaveable { mutableLongStateOf(0L) }
     var consumedFeedback by rememberSaveable { mutableLongStateOf(0L) }
     var visibleFeedback by remember { mutableStateOf<TaskFeedback?>(null) }
@@ -245,6 +247,12 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         if (consumedFormReset != state.formReset) {
             closeEditor()
             consumedFormReset = state.formReset
+        }
+    }
+    LaunchedEffect(state.createRefusedReset) {
+        if (consumedCreateRefusal != state.createRefusedReset) {
+            if (editId == null) submitted = false
+            consumedCreateRefusal = state.createRefusedReset
         }
     }
     LaunchedEffect(state.deleteReset) {
@@ -563,7 +571,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             else if (state.saving) stringResource(R.string.gravity_last_confirmed, workload) else workload, theme, displayedFeedback, onDismiss = { hapticArm = null; retireShownFeedback() })
                     }
                 }
-                GravityDock(tab, theme, canNavigate = !state.saving, canAdd = enabled,
+                GravityDock(tab, theme, canNavigate = !state.saving, canAdd = enabled && state.canCreate,
                     onPending = { selectTab("pending") }, onCompleted = { selectTab("completed") },
                     onAdd = { if (tab != "pending") selectTab("pending"); openEditor() },
                     onHistory = { selectTab("history") })
@@ -662,6 +670,9 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                 }
             }
             if (state.uid != null) {
+                if (state.taskCapacityFull || state.taskOverflowAtLeast != null) item(key = "task-capacity") {
+                    TaskCapacityStatus(state, "task", editing = false)
+                }
                 if (showSearch) item(key = "task-search") {
                     val searchRequester = remember { FocusRequester() }
                     LaunchedEffect(focusSearch) {
@@ -691,18 +702,41 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                 Text(stringResource(R.string.refresh))
                             }
                         }
-                        if (state.historyLoading) {
-                            LinearProgressIndicator(Modifier.fillMaxWidth())
-                            Text(stringResource(R.string.history_loading), Modifier.testTag("history-busy").semantics { liveRegion = LiveRegionMode.Polite })
-                        }
-                        if (state.historyStale) Text(stringResource(R.string.history_stale), Modifier.testTag("history-stale").semantics { liveRegion = LiveRegionMode.Polite },
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (state.historyError) Text(stringResource(taskCopy.historyError), Modifier.testTag("history-error").semantics { liveRegion = LiveRegionMode.Polite },
-                            color = MaterialTheme.colorScheme.error)
                     }
-                    val shownHistory = TaskifyViews.history(state.history, state.uid, TaskifyViews.cutoff(), search)
-                    if (state.historyLoaded && !state.historyError) {
-                        if (shownHistory.isEmpty() && !state.historyStale) item { EmptyView(if (search.isBlank()) R.string.history_empty else R.string.no_matches, "history-empty") }
+                    if (state.historyLoading) item(key = "history-loading") {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(stringResource(R.string.history_loading), Modifier.testTag("history-busy").semantics { liveRegion = LiveRegionMode.Polite })
+                    }
+                    state.historyCutoff?.let { cutoff -> item(key = "history-cutoff") {
+                        Text(stringResource(R.string.history_fixed_cutoff, formatInstant(cutoff)), style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } }
+                    if (state.historyStale) item(key = "history-stale") {
+                        Text(stringResource(R.string.history_stale), Modifier.testTag("history-stale").semantics { liveRegion = LiveRegionMode.Polite },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (state.historyError) item(key = "history-error") {
+                        Text(stringResource(taskCopy.historyError), Modifier.testTag("history-error").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+                    }
+                    state.historyOverflowAtLeast?.let { lowerBound -> item(key = "history-capacity-overflow") {
+                        Text(stringResource(R.string.history_capacity_overflow, lowerBound, MAX_HISTORY_ITEMS),
+                            Modifier.testTag("history-capacity-overflow").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+                    } }
+                    if (state.historyCapacityFull) item(key = "history-capacity-full") {
+                        Text(stringResource(R.string.history_capacity_full, MAX_HISTORY_ITEMS), Modifier.testTag("history-capacity-full"),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (state.historyStale) state.historyLastConfirmedAt?.let { stamp -> item(key = "history-last-confirmed") {
+                        Text(stringResource(R.string.history_last_confirmed, confirmationLabel(stamp)), Modifier.testTag("history-last-confirmed"),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } }
+                    if (state.historyOverflowAtLeast != null) item(key = "history-capacity-web") { CapacityWebLink("history-capacity-web") }
+                    val shownHistory = state.historyCutoff?.let { cutoff -> TaskifyViews.history(state.history, state.uid, cutoff, search) }.orEmpty()
+                    if (state.historyLoaded || state.historyLastConfirmedAt != null) {
+                        if (shownHistory.isEmpty() && state.historyLoaded && !state.historyError && !state.historyStale) item { EmptyView(if (search.isBlank()) R.string.history_empty else R.string.no_matches, "history-empty") }
+                        if (shownHistory.isEmpty() && state.historyStale && state.historyLastConfirmedAt != null) item {
+                            Text(stringResource(R.string.history_last_known_empty), Modifier.testTag("history-last-known-empty"))
+                        }
                         items(shownHistory, key = { "history-" + it.id }) { row ->
                             Surface(Modifier.fillMaxWidth().testTag("history-" + row.id), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -799,17 +833,17 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
 
     if (editorOpen && state.uid != null) {
         // A pending or uncertain save must be reconciled before the sheet can be dismissed.
-        val blockDismiss = state.saving || (submitted && !state.loaded)
+        val blockDismiss = state.saving || (submitted && !state.loaded && (editId != null || consumedCreateRefusal == state.createRefusedReset))
         val dirty = draft != originalText || date != originalDate
         TaskEditor(
-            editing = editId != null, draft = draft, date = date, zone = ZoneId.of(editorZoneId), enabled = enabled, blockDismiss = blockDismiss, dirty = dirty,
+            editing = editId != null, draft = draft, date = date, zone = ZoneId.of(editorZoneId), enabled = enabled && (editId != null || state.canCreate), blockDismiss = blockDismiss, dirty = dirty,
             state = state, onDraft = { if (it.length <= 500) draft = it }, onDate = { date = it },
             onDismiss = { if (!blockDismiss) closeEditor() }, onRetry = model::reload,
             onSave = {
-                submitted = true
                 val id = editId
                 performTaskAction {
-                    if (id == null) model.create(draft, date, ZoneId.of(editorZoneId)) else model.edit(id, draft, date, originalDate, ZoneId.of(editorZoneId))
+                    submitted = if (id == null) model.create(draft, date, ZoneId.of(editorZoneId))
+                        else model.edit(id, draft, date, originalDate, ZoneId.of(editorZoneId))
                 }
             },
         )
@@ -868,6 +902,7 @@ private fun TaskEditor(
                 date = date, zone = zone, enabled = !blockDismiss && !explicitDismiss && !state.loading,
                 stage = pickerStage, onStage = { pickerStage = it }, onOpen = ::hideKeyboard, onDate = onDate,
             )
+            TaskCapacityStatus(state, "editor", editing)
             state.error?.let {
                 Text(stringResource(it), color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("editor-error").semantics { liveRegion = LiveRegionMode.Polite })
@@ -892,11 +927,36 @@ private fun TaskEditor(
     }
 }
 
+private fun confirmationLabel(confirmed: Instant) = confirmed.atZone(ZoneId.systemDefault()).format(
+    DateTimeFormatter.ofPattern("d MMM uuuu · HH:mm:ss z", java.util.Locale.forLanguageTag("es-ES")))
+
+@Composable
+private fun CapacityWebLink(tag: String) {
+    val uri = LocalUriHandler.current
+    TextButton(onClick = { runCatching { uri.openUri("https://codeoverdose.es/Tasks/") } },
+        modifier = Modifier.heightIn(min = 48.dp).testTag(tag)) {
+        Text(stringResource(R.string.capacity_web))
+    }
+}
+
+@Composable
+private fun TaskCapacityStatus(state: TaskifyUiState, prefix: String, editing: Boolean) {
+    val lowerBound = state.taskOverflowAtLeast
+    if (lowerBound != null) {
+        Text(stringResource(R.string.task_capacity_overflow, lowerBound, es.codeoverdose.taskify.demo.MAX_DEMO_TASKS),
+            Modifier.testTag(prefix + "-capacity-overflow").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+        CapacityWebLink(prefix + "-capacity-web")
+    } else if (state.taskCapacityFull && !editing) {
+        Text(stringResource(R.string.task_capacity_full, es.codeoverdose.taskify.demo.MAX_DEMO_TASKS),
+            Modifier.testTag(prefix + "-capacity-full").semantics { liveRegion = LiveRegionMode.Polite },
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
 @Composable
 private fun LastConfirmedStatus(state: TaskifyUiState, tag: String) {
     state.lastConfirmedAt?.let { confirmed ->
-        val stamp = confirmed.atZone(ZoneId.systemDefault()).format(
-            DateTimeFormatter.ofPattern("d MMM uuuu · HH:mm:ss z", java.util.Locale.forLanguageTag("es-ES")))
+        val stamp = confirmationLabel(confirmed)
         Text(stringResource(R.string.last_confirmed_at, stamp), Modifier.testTag(tag),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }

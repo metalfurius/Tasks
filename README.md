@@ -18,13 +18,14 @@ current product or a migration destination. Read [the native contract](android/R
 for identity, uncertainty, signing, reminder and privacy limits. Desktop web remains available
 at [codeoverdose.es/Tasks](https://codeoverdose.es/Tasks/), with unchanged published assets.
 
-**The next release is a prerelease, not stable 1.0.** Native Calendar is now a monthly
-agenda over the same accepted, confirmed task list: dated day groups, month navigation,
-imported overdue dates and a reachable all-month “Sin fecha” bucket. It is an internal task
-view, not Google/device-calendar integration. It adds no query, permission, backend or task
-storage. The existing same-model last-confirmed read-only presentation survives failures,
-including an historical month; no confirmed data is never labeled an empty month. Cold
-identity and durable offline/write replay remain explicitly outside this cut.
+**The next release is a prerelease, not stable 1.0.** Android makes its existing capacity
+boundaries explicit instead of treating a full list as a generic error. A confirmed total
+of 200 tasks includes pending and completed items: new creates stop, while existing supported
+edits, completion/reopening and deliberate deletion remain available. Completion does not free
+a slot. Confirmed overflow reports only a known lower bound, never a fabricated total or
+partial current calendar/list. The last successful same-model owner projection remains
+historical read-only until a complete server retry. History has a distinct 500-record cap
+within its 30-day-at-open browsing window and preserves only that window's prior reading.
 
 ### Gates toward a real 1.0
 
@@ -392,3 +393,35 @@ four approved Gravity themes, and an actual Firebase-emulator month/offline/edit
 are mandatory alongside every existing gate. VersionCode 8 / 0.9.2-agenda is a prerelease;
 the isolated same-signer upgrade probe compiles 9. No physical Google/device acceptance,
 process-death persistence, Android calendar permission or stable-1.0 claim is implied.
+
+
+### AN-06c — Capacity-aware read and creation admission (prerelease)
+
+The task adapter still reads at most 201 owner records and accepts only a complete projection
+of up to 200. A verified 200-task projection includes pending and completed tasks, disables only
+creation and explains that deletion, not completion, frees a slot. The SDK create preflight
+rechecks the complete owner list; a fresh exact full projection is a typed pre-write refusal,
+without a committed task, history entry, ACK, form reset or replay. The unsent draft is retained
+and may be edited or cancelled. If the server read detects overflow (or an ambiguous write's
+readback exceeds the cap), the model preserves only the prior same-ticket complete view as
+historical, blocks writes and keeps the original WriteFence until a whole fresh read. No
+partial prefix is promoted, and detected counts are lower bounds, not totals. A remote client
+may still race between the existing owner query and batch commit; no cross-client capacity
+invariant or new centralized coordination is claimed. Overflow gives explicit Retry and PC web
+access; it never auto-deletes or silently hides current tasks.
+
+History independently accepts up to 500 records within the 30-day cutoff captured when its
+view opens. Retry keeps that exact browsing cutoff and its last successful reading; a first
+failure is unavailable, not empty. Close/reopen starts a new window. History overflow does not
+block task operations, invent a current result, or authorize deleting audit records. Same-owner
+lease and late-callback fences remain. Known limits and the current unbounded Web listener are
+not evidence that arbitrary increases or cursor merging would preserve canonical ordering.
+Future scaling must address snapshot completeness, mutation readback, transaction size and
+history cursor/cutoff semantics in separate reviewed cuts, not simply raise numeric caps.
+
+Pure model tests, actual 320dp/150% personal Compose states and real local SDK tests under a
+dedicated synthetic C owner exercise 199/200/201 tasks, 500/501 history, create refusal,
+read-only history, exact retry and safe existing mutations. A/B cross-client evidence remains
+unchanged; the local C audit stays append-only until emulator teardown. Web 41 assets, production
+schema/rules, permissions, storage, signing and cost policy are unchanged. Candidate versionCode
+9 / 0.9.3-capacity, synthetic upgrade 10; no physical-device or stable-1.0 claim.

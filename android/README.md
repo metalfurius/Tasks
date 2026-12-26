@@ -1,6 +1,6 @@
 # Task0s native Android — current personal client and isolated test foundations
 
-The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desktop web client**, on 2026-12-25. The current personal composition and Gravity UI are described in AN-03e through AN-06b below. The original AN-01 section is historical test-foundation documentation, not the current product status.
+The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desktop web client**, on 2026-12-25. The current personal composition and Gravity UI are described in AN-03e through AN-06c below. The original AN-01 section is historical test-foundation documentation, not the current product status.
 
 ## What this slice does
 - Native launcher, Compose task list, create, complete and reopen.
@@ -990,3 +990,33 @@ and an actual Auth/Firestore emulator month→offline→server retry→shared te
 that preserves the original overdue fractional instant. All earlier web/native/security/
 provenance/template-upgrade gates remain. Version8 (0.9.2-agenda), synthetic upgrade9; stable
 private signing and real device/Google acceptance remain separate and are not claimed here.
+
+
+### AN-06c — Typed capacity and safe no-write refusals
+
+CapacityKind TASKS/HISTORY separates verified query overflow from transport failure. The
+existing query limits remain 201/501 sentinels; reported atLeast is a lower bound, not an exact
+count, and the core rejects excessive or invalid projections before consuming WriteFence
+readback. At exact full200, current complete owner rows remain actionable except Add. An exact
+verified full create preflight throws CreateCapacityReached before any SDK write; the model
+keeps that confirmed snapshot without claiming a save, restores the draft's unsent dismissal
+semantics, and does not replay. A typed pre-write overflow with no retained SDK task similarly
+keeps the unsent draft; after an ambiguous submitted write, preserve the existing recovery
+fence instead. Existing owner/lease and destructive prompt epochs remain authoritative.
+The old task total includes completed items; completion is not deletion. Cross-client writes
+may race the preflight; detection and fail-closed readback are not atomic quota enforcement.
+
+History's fixed browsing cutoff is captured at open (30 local days), retained with an accepted
+same-window snapshot only during retry/listener error. Closing or identity change clears it;
+next entry creates a fresh window. At500 fully verified records history remains readable, and
+501+ is labeled overflow with prior historical data or no available projection. No empty-current
+claim on stale/error, no deletion or new query/index. The task and history admission gates are
+independent. Actual SDK instrumentation uses a third isolated local Auth C owner to prove both
+boundaries, full create no database/history change, and existing mutation/cleanup behavior
+under unchanged emulator owner rules. No real C provider/UI login, production account, backend
+schema/rule change, persistent tasks, new privilege, cap increase or paid service.
+
+Mandatory 320dp/150% Compose screenshots/contracts, pure admission/recovery/owner tests,
+real SDK capacity contract and all previous tests/Pages 41-byte-asset isolation remain. The
+private personal prerelease compiles9 (0.9.3-capacity), synthetic same-signer upgrade10. Physical
+Google/device acceptance and stable release remain separate.

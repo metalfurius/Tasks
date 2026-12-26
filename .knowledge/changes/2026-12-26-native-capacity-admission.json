@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-capacity-admission",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Make existing Android task and history capacity explicit, preserve confirmed owner/window snapshots and unsent drafts, and refuse full creates before SDK writes without weakening recovery or increasing limits.",
+  "documents": ["README.md"],
+  "evidence": ["android/README.md", "android/clientCore/src/main/java/es/codeoverdose/taskify/client/Capacity.kt", "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViewModel.kt", "android/clientCore/src/test/java/es/codeoverdose/taskify/client/TaskCapacityTest.kt", "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalCapacityJourneyTest.kt", "android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseCapacityTest.kt"]
+}

@@ -60,7 +60,8 @@ class TaskifyClientTest {
         private var retainedSuccess = false
         private fun check(ticket: SessionTicket) { check(gate.accepts(ticket, session.current())) }
         fun rows(owner: String) = records[owner] ?: listOf(TaskRecord("task-" + owner, "Task for " + owner, false, owner, 0.0, TaskInstant(1, 0), null))
-        fun history(owner: String) = listOf(HistoryRecord("history-" + owner, owner, "Task created", "Activity for " + owner, TaskInstant(1, 0)))
+        private val historyStamp = TaskInstant.now()
+        fun history(owner: String) = listOf(HistoryRecord("history-" + owner, owner, "Task created", "Activity for " + owner, historyStamp))
         override fun hasRecovery(ticket: SessionTicket): Boolean { check(ticket); return retainedSuccess }
         override fun recover(ticket: SessionTicket): Boolean {
             check(ticket)
