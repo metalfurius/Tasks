@@ -29,7 +29,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(coreVm, /acceptedIdentity = clients.session.claim\(\)/);
     assert.match(coreVm, /session\?\.signOut\(lease\)/);
     assert.match(coreVm, /TaskFeedback\(operationId, ticket.lease, it\)/);
-    assert.match(coreVm, /currentPlanMatches && feedbackMatches\?\.invoke\(tasks\) != false/);
+    assert.match(coreVm, /val confirmedCurrent = verifyAfter == null \|\| matches == true/);
+    assert.match(coreVm, /MutationRecovery\(ticket, onSaved, verifyAfter, supersededMessage\)/);
     const screen = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyScreen.kt');
     assert.match(screen, /Scaffold\(/);
     assert.match(screen, /FloatingActionButton\(/);

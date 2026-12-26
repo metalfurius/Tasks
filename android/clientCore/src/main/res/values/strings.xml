@@ -58,6 +58,8 @@
     <string name="move_down">Bajar: %1$s</string>
     <string name="order_conflict">La lista cambió. Comprueba el orden actual o vuelve a cargar antes de mover una tarea.</string>
     <string name="order_changed_after">El movimiento se confirmó, pero la lista volvió a cambiar en el servidor. Se muestra el orden actual.</string>
+    <string name="operation_superseded">El servidor confirmó el cambio, pero el estado actual ya no coincide. Se muestra la lista actual.</string>
+    <string name="operation_unverified">El servidor confirmó una operación, pero no se pudo verificar su resultado actual. Se muestra la lista actual.</string>
     <string name="recovered_unknown">Se ha leído el estado actual del servidor. No se puede verificar la intención de una operación de la sesión anterior.</string>
     <string name="candidate_subtitle">CANDIDATO ANDROID · SIN CONFIGURAR</string>
     <string name="candidate_disclaimer">Compilación de preparación de Taskify para Android.</string>

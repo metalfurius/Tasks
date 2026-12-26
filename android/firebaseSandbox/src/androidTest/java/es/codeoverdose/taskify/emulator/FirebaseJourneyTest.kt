@@ -128,6 +128,16 @@ class FirebaseJourneyTest {
             compose.waitUntil(20000) { list().single { it.id == "fixture-2" }.getString("text") == "Tarea vencida editada sin perder precisión" }
             ready()
             assertEquals(overdue, list().single { it.id == "fixture-2" }.getTimestamp("dueDate"))
+            waitFor(hasTestTag("personality-feedback"))
+            compose.onNodeWithText("Tarea actualizada. Ajustar expectativas es un arte.").assertIsDisplayed()
+            val feedbackEvidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+            val feedbackBitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            File(feedbackEvidence, "firebase-native-feedback.png").outputStream().use { feedbackBitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            feedbackBitmap.recycle()
+            // A confirmed action appears once; recreating the current screen must not replay it.
+            scenario.recreate()
+            ready()
+            compose.onNodeWithTag("personality-feedback").assertDoesNotExist()
             // Validation, create with no date, confirmed server timestamp and shared schema.
             type("draft", "ab")
             click("save")
@@ -153,6 +163,13 @@ class FirebaseJourneyTest {
             waitFor(hasTestTag("draft"))
             assertEquals("", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             type("draft", "Borrador nuevo sin enviar")
+            // The first Back hides the keyboard; a second hardware Back cannot discard a dirty sheet.
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            compose.waitUntil(20000) { compose.onAllNodesWithTag("editor-ime-visible").fetchSemanticsNodes().isEmpty() }
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            compose.waitForIdle()
+            compose.onNodeWithTag("editor-sheet").assertIsDisplayed()
+            assertEquals("Borrador nuevo sin enviar", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             scenario.recreate()
             waitFor(hasTestTag("save") and isEnabled())
             assertEquals("Borrador nuevo sin enviar", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)

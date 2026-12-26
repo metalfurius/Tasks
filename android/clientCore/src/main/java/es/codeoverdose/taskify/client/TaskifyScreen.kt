@@ -77,17 +77,17 @@ private fun TaskGlyph(glyph: Glyph, color: Color = MaterialTheme.colorScheme.onS
         val stroke = 2.dp.toPx()
         when (glyph) {
             Glyph.SEARCH -> {
-                drawCircle(color, radius = w * .27f, center = Offset(w * .43f, w * .43f), style = Stroke(stroke))
-                drawLine(color, Offset(w * .63f, w * .63f), Offset(w * .83f, w * .83f), stroke, StrokeCap.Round)
+                drawCircle(color, radius = w * 0.27f, center = Offset(w * 0.43f, w * 0.43f), style = Stroke(stroke))
+                drawLine(color, Offset(w * 0.63f, w * 0.63f), Offset(w * 0.83f, w * 0.83f), stroke, StrokeCap.Round)
             }
-            Glyph.MORE -> for (y in listOf(.23f, .5f, .77f)) drawCircle(color, w * .075f, Offset(w * .5f, w * y))
+            Glyph.MORE -> for (y in listOf(0.23f, 0.5f, 0.77f)) drawCircle(color, w * 0.075f, Offset(w * 0.5f, w * y))
             Glyph.ADD -> {
-                drawLine(color, Offset(w * .2f, w * .5f), Offset(w * .8f, w * .5f), stroke, StrokeCap.Round)
-                drawLine(color, Offset(w * .5f, w * .2f), Offset(w * .5f, w * .8f), stroke, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.2f, w * 0.5f), Offset(w * 0.8f, w * 0.5f), stroke, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.5f, w * 0.2f), Offset(w * 0.5f, w * 0.8f), stroke, StrokeCap.Round)
             }
             Glyph.CLOSE -> {
-                drawLine(color, Offset(w * .25f, w * .25f), Offset(w * .75f, w * .75f), stroke, StrokeCap.Round)
-                drawLine(color, Offset(w * .75f, w * .25f), Offset(w * .25f, w * .75f), stroke, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.25f, w * 0.25f), Offset(w * 0.75f, w * 0.75f), stroke, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.75f, w * 0.25f), Offset(w * 0.25f, w * 0.75f), stroke, StrokeCap.Round)
             }
         }
     }
@@ -305,7 +305,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         for ((name, label) in listOf("pending" to R.string.pending, "completed" to R.string.completed, "history" to R.string.history)) {
                             FilterChip(selected = tab == name, onClick = { dismissIme(); tab = name; scope.launch { listState.scrollToItem(0) } },
-                                label = { Text(stringResource(label), style = MaterialTheme.typography.labelMedium, maxLines = 1) },
+                                label = { Text(stringResource(label), style = MaterialTheme.typography.labelMedium, maxLines = 2) },
                                 enabled = !state.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(name))
                         }
                     }
@@ -413,7 +413,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                                         },
                                         enabled = enabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("task-menu-" + task.id)
                                             .semantics { contentDescription = menuLabel },
-                                    ) { TaskGlyph(Glyph.MORE) }
+                                    ) { TaskGlyph(Glyph.MORE, if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)) }
                                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                         DropdownMenuItem(text = { Text(stringResource(R.string.edit)) }, onClick = { menuOpen = false; openEditor(task) },
                                             enabled = enabled, modifier = Modifier.testTag("edit-" + task.id))

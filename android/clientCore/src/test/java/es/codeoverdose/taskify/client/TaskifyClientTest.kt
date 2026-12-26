@@ -55,12 +55,17 @@ class TaskifyClientTest {
         var closed = 0
         var suppressCreatedRow = false
         var failReadAfterCreate = false
+        var failBeforeCreateIdReturn = false
         private var failNextRead = false
+        private var retainedSuccess = false
         private fun check(ticket: SessionTicket) { check(gate.accepts(ticket, session.current())) }
         fun rows(owner: String) = records[owner] ?: listOf(TaskRecord("task-" + owner, "Task for " + owner, false, owner, 0.0, TaskInstant(1, 0), null))
         fun history(owner: String) = listOf(HistoryRecord("history-" + owner, owner, "Task created", "Activity for " + owner, TaskInstant(1, 0)))
-        override fun hasRecovery(ticket: SessionTicket) = false
-        override fun recover(ticket: SessionTicket): Boolean { check(ticket); return false }
+        override fun hasRecovery(ticket: SessionTicket): Boolean { check(ticket); return retainedSuccess }
+        override fun recover(ticket: SessionTicket): Boolean {
+            check(ticket)
+            return retainedSuccess.also { retainedSuccess = false }
+        }
         override suspend fun list(ticket: SessionTicket): List<TaskRecord> {
             check(ticket); reads += ticket.uid
             if (failNextRead) { failNextRead = false; error("Synthetic server read failure") }
@@ -80,7 +85,8 @@ class TaskifyClientTest {
         override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String {
             check(ticket); creates += 1
             if (!suppressCreatedRow) records[ticket.uid] = rows(ticket.uid) + TaskRecord("new-" + creates, text.trim(), false, ticket.uid, 1000.0, TaskInstant(2, 0), due)
-            if (failReadAfterCreate) failNextRead = true
+            if (failReadAfterCreate) { failNextRead = true; retainedSuccess = true }
+            if (failBeforeCreateIdReturn) { retainedSuccess = true; error("Synthetic SDK deadline before ID returned") }
             return "new-" + creates
         }
         override suspend fun edit(ticket: SessionTicket, id: String, text: String, due: TaskInstant?, changeDue: Boolean) = error("Not used by this fake")
@@ -334,6 +340,11 @@ class TaskifyClientTest {
             repository.suppressCreatedRow = true
             model.create("Changed remotely before readback", ""); runCurrent()
             assertNull(model.state.value.feedback)
+            assertFalse(model.state.value.confirmed)
+            assertEquals(R.string.operation_superseded, model.state.value.error)
+            assertEquals(1L, model.state.value.formReset) // acknowledged write must not invite replay
+            repository.watchers.last()(repository.rows(accountA.uid), null, false)
+            assertEquals(R.string.operation_superseded, model.state.value.error)
             repository.suppressCreatedRow = false
             repository.failReadAfterCreate = true
             model.create("Acknowledged but read failed", ""); runCurrent()
@@ -341,7 +352,28 @@ class TaskifyClientTest {
             assertNotNull(model.state.value.error)
             model.reload(); runCurrent()
             assertNull(model.state.value.feedback)
+            assertTrue(model.state.value.confirmed)
+            assertEquals(2L, model.state.value.formReset)
+            // A successful retained write can also have been superseded before the recovery read.
+            repository.suppressCreatedRow = true
+            model.create("Acknowledged then superseded", ""); runCurrent()
+            assertNotNull(model.state.value.error)
+            model.reload(); runCurrent()
+            assertFalse(model.state.value.confirmed)
+            assertEquals(R.string.operation_superseded, model.state.value.error)
+            assertNull(model.state.value.feedback)
+            assertEquals(3L, model.state.value.formReset)
+            repository.suppressCreatedRow = false
             repository.failReadAfterCreate = false
+            repository.failBeforeCreateIdReturn = true
+            model.create("Late create with unknown generated ID", ""); runCurrent()
+            assertNotNull(model.state.value.error)
+            model.reload(); runCurrent()
+            assertNull(model.state.value.feedback)
+            assertFalse(model.state.value.confirmed)
+            assertEquals(R.string.operation_unverified, model.state.value.error)
+            assertEquals(4L, model.state.value.formReset)
+            repository.failBeforeCreateIdReturn = false
             model.create("One confirmed matching task", ""); runCurrent()
             val event = checkNotNull(model.state.value.feedback)
             assertEquals(TaskFeedbackKind.CREATED, event.kind)

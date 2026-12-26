@@ -326,8 +326,12 @@ Normal successful CRUD/reorder feedback adapts its create/completion/reopen/edit
 categories: short original Spanish wording, no third-party assets/voice or imaginary performance
 statistics. An event is bound to the accepted lease and unique operation ID after the confirmed
 server read-back matches the requested result; a saveable presentation receipt consumes it before
-showing a snackbar. Old/uncertain/recovered writes and stale/error results do not generate personality
-success feedback. Error and retry status stays literal and clear. The theme uses the existing dark
+showing a snackbar. An SDK-acknowledged but superseded result consumes the submitted draft to
+avoid replay, displays the current server list with explicit neutral status and does not claim a
+current confirmation. Recovery retains the same intent verifier; a create whose generated ID was
+not returned before deadline is honestly unverified, never an invented confirmation. Old/uncertain/
+recovered writes and stale/error results do not generate personality success feedback. Error and
+retry status stays literal and clear. The theme uses the existing dark
 violet palette, legible accents and compact spacing, with no new dependencies, permissions or prod
 connection.
 
