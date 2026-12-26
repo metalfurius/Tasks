@@ -3,6 +3,7 @@ package es.codeoverdose.taskify.client
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import es.codeoverdose.taskify.demo.TaskRecord
+import es.codeoverdose.taskify.demo.MAX_DEMO_TASKS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -122,7 +123,7 @@ class TaskifyViewModel(
 
     private fun rememberConfirmed(ticket: SessionTicket, tasks: List<TaskRecord>): ConfirmedSnapshot {
         check(gate.accepts(ticket, backend?.session?.current()))
-        require(tasks.all { it.userId == ticket.uid } && tasks.map { it.id }.toSet().size == tasks.size)
+        require(tasks.size <= MAX_DEMO_TASKS && tasks.all { it.userId == ticket.uid } && tasks.map { it.id }.toSet().size == tasks.size)
         return ConfirmedSnapshot(ticket, tasks.toList(), confirmationTime()).also { lastConfirmed = it }
     }
 

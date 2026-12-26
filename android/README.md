@@ -1,6 +1,6 @@
 # Task0s native Android — current personal client and isolated test foundations
 
-The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desktop web client**, on 2026-12-25. The current personal composition and Gravity UI are described in AN-03e through AN-06a below. The original AN-01 section is historical test-foundation documentation, not the current product status.
+The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desktop web client**, on 2026-12-25. The current personal composition and Gravity UI are described in AN-03e through AN-06b below. The original AN-01 section is historical test-foundation documentation, not the current product status.
 
 ## What this slice does
 - Native launcher, Compose task list, create, complete and reopen.
@@ -958,3 +958,35 @@ synthetic same-signer upgrade compiles version **8**. Stable private signer/conf
 outside CI. The previous compact Gravity appearance is unchanged apart from honest unavailable
 status/retry text shown only in the affected states. Stable 1.0 remains a release-acceptance goal,
 not a version-name shortcut; consult the root roadmap for remaining bounded work.
+
+
+### AN-06b — Native Calendar over the confirmed owner projection
+
+The monthly agenda is a read-only projection, not a date-picker rebrand or an external
+calendar integration. Vistas selects Lista/Calendario or the existing full canonical order
+mode. Calendar day groups use TaskInstant.localDate with the current display ZoneId and
+order dated tasks by exact due seconds/nanos/ID; undated tasks retain canonical order/ID.
+All matching dated days in the chosen month are rendered once. Sin fecha is a reachable
+all-month bucket; Lista exposes global literal-search results. Historial keeps its own
+cutoff/live-read policy. The shared task renderer/editor and mutation routes are not copied.
+
+Previous/next/Hoy/month jump controls keep 48dp targets; imported past dates are not filtered
+by the editor's today-to-one-year NEW-date policy. Every confirmed owned month is reachable,
+including local year boundaries produced by Firestore's extreme timestamp range. Selected
+month/view remain same-model/same-UID/lease saveable state only, not cross-owner/cold state.
+A foreground clock reads date/zone on resume and at next local midnight, never by frame loop;
+Hoy explicitly reads the current source. It never alters a stored due date.
+
+The 201-query/200-accepted adapter guard remains unchanged, with a matching core snapshot
+admission guard. There are no new queries, backend/rule changes, offline writes, persistent
+task data, auth restoration, Android-calendar permissions or paid services. First-load error,
+true empty month, historical empty month, filter-only empty and undated-only lists are distinct.
+Transient failure keeps last-confirmed month content read-only under PR26's exact ticket and
+invalidation generations. Old destructive prompts and queued confirmations cannot regain consent.
+
+Required evidence combines pure projection/date/DST/nanos/limit tests, actual Compose same-model
+restoration/owner/cold/read-error/action tests, four Gravity themes and320dp/150% geometry,
+and an actual Auth/Firestore emulator month→offline→server retry→shared text-edit round trip
+that preserves the original overdue fractional instant. All earlier web/native/security/
+provenance/template-upgrade gates remain. Version8 (0.9.2-agenda), synthetic upgrade9; stable
+private signing and real device/Google acceptance remain separate and are not claimed here.

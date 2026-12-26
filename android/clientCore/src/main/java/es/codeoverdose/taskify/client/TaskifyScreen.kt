@@ -46,6 +46,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.withStyle
@@ -66,11 +67,13 @@ import kotlinx.coroutines.flow.first
 import java.time.Duration
 import kotlinx.coroutines.launch
 import java.time.Instant
+import java.time.YearMonth
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun TaskifyApp(model: TaskifyViewModel, reminders: ClientReminderUi? = null, onThemeMode: (Boolean) -> Unit = {}) {
+fun TaskifyApp(model: TaskifyViewModel, reminders: ClientReminderUi? = null,
+    calendarTime: () -> TaskCalendarClock = { TaskCalendarClock.system() }, onThemeMode: (Boolean) -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     var themeId by rememberSaveable { mutableStateOf(TaskThemePreferences.read(context).id) }
     // The durable per-device opt-out is authoritative, not a restored Compose
@@ -101,7 +104,7 @@ fun TaskifyApp(model: TaskifyViewModel, reminders: ClientReminderUi? = null, onT
     MaterialTheme(colorScheme = scheme) {
         val state by model.state.collectAsStateWithLifecycle()
         key(model.saveableSessionNamespace, state.uid, state.sessionLease) {
-            TaskifyTasks(state, model, theme, touchFeedback, touchRevision, reminders,
+            TaskifyTasks(state, model, theme, touchFeedback, touchRevision, reminders, calendarTime,
                 onTouchFeedback = { allowed ->
                     touchRevision.longValue++
                     touchFeedback = allowed
@@ -144,7 +147,7 @@ private data class ArmedFeedback(val marker: FeedbackMarker, val preferenceRevis
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: TaskTheme,
-    touchFeedback: Boolean, touchRevision: LongState, reminders: ClientReminderUi?, onTouchFeedback: (Boolean) -> Unit, onTheme: (TaskTheme) -> Unit) {
+    touchFeedback: Boolean, touchRevision: LongState, reminders: ClientReminderUi?, calendarTime: () -> TaskCalendarClock, onTouchFeedback: (Boolean) -> Unit, onTheme: (TaskTheme) -> Unit) {
     val profile = model.profile
     val taskCopy = profile.taskCopy()
     val listState = rememberLazyListState()
@@ -181,6 +184,14 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     var draft by rememberSaveable { mutableStateOf("") }
     var date by rememberSaveable { mutableStateOf("") }
     var tab by rememberSaveable { mutableStateOf("pending") }
+    var viewMode by rememberSaveable { mutableStateOf("list") }
+    val calendarView = viewMode == "calendar" && tab != "history"
+    val calendarClock = rememberCalendarClock(calendarTime, calendarView)
+    var calendarMonth by rememberSaveable { mutableStateOf(YearMonth.from(calendarClock.value.today).toString()) }
+    var calendarUndated by rememberSaveable { mutableStateOf(false) }
+    var calendarVisited by rememberSaveable { mutableStateOf(false) }
+    val selectedMonth = runCatching { YearMonth.parse(calendarMonth) }.getOrElse { YearMonth.from(calendarClock.value.today) }
+    var viewMenu by remember { mutableStateOf(false) }
     var orderMode by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
@@ -214,7 +225,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     fun openEditor(task: TaskRecord? = null) {
         hapticArm = null
         dismissIme(); model.clearEditorValidation(); retireShownFeedback()
-        editorZoneId = ZoneId.systemDefault().id
+        editorZoneId = (if (calendarView) calendarClock.value.zone else ZoneId.systemDefault()).id
         editId = task?.id; draft = task?.text.orEmpty(); date = task?.let { dateText(it, ZoneId.of(editorZoneId)) }.orEmpty()
         originalDate = date; originalText = draft; submitted = false; editorOpen = true
     }
@@ -251,7 +262,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     // A focus preview is a read-only current projection, never a stale/cached task
     // or an item outside the full pending list. Search/history own their own space.
     val currentProjection = state.uid != null && state.loaded && !state.loading && !state.tasksStale && state.error == null
-    val showFocus = currentProjection && tab == "pending" && !showSearch && !orderMode
+    val showFocus = currentProjection && tab == "pending" && !showSearch && !orderMode && !calendarView
     var focusTick by remember { mutableLongStateOf(0L) }
     val previewNow = remember(focusTick, showFocus, state.tasks) { Instant.now() }
     val gravityFocus = if (showFocus) TaskifyViews.gravityFocus(state.tasks, checkNotNull(state.uid), previewNow) else null
@@ -294,6 +305,62 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     val featuredTask = gravityLayout?.featured
     val displayedRows = gravityLayout?.rows.orEmpty()
     val fullPendingIds = state.uid?.let { TaskifyViews.tasks(state.tasks, it, false, "").map { row -> row.id } }.orEmpty()
+    val orderView = orderMode && tab == "pending" && search.isBlank() && state.loaded && !state.tasksStale && !calendarView
+    val displayedIds = if (orderView) fullPendingIds else emptyList()
+    val calendar = state.uid?.let { TaskifyViews.calendar(state.tasks, it, tab == "completed", search, selectedMonth, calendarClock.value.zone) }
+    val calendarRange = state.uid?.let { TaskifyViews.calendarRange(state.tasks, it, calendarClock.value.today, calendarClock.value.zone) }
+    val knownTasks = state.loaded || (state.tasksStale && state.lastConfirmedAt != null)
+    val renderTask: @Composable (TaskRecord, Boolean, Boolean, Boolean) -> Unit = { task, featured, first, last ->
+        var menuOpen by remember { mutableStateOf(false) }
+        var menuOrder by remember { mutableStateOf<List<TaskRecord>>(emptyList()) }
+        var menuIds by remember { mutableStateOf<List<String>>(emptyList()) }
+        var menuSearch by remember { mutableStateOf("") }
+        var menuIndex by remember { mutableIntStateOf(-1) }
+        val controls: @Composable () -> Unit = {
+            val label = stringResource(if (task.completed) R.string.reopen_task else R.string.complete_task, task.text)
+            val heroInk = Color(theme.gravityPalette().onHero)
+            GravityCompletion(task.completed, label, enabled,
+                color = if (featured) heroInk else Color(theme.gravityPalette().secondaryInk),
+                checkedColor = if (featured) Color(theme.gravityPalette().heroStart) else MaterialTheme.colorScheme.surface,
+                onChecked = { checked -> dismissIme(); retireShownFeedback(); performTaskAction { model.setCompleted(task.id, checked) } })
+            Box {
+                val menuLabel = stringResource(R.string.task_actions, task.text)
+                IconButton(onClick = {
+                    dismissIme(); retireShownFeedback(); menuOrder = state.tasks; menuIds = displayedIds
+                    menuSearch = search; menuIndex = if (orderView) menuIds.indexOf(task.id) else -1; menuOpen = true
+                }, enabled = enabled, modifier = Modifier.size(48.dp).testTag("task-menu-" + task.id)
+                    .semantics { contentDescription = menuLabel }) {
+                    TaskGlyph(Glyph.MORE, (if (featured) heroInk else Color(theme.gravityPalette().secondaryInk)).copy(alpha = if (enabled) 1f else 0.6f))
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(text = { Text(stringResource(R.string.edit)) }, onClick = { menuOpen = false; openEditor(task) },
+                        enabled = enabled, modifier = Modifier.testTag("edit-" + task.id))
+                    if (orderView && menuSearch.isBlank()) {
+                        val upLabel = stringResource(R.string.move_up, task.text)
+                        val downLabel = stringResource(R.string.move_down, task.text)
+                        DropdownMenuItem(text = { Text(stringResource(R.string.move_up_short)) },
+                            onClick = { menuOpen = false; performTaskAction { model.movePending(task.id, -1, menuOrder, menuIds, menuSearch) } },
+                            enabled = enabled && menuIndex > 0,
+                            modifier = Modifier.testTag("move-up-" + task.id).semantics { contentDescription = upLabel })
+                        DropdownMenuItem(text = { Text(stringResource(R.string.move_down_short)) },
+                            onClick = { menuOpen = false; performTaskAction { model.movePending(task.id, 1, menuOrder, menuIds, menuSearch) } },
+                            enabled = enabled && menuIndex in 0 until menuIds.lastIndex,
+                            modifier = Modifier.testTag("move-down-" + task.id).semantics { contentDescription = downLabel })
+                    }
+                    DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
+                        onClick = { menuOpen = false; deleteReadEpoch = state.readInvalidationEpoch; deleteId = task.id }, enabled = enabled, modifier = Modifier.testTag("delete-" + task.id))
+                }
+            }
+        }
+        Box(Modifier.fillMaxWidth().testTag("task-" + task.id)) {
+            if (featured) GravityHero(task, TaskDatePolicy.relativeSummary(dateText(task), previewNow), theme,
+                enabled = enabled, updating = state.saving, onEdit = { openEditor(task) }, actions = controls)
+            else GravityTaskPill(task, task.dueDate?.let { TaskDatePolicy.summarize(dateText(task, if (calendarView) calendarClock.value.zone else ZoneId.systemDefault())) }, theme,
+                first = first, last = last, enabled = enabled,
+                onEdit = { openEditor(task) }, actions = controls)
+        }
+    }
+
     val feedback = state.feedback
     val eligibleFeedback = !editorOpen && state.confirmed && !state.tasksStale && state.error == null && !state.saving
     LaunchedEffect(feedback?.operationId, eligibleFeedback) {
@@ -346,14 +413,33 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     val windowWidthPx = LocalWindowInfo.current.containerSize.width
     val windowWidth = with(LocalDensity.current) { windowWidthPx.toDp() }
     val expandedHeader = fontScale >= 1.3f || windowWidth < 360.dp
-    val inlineOrder = !expandedHeader && state.uid != null
+    val inlineViews = !expandedHeader && state.uid != null
     val canOrder = state.loaded && tab == "pending" && search.isBlank() && currentProjection && shownTasks.size > 1
-    val orderButton: @Composable () -> Unit = {
-        TextButton(onClick = { dismissIme(); retireShownFeedback(); orderMode = !orderMode; scope.launch { listState.scrollToItem(0) } },
-            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("order-mode"),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-            Text(stringResource(if (orderMode) R.string.gravity_order_done else R.string.gravity_order),
-                color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Normal)
+    val viewsButton: @Composable () -> Unit = {
+        Box {
+            TextButton(onClick = { dismissIme(); retireShownFeedback(); viewMenu = true },
+                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("view-mode"),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                Text(stringResource(R.string.view_menu), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            DropdownMenu(expanded = viewMenu, onDismissRequest = { viewMenu = false }) {
+                DropdownMenuItem(text = { Text(stringResource(R.string.view_list)) },
+                    onClick = { viewMenu = false; viewMode = "list"; orderMode = false; retireShownFeedback(); scope.launch { listState.scrollToItem(0) } },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("view-list").semantics { selected = viewMode == "list" && !orderMode })
+                DropdownMenuItem(text = { Text(stringResource(R.string.view_calendar)) },
+                    onClick = {
+                        if (!calendarVisited) {
+                            val now = calendarTime(); calendarClock.value = now
+                            calendarMonth = YearMonth.from(now.today).toString(); calendarVisited = true
+                        }
+                        viewMenu = false; viewMode = "calendar"; orderMode = false; retireShownFeedback(); scope.launch { listState.scrollToItem(0) }
+                    },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("view-calendar").semantics { selected = viewMode == "calendar" })
+                DropdownMenuItem(text = { Text(stringResource(if (orderMode) R.string.gravity_order_done else R.string.gravity_order)) },
+                    enabled = canOrder,
+                    onClick = { viewMenu = false; orderMode = if (viewMode == "list") !orderMode else true; viewMode = "list"; retireShownFeedback(); scope.launch { listState.scrollToItem(0) } },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("order-mode").semantics { selected = orderMode && viewMode == "list" })
+            }
         }
     }
     val disclosure: @Composable () -> Unit = {
@@ -390,7 +476,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             fontWeight = FontWeight.Bold, modifier = Modifier.testTag("app-header").semantics { heading() }, maxLines = 1)
                         if (!expandedHeader) disclosure()
                     }
-                    if (inlineOrder && canOrder) orderButton()
+                    if (inlineViews && tab != "history") viewsButton()
                     if (state.uid != null) {
                         val searchLabel = stringResource(R.string.search)
                         IconButton(
@@ -453,7 +539,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                 val displayedFeedback = visibleFeedback?.takeIf {
                     eligibleFeedback && it == feedback && it.lease == state.sessionLease
                 }
-                if (currentProjection && (displayedFeedback != null || (!expandedHeader && !showSearch && tab != "history"))) {
+                if (currentProjection && (displayedFeedback != null || (!expandedHeader && !showSearch && tab != "history" && !calendarView))) {
                     val pending = state.tasks.count { it.userId == state.uid && !it.completed }
                     Box(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         .then(if (displayedFeedback != null) Modifier.testTag("personality-feedback")
@@ -628,65 +714,18 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         }
                     }
                 } else {
-                    val shown = shownTasks
-                    val orderView = orderMode && tab == "pending" && search.isBlank() && state.loaded && !state.tasksStale
-                    // A menu can move only an explicitly canonical, complete
-                    // order view. The featured projection never supplies neighbors.
-                    val displayedIds = if (orderView) fullPendingIds else emptyList()
-                    val renderTask: @Composable (TaskRecord, Int, Boolean) -> Unit = { task, index, featured ->
-                        var menuOpen by remember { mutableStateOf(false) }
-                        var menuOrder by remember { mutableStateOf<List<TaskRecord>>(emptyList()) }
-                        var menuIds by remember { mutableStateOf<List<String>>(emptyList()) }
-                        var menuSearch by remember { mutableStateOf("") }
-                        var menuIndex by remember { mutableIntStateOf(-1) }
-                        val controls: @Composable () -> Unit = {
-                            val label = stringResource(if (task.completed) R.string.reopen_task else R.string.complete_task, task.text)
-                            val heroInk = Color(theme.gravityPalette().onHero)
-                            GravityCompletion(task.completed, label, enabled,
-                                color = if (featured) heroInk else Color(theme.gravityPalette().secondaryInk),
-                                checkedColor = if (featured) Color(theme.gravityPalette().heroStart) else MaterialTheme.colorScheme.surface,
-                                onChecked = { checked -> dismissIme(); retireShownFeedback(); performTaskAction { model.setCompleted(task.id, checked) } })
-                            Box {
-                                val menuLabel = stringResource(R.string.task_actions, task.text)
-                                IconButton(onClick = {
-                                    dismissIme(); retireShownFeedback(); menuOrder = state.tasks; menuIds = displayedIds
-                                    menuSearch = search; menuIndex = if (orderView) menuIds.indexOf(task.id) else -1; menuOpen = true
-                                }, enabled = enabled, modifier = Modifier.size(48.dp).testTag("task-menu-" + task.id)
-                                    .semantics { contentDescription = menuLabel }) {
-                                    TaskGlyph(Glyph.MORE, (if (featured) heroInk else Color(theme.gravityPalette().secondaryInk)).copy(alpha = if (enabled) 1f else 0.6f))
-                                }
-                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.edit)) }, onClick = { menuOpen = false; openEditor(task) },
-                                        enabled = enabled, modifier = Modifier.testTag("edit-" + task.id))
-                                    if (orderView && menuSearch.isBlank()) {
-                                        val upLabel = stringResource(R.string.move_up, task.text)
-                                        val downLabel = stringResource(R.string.move_down, task.text)
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.move_up_short)) },
-                                            onClick = { menuOpen = false; performTaskAction { model.movePending(task.id, -1, menuOrder, menuIds, menuSearch) } },
-                                            enabled = enabled && menuIndex > 0,
-                                            modifier = Modifier.testTag("move-up-" + task.id).semantics { contentDescription = upLabel })
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.move_down_short)) },
-                                            onClick = { menuOpen = false; performTaskAction { model.movePending(task.id, 1, menuOrder, menuIds, menuSearch) } },
-                                            enabled = enabled && menuIndex in 0 until menuIds.lastIndex,
-                                            modifier = Modifier.testTag("move-down-" + task.id).semantics { contentDescription = downLabel })
-                                    }
-                                    DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
-                                        onClick = { menuOpen = false; deleteReadEpoch = state.readInvalidationEpoch; deleteId = task.id }, enabled = enabled, modifier = Modifier.testTag("delete-" + task.id))
-                                }
-                            }
-                        }
-                        Box(Modifier.fillMaxWidth().testTag("task-" + task.id)) {
-                            if (featured) GravityHero(task, TaskDatePolicy.relativeSummary(dateText(task), previewNow), theme,
-                                enabled = enabled, updating = state.saving, onEdit = { openEditor(task) }, actions = controls)
-                            else GravityTaskPill(task, task.dueDate?.let { TaskDatePolicy.summarize(dateText(task)) }, theme,
-                                first = index == 0, last = index == displayedRows.lastIndex, enabled = enabled,
-                                onEdit = { openEditor(task) }, actions = controls)
-                        }
+                    val shown = if (calendarView) {
+                        if (calendarUndated) calendar?.undated.orEmpty() else calendar?.days.orEmpty().flatMap { it.tasks }
+                    } else shownTasks
+                    if (!knownTasks && !inlineViews) item(key = "task-view-selector") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) { viewsButton() }
                     }
-                    if (state.loaded || (state.tasksStale && state.lastConfirmedAt != null)) item(key = "task-count-order") {
+                    if (knownTasks) item(key = "task-count-order") {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
-                                Text(if (orderView) stringResource(R.string.gravity_order_title)
+                                Text(if (calendarView) pluralStringResource(
+                                        if (state.tasksStale) R.plurals.calendar_old_count else if (calendarUndated) R.plurals.calendar_no_date_count else R.plurals.calendar_month_count, shown.size, shown.size)
+                                    else if (orderView) stringResource(R.string.gravity_order_title)
                                     else pluralStringResource(if (state.tasksStale) R.plurals.stale_result_count else R.plurals.result_count, shown.size, shown.size),
                                     Modifier.testTag("result-count").semantics { heading() },
                                     style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -697,14 +736,45 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             }
                             // At compact width / enlarged text the order
                             // control retains its separate full-size target here.
-                            if (!inlineOrder && canOrder) orderButton()
+                            if (!inlineViews) viewsButton()
                         }
                         if (orderView) Text(stringResource(R.string.gravity_order_detail), Modifier.testTag("order-hint"),
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (tab == "pending" && search.isNotBlank() && !state.tasksStale) Text(stringResource(R.string.order_filter_hint),
+                        if (!calendarView && tab == "pending" && search.isNotBlank() && !state.tasksStale) Text(stringResource(R.string.order_filter_hint),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (featuredTask != null) item(key = "task:" + featuredTask.id) { renderTask(featuredTask, -1, true) }
+                    if (calendarView && calendar != null && calendarRange != null) {
+                        item(key = "calendar-controls") {
+                            Text(stringResource(R.string.calendar_agenda), Modifier.testTag("calendar-title").semantics { heading() },
+                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            val range = TaskCalendarRange(minOf(calendarRange.min, selectedMonth), maxOf(calendarRange.max, selectedMonth), calendarRange.jumpMonths)
+                            TaskCalendarControls(selectedMonth, range, calendarClock.value, calendar.undated.size, calendarUndated, knownTasks,
+                                onMonth = { month -> calendarMonth = range.clamp(month).toString(); calendarUndated = false; retireShownFeedback() },
+                                onToday = { val now = calendarTime(); calendarClock.value = now; calendarMonth = YearMonth.from(now.today).toString(); calendarUndated = false; retireShownFeedback() },
+                                onUndated = { calendarUndated = !calendarUndated; retireShownFeedback() })
+                        }
+                        if (!knownTasks) item(key = "calendar-unavailable") {
+                            Text(stringResource(R.string.calendar_unavailable), Modifier.testTag("calendar-unavailable"), style = MaterialTheme.typography.bodyMedium)
+                        } else if (calendarUndated) {
+                            item(key = "calendar-undated-heading") { Text(stringResource(R.string.calendar_undated_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium) }
+                            if (calendar.undated.isEmpty()) item(key = "calendar-empty") {
+                                Text(stringResource(if (state.tasksStale) R.string.calendar_last_undated_empty else R.string.calendar_undated_empty), Modifier.testTag("calendar-empty"))
+                            }
+                            itemsIndexed(calendar.undated, key = { _, task -> "task:" + task.id }) { index, task -> renderTask(task, false, index == 0, index == calendar.undated.lastIndex) }
+                        } else {
+                            if (calendar.days.isEmpty()) item(key = "calendar-empty") {
+                                Text(stringResource(if (state.tasksStale) R.string.calendar_last_month_empty else if (search.isNotBlank()) R.string.calendar_month_no_matches else R.string.calendar_month_empty), Modifier.testTag("calendar-empty"))
+                            }
+                            for (day in calendar.days) {
+                                item(key = "calendar-day:" + day.date) {
+                                    Text(calendarDayLabel(day.date), Modifier.testTag("calendar-day-" + day.date).semantics { heading() },
+                                        style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                itemsIndexed(day.tasks, key = { _, task -> "task:" + task.id }) { index, task -> renderTask(task, false, index == 0, index == day.tasks.lastIndex) }
+                            }
+                        }
+                    } else {
+                    if (featuredTask != null) item(key = "task:" + featuredTask.id) { renderTask(featuredTask, true, true, true) }
                     else if (showFocus && gravityFocus != null) item(key = "gravity-summary") {
                         GravitySummary(if (gravityFocus.overdue > 0)
                             pluralStringResource(R.plurals.gravity_overdue_count, gravityFocus.overdue, gravityFocus.overdue)
@@ -718,7 +788,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                     if (state.loaded && !state.loading && !state.tasksStale && shown.isEmpty()) item { EmptyView(if (search.isBlank()) R.string.empty else R.string.no_matches, "empty") }
                     itemsIndexed(displayedRows, key = { _, task -> "task:" + task.id }) { index, task ->
                         Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null,
-                            placementSpec = tween(GravityMotion.ACCENT_MS, easing = FastOutSlowInEasing))) { renderTask(task, index, false) }
+                            placementSpec = tween(GravityMotion.ACCENT_MS, easing = FastOutSlowInEasing))) { renderTask(task, false, index == 0, index == displayedRows.lastIndex) }
+                    }
                     }
 
                 }

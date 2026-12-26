@@ -192,4 +192,25 @@
     <string name="last_confirmed_at">Solo lectura · Última confirmación: %1$s. No se guardan cambios hasta otra lectura confirmada.</string>
     <string name="last_confirmed_empty">No había tareas en esta vista en la última lectura confirmada. El estado actual no está disponible.</string>
     <string name="last_confirmed_no_matches">Sin coincidencias en la última lista confirmada. El estado actual no está disponible.</string>
+    <string name="view_menu">Vistas</string>
+    <string name="view_list">Lista</string>
+    <string name="view_calendar">Calendario</string>
+    <string name="calendar_previous">Mes anterior: %1$s</string>
+    <string name="calendar_next">Mes siguiente: %1$s</string>
+    <string name="calendar_today">Hoy</string>
+    <string name="calendar_undated_count">Sin fecha (%1$d)</string>
+    <string name="calendar_undated_unknown">Sin fecha</string>
+    <string name="calendar_month_scope">Vencimientos de este mes · %1$s</string>
+    <string name="calendar_undated_scope">Todas las tareas sin fecha · %1$s</string>
+    <string name="calendar_month_empty">No hay tareas con fecha en este mes. Las de otros meses siguen en Lista.</string>
+    <string name="calendar_month_no_matches">No hay coincidencias en este mes. Busca en Lista para ver todos los meses.</string>
+    <string name="calendar_undated_empty">No hay tareas sin fecha en esta vista.</string>
+    <string name="calendar_last_month_empty">En la última lectura no había tareas en este mes. El estado actual no está disponible.</string>
+    <string name="calendar_last_undated_empty">En la última lectura no había tareas sin fecha en esta vista. El estado actual no está disponible.</string>
+    <string name="calendar_unavailable">Todavía no hay una lista confirmada para mostrar este calendario. Reintenta la lectura; esto no significa que el mes esté vacío.</string>
+    <string name="calendar_agenda">Calendario · Agenda</string>
+    <string name="calendar_undated_title">Sin fecha</string>
+    <plurals name="calendar_month_count"><item quantity="one">%1$d tarea en este mes</item><item quantity="other">%1$d tareas en este mes</item></plurals>
+    <plurals name="calendar_no_date_count"><item quantity="one">%1$d tarea sin fecha</item><item quantity="other">%1$d tareas sin fecha</item></plurals>
+    <plurals name="calendar_old_count"><item quantity="one">%1$d tarea en la última lectura</item><item quantity="other">%1$d tareas en la última lectura</item></plurals>
 </resources>

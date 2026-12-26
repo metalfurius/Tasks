@@ -1,8 +1,11 @@
 package es.codeoverdose.taskify.client
 
+import es.codeoverdose.taskify.demo.MAX_DEMO_TASKS
 import es.codeoverdose.taskify.demo.TaskInstant
 import es.codeoverdose.taskify.demo.TaskRecord
 import java.time.Instant
+import java.time.LocalDate
+import java.time.YearMonth
 import java.time.ZoneId
 import java.util.Locale
 
@@ -24,6 +27,24 @@ data class GravityFocus(val next: TaskRecord?, val overdue: Int)
 /** The hero is the canonical task itself, not a duplicate preview. Ordering
  * deliberately falls back to the complete canonical list; no subset may move. */
 data class GravityTaskLayout(val featured: TaskRecord?, val rows: List<TaskRecord>, val canonicalIds: List<String>)
+
+/** Read-only agenda groups. Only dates with matching tasks appear in a projection. */
+data class CalendarAgendaDay(val date: LocalDate, val tasks: List<TaskRecord>)
+
+data class TaskCalendarProjection(
+    val month: YearMonth,
+    val days: List<CalendarAgendaDay>,
+    val undated: List<TaskRecord>,
+    val matchingTotal: Int,
+) {
+    val monthCount: Int get() = days.sumOf { it.tasks.size }
+}
+
+/** Navigation includes owned dates independently of status/search, even imported dates
+ * far from today. Jump destinations do not require walking every intervening month. */
+data class TaskCalendarRange(val min: YearMonth, val max: YearMonth, val jumpMonths: List<YearMonth>) {
+    fun clamp(month: YearMonth): YearMonth = month.coerceIn(min, max)
+}
 
 object TaskifyViews {
     fun gravityLayout(records: List<TaskRecord>, owner: String, now: Instant, completed: Boolean,
@@ -53,6 +74,37 @@ object TaskifyViews {
         return records.filter { it.userId == owner && it.completed == completed && matches(it.text, normalized) }
             .sortedWith(compareBy<TaskRecord> { it.order }.thenBy { it.id })
     }
+    fun calendar(
+        records: List<TaskRecord>, owner: String, completed: Boolean, search: String,
+        month: YearMonth, zone: ZoneId,
+    ): TaskCalendarProjection {
+        require(records.size <= MAX_DEMO_TASKS) { "Test dataset exceeds supported limit" }
+        val matching = tasks(records, owner, completed, search)
+        val dated = matching.mapNotNull { record -> record.dueDate?.let { it.localDate(zone) to record } }
+            .filter { (date, _) -> YearMonth.from(date) == month }
+        val dueOrder = compareBy<TaskRecord> { checkNotNull(it.dueDate).seconds }
+            .thenBy { checkNotNull(it.dueDate).nanoseconds }.thenBy { it.id }
+        val days = dated.groupBy({ it.first }, { it.second }).toSortedMap()
+            .map { (date, tasks) -> CalendarAgendaDay(date, tasks.sortedWith(dueOrder)) }
+        return TaskCalendarProjection(month, days, matching.filter { it.dueDate == null }, matching.size)
+    }
+
+    fun calendarRange(records: List<TaskRecord>, owner: String, today: LocalDate): TaskCalendarRange =
+        calendarRange(records, owner, today, ZoneId.systemDefault())
+
+    fun calendarRange(records: List<TaskRecord>, owner: String, today: LocalDate, zone: ZoneId): TaskCalendarRange {
+        require(records.size <= MAX_DEMO_TASKS) { "Test dataset exceeds supported limit" }
+        val current = YearMonth.from(today)
+        val jumps = (records.filter { it.userId == owner }
+            .mapNotNull { record -> record.dueDate?.let { YearMonth.from(it.localDate(zone)) } } + current)
+            .toSortedSet().toList()
+        return TaskCalendarRange(
+            minOf(current.minusYears(1), jumps.first()),
+            maxOf(current.plusYears(1), jumps.last()),
+            jumps,
+        )
+    }
+
     fun cutoff(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): TaskInstant {
         val value = now.atZone(zone).minusDays(30).toInstant()
         return TaskInstant(value.epochSecond, value.nano)
