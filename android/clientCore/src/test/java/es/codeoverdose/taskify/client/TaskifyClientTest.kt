@@ -53,6 +53,9 @@ class TaskifyClientTest {
         val records = mutableMapOf<String, List<TaskRecord>>()
         var creates = 0
         var closed = 0
+        var suppressCreatedRow = false
+        var failReadAfterCreate = false
+        private var failNextRead = false
         private fun check(ticket: SessionTicket) { check(gate.accepts(ticket, session.current())) }
         fun rows(owner: String) = records[owner] ?: listOf(TaskRecord("task-" + owner, "Task for " + owner, false, owner, 0.0, TaskInstant(1, 0), null))
         fun history(owner: String) = listOf(HistoryRecord("history-" + owner, owner, "Task created", "Activity for " + owner, TaskInstant(1, 0)))
@@ -60,6 +63,7 @@ class TaskifyClientTest {
         override fun recover(ticket: SessionTicket): Boolean { check(ticket); return false }
         override suspend fun list(ticket: SessionTicket): List<TaskRecord> {
             check(ticket); reads += ticket.uid
+            if (failNextRead) { failNextRead = false; error("Synthetic server read failure") }
             return rows(ticket.uid)
         }
         override fun watch(ticket: SessionTicket, changed: (List<TaskRecord>?, Exception?, Boolean) -> Unit): ClientSubscription {
@@ -75,7 +79,8 @@ class TaskifyClientTest {
         }
         override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String {
             check(ticket); creates += 1
-            records[ticket.uid] = rows(ticket.uid) + TaskRecord("new-" + creates, text, false, ticket.uid, 1000.0, TaskInstant(2, 0), due)
+            if (!suppressCreatedRow) records[ticket.uid] = rows(ticket.uid) + TaskRecord("new-" + creates, text.trim(), false, ticket.uid, 1000.0, TaskInstant(2, 0), due)
+            if (failReadAfterCreate) failNextRead = true
             return "new-" + creates
         }
         override suspend fun edit(ticket: SessionTicket, id: String, text: String, due: TaskInstant?, changeDue: Boolean) = error("Not used by this fake")
@@ -315,6 +320,49 @@ class TaskifyClientTest {
         } finally { store.clear(); Dispatchers.resetMain() }
     }
 
+    @Test fun personalityRequiresMatchingConfirmedReadbackAndNeverReplaysOnReload() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val session = FakeSession()
+            lateinit var repository: FakeRepository
+            val model = TaskifyViewModel(ClientProfile.EMULATOR) { gate ->
+                repository = FakeRepository(gate, session); ClientBackend(session, repository)
+            }
+            model.login("A"); runCurrent()
+            session.emit(accountA); session.attempts.single().second.complete(accountA); runCurrent()
+            assertNull(model.state.value.feedback)
+            repository.suppressCreatedRow = true
+            model.create("Changed remotely before readback", ""); runCurrent()
+            assertNull(model.state.value.feedback)
+            repository.suppressCreatedRow = false
+            repository.failReadAfterCreate = true
+            model.create("Acknowledged but read failed", ""); runCurrent()
+            assertNull(model.state.value.feedback)
+            assertNotNull(model.state.value.error)
+            model.reload(); runCurrent()
+            assertNull(model.state.value.feedback)
+            repository.failReadAfterCreate = false
+            model.create("One confirmed matching task", ""); runCurrent()
+            val event = checkNotNull(model.state.value.feedback)
+            assertEquals(TaskFeedbackKind.CREATED, event.kind)
+            assertEquals(accountA.lease, event.lease)
+            repository.watchers.last()(null, null, true)
+            assertNull(model.state.value.feedback)
+            model.signOut()
+            assertNull(model.state.value.feedback)
+        } finally { Dispatchers.resetMain() }
+    }
+
+    @Test fun workloadPersonalityUsesConfirmedCountThresholds() {
+        assertEquals(R.string.personality_empty, TaskPersonality.workload(0))
+        assertEquals(R.string.personality_few, TaskPersonality.workload(1))
+        assertEquals(R.string.personality_few, TaskPersonality.workload(3))
+        assertEquals(R.string.personality_moderate, TaskPersonality.workload(4))
+        assertEquals(R.string.personality_moderate, TaskPersonality.workload(7))
+        assertEquals(R.string.personality_many, TaskPersonality.workload(8))
+        assertThrows(IllegalArgumentException::class.java) { TaskPersonality.workload(-1) }
+    }
+
     @Test fun sharedModelOperatesThroughInjectedRepositoryAndRefusesCachedWrites() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
@@ -336,7 +384,16 @@ class TaskifyClientTest {
             assertTrue(model.state.value.confirmed)
             assertEquals(1L, model.state.value.formReset)
             assertTrue(model.state.value.tasks.any { it.text == "Confirmed new task" })
+            val event = checkNotNull(model.state.value.feedback)
+            assertEquals(TaskFeedbackKind.CREATED, event.kind)
+            assertEquals(accountA.lease, event.lease)
+            // A subsequent confirmed watch is not another operation or presentation receipt.
+            watch(repository.rows(accountA.uid), null, false)
+            assertEquals(event, model.state.value.feedback)
+            model.reload(); runCurrent()
+            assertNull(model.state.value.feedback)
             model.signOut()
+            assertNull(model.state.value.feedback)
         } finally { Dispatchers.resetMain() }
     }
 }

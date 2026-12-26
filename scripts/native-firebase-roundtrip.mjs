@@ -148,7 +148,7 @@ try {
         '-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true',
     ], { stdio: 'inherit', timeout: 600000, env: { ...process.env, JAVA_HOME: process.env.TASKIFY_GRADLE_JAVA_HOME } });
     assert.equal(result.status, 0, 'Actual Android Firebase UI/integration suite failed');
-    for (const screenshot of ['firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png']) {
+    for (const screenshot of ['firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png']) {
         const pull = spawnSync('adb', [
             'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/' + screenshot,
             path.join(root, evidence, screenshot),
@@ -157,6 +157,8 @@ try {
     }
     assert.notDeepEqual(await fs.readFile(path.join(evidence, 'firebase-native-journey.png')),
         await fs.readFile(path.join(evidence, 'firebase-native-entry.png')), 'Entry screenshot must be a different rendered frame');
+    assert.notDeepEqual(await fs.readFile(path.join(evidence, 'firebase-native-editor.png')),
+        await fs.readFile(path.join(evidence, 'firebase-native-entry.png')), 'Editor screenshot must be a different rendered frame');
     const roundtrip = await page.evaluate(async () => {
         const { auth, db, authSdk, storeSdk, password } = window.testClient;
         const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-a@example.invalid', password);

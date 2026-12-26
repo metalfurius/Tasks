@@ -14,6 +14,7 @@ data class TaskifyUiState(
     val loaded: Boolean = false, val loading: Boolean = false, val saving: Boolean = false,
     val error: Int? = null, val confirmed: Boolean = false, val tasksStale: Boolean = false,
     val formReset: Long = 0, val deleteReset: Long = 0,
+    val feedback: TaskFeedback? = null,
     val history: List<HistoryRecord> = emptyList(), val historyLoaded: Boolean = false,
     val historyLoading: Boolean = false, val historyError: Boolean = false, val historyStale: Boolean = false,
 )
@@ -191,7 +192,7 @@ class TaskifyViewModel(
         operationEpoch += 1
         val watching = subscriptionEpoch
         val loading = operationEpoch
-        mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = true, error = null, confirmed = false, tasksStale = false)
+        mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = true, error = null, confirmed = false, tasksStale = false, feedback = null)
         loadingJob = viewModelScope.launch {
             try {
                 val tasks = repository.list(ticket)
@@ -212,9 +213,9 @@ class TaskifyViewModel(
                     listener = repository.watch(ticket) { tasks, error, stale ->
                         if (!gate.accepts(ticket, clients.session.current()) || watching != subscriptionEpoch || mutableState.value.saving) return@watch
                         mutableState.value = if (stale) {
-                            mutableState.value.copy(tasksStale = true)
+                            mutableState.value.copy(tasksStale = true, feedback = null)
                         } else if (error != null || tasks == null) {
-                            mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, error = R.string.load_error, confirmed = false, tasksStale = false)
+                            mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, error = R.string.load_error, confirmed = false, tasksStale = false, feedback = null)
                         } else {
                             mutableState.value.copy(tasks = tasks, loaded = true, loading = false,
                                 error = mutableState.value.error?.takeIf { it == R.string.order_changed_after || it == R.string.recovered_unknown }, tasksStale = false)
@@ -235,7 +236,11 @@ class TaskifyViewModel(
         try {
             require(text.trim().length in 3..500)
             val due = TaskDatePolicy.parseDue(date)
-            mutate({ ticket, repository -> repository.create(ticket, text, due) }, ::resetForm)
+            var createdId: String? = null
+            mutate({ ticket, repository -> createdId = repository.create(ticket, text, due) }, ::resetForm,
+                feedbackKind = TaskFeedbackKind.CREATED, feedbackMatches = { tasks ->
+                    tasks.any { it.id == createdId && it.text == text.trim() && !it.completed && it.dueDate == due }
+                })
         } catch (_: Exception) { invalid() }
     }
     fun edit(id: String, text: String, date: String, originalDate: String) {
@@ -243,7 +248,10 @@ class TaskifyViewModel(
             require(text.trim().length in 3..500)
             val changeDue = date != originalDate
             val due = if (changeDue) TaskDatePolicy.parseDue(date) else null
-            mutate({ ticket, repository -> repository.edit(ticket, id, text, due, changeDue) }, ::resetForm)
+            mutate({ ticket, repository -> repository.edit(ticket, id, text, due, changeDue) }, ::resetForm,
+                feedbackKind = TaskFeedbackKind.EDITED, feedbackMatches = { tasks ->
+                    tasks.any { it.id == id && it.text == text.trim() && (!changeDue || it.dueDate == due) }
+                })
         } catch (_: Exception) { invalid() }
     }
     fun movePending(id: String, direction: Int, visibleRecords: List<TaskRecord>, visibleIds: List<String>, search: String) {
@@ -256,22 +264,31 @@ class TaskifyViewModel(
             visible.verify(before.tasks)
             PendingOrderPlan.move(visible, visibleIds, id, direction, search)
         } catch (_: Exception) {
-            mutableState.value = mutableState.value.copy(error = R.string.order_conflict, confirmed = false)
+            mutableState.value = mutableState.value.copy(error = R.string.order_conflict, confirmed = false, feedback = null)
             return
         }
-        mutate({ ticket, repository -> repository.reorder(ticket, plan) }, verifyAfter = plan::matchesApplied)
+        mutate({ ticket, repository -> repository.reorder(ticket, plan) }, verifyAfter = plan::matchesApplied,
+            feedbackKind = TaskFeedbackKind.REORDERED)
     }
-    fun setCompleted(id: String, completed: Boolean) = mutate({ ticket, repository -> repository.setCompleted(ticket, id, completed) })
+    fun setCompleted(id: String, completed: Boolean) = mutate({ ticket, repository -> repository.setCompleted(ticket, id, completed) },
+        feedbackKind = if (completed) TaskFeedbackKind.COMPLETED else TaskFeedbackKind.REOPENED,
+        feedbackMatches = { tasks -> tasks.any { it.id == id && it.completed == completed } })
     fun delete(id: String) = mutate({ ticket, repository -> repository.delete(ticket, id) }, onSaved = {
         mutableState.value = mutableState.value.copy(deleteReset = mutableState.value.deleteReset + 1)
-    })
+    }, feedbackKind = TaskFeedbackKind.DELETED, feedbackMatches = { tasks -> tasks.none { it.id == id } })
+
+    fun clearEditorValidation() {
+        if (mutableState.value.error == R.string.validation_error) mutableState.value = mutableState.value.copy(error = null)
+    }
     private fun invalid() {
-        mutableState.value = mutableState.value.copy(error = R.string.validation_error, confirmed = false)
+        mutableState.value = mutableState.value.copy(error = R.string.validation_error, confirmed = false, feedback = null)
     }
     private fun mutate(
         operation: suspend (SessionTicket, ClientTaskRepository) -> Unit,
         onSaved: () -> Unit = {},
         verifyAfter: ((List<TaskRecord>) -> Boolean)? = null,
+        feedbackKind: TaskFeedbackKind? = null,
+        feedbackMatches: ((List<TaskRecord>) -> Boolean)? = null,
     ) {
         val ticket = gate.current() ?: return
         val clients = backend ?: return
@@ -282,7 +299,7 @@ class TaskifyViewModel(
         loadingJob?.cancel()
         operationEpoch += 1
         val operationId = operationEpoch
-        mutableState.value = mutableState.value.copy(saving = true, error = null, confirmed = false)
+        mutableState.value = mutableState.value.copy(saving = true, error = null, confirmed = false, feedback = null)
         viewModelScope.launch {
             try {
                 operation(ticket, repository)
@@ -290,9 +307,13 @@ class TaskifyViewModel(
                 if (gate.accepts(ticket, clients.session.current()) && operationId == operationEpoch) {
                     repository.recover(ticket)
                     val currentPlanMatches = verifyAfter?.invoke(tasks) != false
+                    // Only a normal acknowledged write with matching confirmed read-back may produce
+                    // personality feedback. Reload/recovery, stale callbacks and foreign leases never do.
+                    val event = feedbackKind?.takeIf { currentPlanMatches && feedbackMatches?.invoke(tasks) != false }
+                        ?.let { TaskFeedback(operationId, ticket.lease, it) }
                     mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, saving = false,
                         error = if (currentPlanMatches) null else R.string.order_changed_after,
-                        confirmed = currentPlanMatches, tasksStale = false)
+                        confirmed = currentPlanMatches, tasksStale = false, feedback = event)
                     onSaved()
                 }
             } catch (cancelled: CancellationException) {
@@ -306,7 +327,7 @@ class TaskifyViewModel(
                     listener?.close()
                     listener = null
                     mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, saving = false, error = if (failure is OrderConflictException && !pendingResult) R.string.order_conflict else R.string.save_error,
-                        confirmed = false, tasksStale = false)
+                        confirmed = false, tasksStale = false, feedback = null)
                 }
             }
         }

@@ -177,3 +177,12 @@ The native Firebase sandbox offers accessible one-position up/down controls for 
 
 ### AN-03a — production-candidate client architecture (configuration deliberately unavailable)
 The native task UI, confirmed task/history/order state and session contracts now live once in a reusable Android library. A separate Firebase transport receives injected SDK clients and does not select a project or endpoint; the existing emulator app still alone supplies its fixed synthetic configuration. A separate candidate `es.codeoverdose.taskify` launcher shares that UI and **fails closed with no backend/config/network permission or login controls**. It is not a user-ready APK. [Architecture, test evidence and next identity/signing gates](android/README.md). Real Google Credential Manager/Firebase registration, stable signing and production data access still require their explicitly scoped acceptance; existing desktop runtime is unchanged.
+
+
+### AN-03b — native Home and editor, with Taskify personality
+
+The shared Android client now prioritizes a compact task list, real tabs, expandable search,
+contextual row actions and a FAB-driven modal editor. Normal confirmed operations receive short
+Taskify-style dry feedback inspired by the existing web MessageProvider; loading, errors and
+uncertain recovery remain literal. [Native design, actual acceptance tests and remaining web parity](android/README.md).
+This is still the isolated emulator UI and fail-closed unconfigured candidate, not a production APK.

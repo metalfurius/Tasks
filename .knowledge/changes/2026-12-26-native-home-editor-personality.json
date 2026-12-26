@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-home-editor-personality",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Redesign shared native client Home and modal task editor with compact list, contextual guarded actions, confirmed session-scoped personality feedback, real API36 density/editor/recovery tests and web feature inventory.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyScreen.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViewModel.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskPersonality.kt",
+    "android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseJourneyTest.kt",
+    "scripts/native-firebase-roundtrip.mjs"
+  ]
+}

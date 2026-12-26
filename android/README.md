@@ -302,3 +302,58 @@ Sources: [Firebase Google sign-in](https://firebase.google.com/docs/auth/android
 [Firebase project setup](https://firebase.google.com/docs/projects/learn-more),
 [Android app signing](https://developer.android.com/studio/publish/app-signing). All current checks use
 existing free standard CI and synthetic accounts only; no billing, external registration or new authority.
+
+
+## AN-03b — native Home, modal editor and Taskify personality (emulator only)
+
+The shared Compose client now has a compact Material 3 Scaffold, fixed Taskify top bar, collapsible
+search (active query remains visible), account menu with explicit synthetic badge, real tabs, compact
+workload/status, and keyed one/two-line task rows. Each row has a minimum 48dp completion control and
+a context menu for edit/delete/guarded neighbor order; no permanent action-button row. Full confirmed
+pending order is captured at menu opening and revalidated by the existing transaction; filters,
+stale data and completed tasks still cannot reorder. A prominent FAB opens a modal create/edit sheet,
+and tapping a task title edits it in that sheet. The sheet preserves its saveable draft, date, original
+date and operation acknowledgement across recreation, disconnect and errors. It does not dismiss
+on an unconfirmed save, or discard a dirty draft by scrim/swipe; explicit cancel is available for
+unsent/settled data. A successful form-reset acknowledgement closes it. The optional date text is
+confined to the editor, with explicit clear and unchanged dueDate precision; the native civil-date
+and time-picker interaction remains a separate next slice (do not reinterpret UTC picker millis as
+local time, ambiguous DST, or truncate unchanged timestamps).
+
+The compact welcome and workload text adapt the existing web src/services/messageProvider.js
+welcome, total-pending categories and dry sarcasm, using the actual confirmed pending count only.
+Normal successful CRUD/reorder feedback adapts its create/completion/reopen/edit/delete/achievement
+categories: short original Spanish wording, no third-party assets/voice or imaginary performance
+statistics. An event is bound to the accepted lease and unique operation ID after the confirmed
+server read-back matches the requested result; a saveable presentation receipt consumes it before
+showing a snackbar. Old/uncertain/recovered writes and stale/error results do not generate personality
+success feedback. Error and retry status stays literal and clear. The theme uses the existing dark
+violet palette, legible accents and compact spacing, with no new dependencies, permissions or prod
+connection.
+
+Acceptance is the real API36 Home with at least four fully visible, unclipped ordinary rows above
+the FAB without scrolling, editor with actual keyboard/focus and retained unsent draft, history,
+reorder and distinct actual screenshots. Existing real SDK/Auth/Firestore/Web SDK journeys remain
+and use the new controls; the offline/recreate sheet blocks save, preserves the draft and resumes
+only after confirmed connection. Candidate is still unconfigured; AN-01 and all web runtime assets
+remain isolated.
+
+### Actual web parity inventory (not a claim of completion)
+
+- Existing web CRUD, due dates, pending/completed/search/history/order and live account isolation:
+  native emulator contract and journeys cover the core operations; production identity is not wired.
+- Web MessageProvider welcome, workload, successful task action/achievement toasts: selected
+  native text feedback now implemented. Upcoming/overdue reminder analysis and foreground messages
+  remain to be integrated with actual dates and truthful permission/error states.
+- Web Light/Dark/Sepia/Midnight themes and persistent preference: native currently uses the
+  existing dark palette only; native theme preference and remaining modes are pending.
+- Actual web history/pending/all-data clear controls and service operations: native bulk cleanup is
+  pending a separately reviewed destructive confirmation/progress/recovery design, never exercised
+  on actual production records in tests. Foreground due/overdue warnings are not proof of existing
+  Android system notification support; native system permissions/reminders/widgets are separate.
+- Web date entry and drag order: native date/time picker and richer gesture interaction remain;
+  current menus supply accessible neighbor ordering without introducing destructive swipes.
+- Calendar, Kanban, collaboration and complete translation modes remain web placeholders/backlog,
+  not delivered web capabilities to pretend native already supports. See the root roadmap.
+- Actual Google/Firebase identity, stable private signing/updates, physical device and durable
+  restart recovery remain acceptance gates before the personal production APK.

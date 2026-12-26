@@ -28,6 +28,15 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(coreVm, /check\(identity.loginKey == account && identity == auth.current\(\)\)/);
     assert.match(coreVm, /acceptedIdentity = clients.session.claim\(\)/);
     assert.match(coreVm, /session\?\.signOut\(lease\)/);
+    assert.match(coreVm, /TaskFeedback\(operationId, ticket.lease, it\)/);
+    assert.match(coreVm, /currentPlanMatches && feedbackMatches\?\.invoke\(tasks\) != false/);
+    const screen = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyScreen.kt');
+    assert.match(screen, /Scaffold\(/);
+    assert.match(screen, /FloatingActionButton\(/);
+    assert.match(screen, /ModalBottomSheet\(/);
+    assert.match(screen, /feedback.lease == state.sessionLease/);
+    assert.match(screen, /consumedFeedback = feedback.operationId/);
+    assert.doesNotMatch(screen, /FirebaseApp|FirebaseAuth|CredentialManager|EmulatorBackend|android.permission.INTERNET/);
     const candidate = await read('android/taskify/build.gradle.kts');
     assert.match(candidate, /applicationId = "es.codeoverdose.taskify"/);
     assert.match(candidate, /withBuildType\("release"\)\) \{ it.enable = false/);
