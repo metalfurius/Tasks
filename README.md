@@ -233,3 +233,15 @@ closed missing/malformed/wrong-signer configurations, matching synthetic readine
 provider invocation, and same-package/signer version1→2 replacement. Actual account metadata,
 the stable signing material and configured personal APK remain private and outside CI.
 [Template verification, private provisioning and remaining physical gates](android/README.md#an-03f--unconfigured-unsigned-apk-template-and-offline-personal-provisioning).
+
+
+### AN-04a — Task0s Gravity native visual identity
+
+The Android client has the owner-selected Gravity identity: Task0s wordmark, four
+coherent native appearances, a compact owner-confirmed next-due preview, continuous
+task rows, and one accessible Tareas · + · Historial dock. The preview only scrolls
+to a canonical task; task ownership/order, actual date/time editor, confirmed receipts,
+search/history and the established Google/Firestore fences are preserved. The desktop
+application and URL remain unchanged. [Gravity UI, accessibility, density and exact
+private template version gate](android/README.md#an-04a--task0s-gravity-native-visual-and-functional-identity).
+Motion/haptics and notifications remain separate scoped deliveries.

@@ -1,6 +1,20 @@
 package es.codeoverdose.taskify.personal
 
 import androidx.compose.ui.test.*
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import android.content.Context
+import android.graphics.Bitmap
+import android.view.Choreographer
+import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.Assert.assertTrue
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.lifecycle.ViewModelProvider
@@ -33,8 +47,8 @@ class PersonalSavedStateTest {
         override fun authStatus() = ClientAuthStatus(ClientAuthPhase.SIGNED_IN)
     }
 
-    private class FixedRows(private val owner: String) : ClientTaskRepository {
-        private val row = TaskRecord("restoration-row", "Tarea sintética original", false, owner, 1.0, TaskInstant(1, 0), null)
+    private class FixedRows(private val owner: String, title: String) : ClientTaskRepository {
+        private val row = TaskRecord("restoration-row", title, false, owner, 1.0, TaskInstant(1, 0), null)
         override fun hasRecovery(ticket: SessionTicket) = false
         override fun recover(ticket: SessionTicket) = false
         override suspend fun list(ticket: SessionTicket) = listOf(row)
@@ -48,10 +62,10 @@ class PersonalSavedStateTest {
         override suspend fun delete(ticket: SessionTicket, id: String) { error("No writes") }
     }
 
-    private fun makeModel(store: ViewModelStore): TaskifyViewModel = ViewModelProvider.create(store, viewModelFactory {
+    private fun makeModel(store: ViewModelStore, title: String = "Tarea sintética original"): TaskifyViewModel = ViewModelProvider.create(store, viewModelFactory {
         initializer {
             TaskifyViewModel(ClientProfile.PERSONAL_FIXTURE, existingBackendFactory = {
-                ClientBackend(FixedSession(identity), FixedRows(identity.uid))
+                ClientBackend(FixedSession(identity), FixedRows(identity.uid, title))
             }) { error("No cold connection") }
         }
     })[TaskifyViewModel::class]
@@ -90,4 +104,70 @@ class PersonalSavedStateTest {
             compose.runOnIdle { firstStore.clear(); nextStore.clear() }
         }
     }
+
+    @OptIn(ExperimentalTestApi::class)
+    @Test fun gravityControlsAt320DpAndLargeTextRemainAccessibleAndTaskEditingIsLiteral() {
+        val store = ViewModelStore()
+        val title = "Tarea sintética extensa con texto literal ÁRBOL 🐉 <b>sin formato</b> y varias palabras " + "para comprobar el acceso al editor completo. ".repeat(5)
+        lateinit var model: TaskifyViewModel
+        compose.runOnIdle { model = makeModel(store, title) }
+        var density = 0f
+        try {
+            compose.setContent {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then
+                    DeviceConfigurationOverride.FontScale(1.5f)) {
+                    val scale = LocalDensity.current.density
+                    SideEffect { density = scale }
+                    TaskifyApp(model)
+                }
+            }
+            compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag("add-task") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("app-header").assertTextEquals("Task0s").assertIsDisplayed()
+            fun touchTarget(tag: String) {
+                val node = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
+                val bounds = node.boundsInRoot
+                assertTrue(tag + " visible touch width", bounds.width >= density * 48 - 1)
+                assertTrue(tag + " visible touch height", bounds.height >= density * 48 - 1)
+            }
+            for (tag in listOf("toggle-search", "account-menu", "dock-tasks", "add-task", "history")) touchTarget(tag)
+            compose.onAllNodesWithTag("add-task").assertCountEquals(1)
+            compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("task-restoration-row"))
+            touchTarget("task-menu-restoration-row")
+            val checkbox = compose.onNodeWithContentDescription("Completar: " + title).assertIsDisplayed().fetchSemanticsNode()
+            assertTrue(checkbox.boundsInRoot.width >= density * 48 - 1 && checkbox.boundsInRoot.height >= density * 48 - 1)
+            compose.waitForIdle()
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            instrumentation.waitForIdleSync()
+            val frame = CountDownLatch(1)
+            instrumentation.runOnMainSync {
+                Choreographer.getInstance().postFrameCallback {
+                    Choreographer.getInstance().postFrameCallback { frame.countDown() }
+                }
+            }
+            assertTrue(frame.await(5, TimeUnit.SECONDS))
+            val context: Context = ApplicationProvider.getApplicationContext()
+            val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+            val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+            File(evidence, "gravity-320-font.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            bitmap.recycle()
+            compose.onNodeWithTag("task-menu-restoration-row").performClick()
+            compose.onNodeWithTag("edit-restoration-row").assertIsDisplayed().performClick()
+            compose.onNodeWithTag("draft").assertIsDisplayed()
+            assertEquals(title, compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            compose.onNodeWithTag("cancel-editor").performClick()
+            compose.waitUntil(20_000) { compose.onAllNodesWithTag("editor-sheet").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithTag("history").performClick()
+            compose.waitUntil(20_000) { compose.onAllNodesWithTag("history-empty").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("history").assertIsSelected()
+            compose.onNodeWithTag("pending").assertDoesNotExist()
+            compose.onNodeWithTag("completed").assertDoesNotExist()
+            compose.onAllNodesWithTag("add-task").assertCountEquals(1)
+            compose.onNodeWithTag("dock-tasks").performClick()
+            compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("task-restoration-row"))
+            compose.onNodeWithTag("task-restoration-row").assertIsDisplayed()
+        } finally {
+            compose.runOnIdle { store.clear() }
+        }
+    }
+
 }

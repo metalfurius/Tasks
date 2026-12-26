@@ -1,5 +1,5 @@
 <resources>
-    <string name="title">Taskify</string>
+    <string name="title">Task0s</string>
     <string name="subtitle">EMULADOR · SIN CUENTA REAL</string>
     <string name="disclaimer">Solo cuentas y tareas sintéticas de los emuladores locales. Sin conexión a tu cuenta real ni a la web publicada.</string>
     <string name="account_a">Cuenta de prueba A</string>
@@ -62,7 +62,7 @@
     <string name="operation_unverified">El servidor confirmó una operación, pero no se pudo verificar su resultado actual. Se muestra la lista actual.</string>
     <string name="recovered_unknown">Se ha leído el estado actual del servidor. No se puede verificar la intención de una operación de la sesión anterior.</string>
     <string name="candidate_subtitle">CANDIDATO ANDROID · SIN CONFIGURAR</string>
-    <string name="candidate_disclaimer">Compilación de preparación de Taskify para Android.</string>
+    <string name="candidate_disclaimer">Compilación de preparación de Task0s para Android.</string>
     <string name="candidate_title">Conexión pendiente</string>
     <string name="candidate_explanation">Esta aplicación aún no está vinculada al proyecto Firebase real. No puede iniciar sesión, leer ni cambiar tus tareas.</string>
     <string name="candidate_web_available">La versión web sigue disponible. La identidad de aplicación, conexión y firma deben verificarse antes de entregar una versión utilizable.</string>
@@ -117,9 +117,9 @@
     <string name="personal_disclaimer">Conéctate con tu cuenta autorizada de Google. No se inicia sesión automáticamente.</string>
     <string name="personal_invalid_title">Conexión no disponible</string>
     <string name="personal_invalid_explanation">Esta instalación no puede iniciar sesión ni acceder a tus tareas hasta que su configuración y firma se verifiquen.</string>
-    <string name="personal_invalid_web">Puedes seguir utilizando Taskify en la web.</string>
+    <string name="personal_invalid_web">Puedes seguir utilizando Task0s en la web.</string>
     <string name="personal_signed_out">Sin sesión iniciada</string>
-    <string name="personal_login_title">Tu cuenta de Taskify</string>
+    <string name="personal_login_title">Tu cuenta de Task0s</string>
     <string name="personal_fixture_login">Probar acceso a Google (simulado)</string>
     <string name="personal_google_login">Continuar con Google</string>
     <string name="personal_choosing">Selecciona tu cuenta de Google.</string>
@@ -142,7 +142,7 @@
     <string name="personal_tasks_saving">Confirmando los cambios en el servidor…</string>
     <string name="personal_tasks_confirmed">Cambios confirmados por el servidor.</string>
     <string name="personal_delete_title">¿Eliminar esta tarea?</string>
-    <string name="personal_delete_detail">Se eliminará de tu cuenta de Taskify. Esta acción no se puede deshacer.</string>
+    <string name="personal_delete_detail">Se eliminará de tu cuenta de Task0s. Esta acción no se puede deshacer.</string>
     <string name="personal_history_error">Historial no disponible o superior al límite de 500 registros. Actualiza para reintentar.</string>
     <string name="fixture_tasks_loading">Cargando tareas sintéticas…</string>
     <string name="fixture_tasks_saving">Confirmando cambios de la prueba local…</string>
@@ -150,4 +150,9 @@
     <string name="fixture_delete_title">¿Eliminar esta tarea sintética?</string>
     <string name="fixture_delete_detail">Se eliminará solo de esta prueba local. No afecta a ninguna tarea real.</string>
     <string name="fixture_history_error">Historial de prueba no disponible. Actualiza para reintentar.</string>
+    <string name="gravity_tasks">Tareas</string>
+    <string name="gravity_next_due">PRÓXIMO VENCIMIENTO</string>
+    <string name="gravity_no_due">Sin próximos vencimientos</string>
+    <string name="gravity_open_due">Ir a esta tarea de la lista</string>
+    <plurals name="gravity_overdue_count"><item quantity="one">%1$d tarea vencida</item><item quantity="other">%1$d tareas vencidas</item></plurals>
 </resources>

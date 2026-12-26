@@ -11,7 +11,7 @@ target="$directory/task0s-personal-template-unsigned.apk"
 cp "${apks[0]}" "$target"
 python3 android/scripts/personal-template.py verify-template --apk "$target" > "$directory/zip-boundary.json"
 "$tools/aapt2" dump badging "$target" > "$directory/badging.txt"
-grep -Eq "^package: name='es.codeoverdose.taskify' versionCode='1' versionName='0.4-personal'" "$directory/badging.txt"
+grep -Eq "^package: name='es.codeoverdose.taskify' versionCode='2' versionName='0.5-gravity'" "$directory/badging.txt"
 grep -Fq "uses-permission: name='android.permission.INTERNET'" "$directory/badging.txt"
 if grep -q '^application-debuggable' "$directory/badging.txt"; then echo 'Unexpected debuggable template'; exit 1; fi
 "$tools/aapt2" dump xmltree --file AndroidManifest.xml "$target" > "$directory/manifest.txt"
@@ -32,7 +32,7 @@ boundary = json.loads((folder / "zip-boundary.json").read_text())
 assert boundary["configurationPresent"] is False and boundary["signingBlockPresent"] is False
 result = {
     "sourceSha": os.environ["SOURCE_SHA"], "workflowRunUrl": os.environ["WORKFLOW_RUN_URL"],
-    "packageName": "es.codeoverdose.taskify", "versionCode": 1, "versionName": "0.4-personal",
+    "packageName": "es.codeoverdose.taskify", "versionCode": 2, "versionName": "0.5-gravity",
     "unsigned": True, "configurationAbsent": True, "debuggable": False, "autoInitProviderAbsent": True,
     "apkSha256": boundary["apkSha256"], "entries": boundary["entries"]
 }

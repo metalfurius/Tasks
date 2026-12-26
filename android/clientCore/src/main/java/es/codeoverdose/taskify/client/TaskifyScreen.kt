@@ -41,9 +41,16 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import android.os.Handler
+import android.os.Looper
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import es.codeoverdose.taskify.demo.TaskRecord
 import kotlinx.coroutines.flow.first
+import java.time.Duration
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -70,7 +77,7 @@ fun TaskifyApp(model: TaskifyViewModel, onThemeMode: (Boolean) -> Unit = {}) {
 private fun dateText(task: TaskRecord, zone: ZoneId = ZoneId.systemDefault()): String =
     task.dueDate?.let { TaskDatePolicy.format(it, zone) }.orEmpty()
 
-private enum class Glyph { SEARCH, MORE, ADD, CLOSE }
+private enum class Glyph { SEARCH, MORE, CLOSE }
 
 @Composable
 private fun TaskGlyph(glyph: Glyph, color: Color = MaterialTheme.colorScheme.onSurface) {
@@ -83,10 +90,6 @@ private fun TaskGlyph(glyph: Glyph, color: Color = MaterialTheme.colorScheme.onS
                 drawLine(color, Offset(w * 0.63f, w * 0.63f), Offset(w * 0.83f, w * 0.83f), stroke, StrokeCap.Round)
             }
             Glyph.MORE -> for (y in listOf(0.23f, 0.5f, 0.77f)) drawCircle(color, w * 0.075f, Offset(w * 0.5f, w * y))
-            Glyph.ADD -> {
-                drawLine(color, Offset(w * 0.2f, w * 0.5f), Offset(w * 0.8f, w * 0.5f), stroke, StrokeCap.Round)
-                drawLine(color, Offset(w * 0.5f, w * 0.2f), Offset(w * 0.5f, w * 0.8f), stroke, StrokeCap.Round)
-            }
             Glyph.CLOSE -> {
                 drawLine(color, Offset(w * 0.25f, w * 0.25f), Offset(w * 0.75f, w * 0.75f), stroke, StrokeCap.Round)
                 drawLine(color, Offset(w * 0.75f, w * 0.25f), Offset(w * 0.25f, w * 0.75f), stroke, StrokeCap.Round)
@@ -108,6 +111,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     var draft by rememberSaveable { mutableStateOf("") }
     var date by rememberSaveable { mutableStateOf("") }
     var tab by rememberSaveable { mutableStateOf("pending") }
+    var lastTaskTab by rememberSaveable { mutableStateOf("pending") }
     var search by rememberSaveable { mutableStateOf("") }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var focusSearch by remember { mutableStateOf(false) }
@@ -142,6 +146,13 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         originalDate = date; originalText = draft; submitted = false; editorOpen = true
     }
 
+    fun selectTab(next: String) {
+        dismissIme(); retireShownFeedback()
+        if (next != "history") lastTaskTab = next
+        tab = next
+        scope.launch { listState.scrollToItem(0) }
+    }
+
     LaunchedEffect(state.uid, tab) {
         if (state.uid != null && tab == "history") model.openHistory() else model.closeHistory()
     }
@@ -159,6 +170,63 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     }
     val acknowledged = consumedFormReset == state.formReset && consumedDeleteReset == state.deleteReset
     val enabled = state.loaded && !state.loading && !state.saving && !state.tasksStale && acknowledged
+    val showStatus = state.error != null || state.loading || state.saving || state.tasksStale ||
+        (state.confirmed && state.feedback == null)
+    val showSearch = searchExpanded || search.isNotEmpty()
+    val shownTasks = state.uid?.let { TaskifyViews.tasks(state.tasks, it, tab == "completed", search) }.orEmpty()
+    // A focus preview is a read-only current projection, never a stale/cached task
+    // or an item outside the full pending list. Search/history own their own space.
+    val currentProjection = state.uid != null && enabled && state.error == null
+    val showFocus = currentProjection && tab == "pending" && !showSearch
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    var focusTick by remember { mutableLongStateOf(0L) }
+    val previewNow = remember(focusTick, showFocus, state.tasks) { Instant.now() }
+    val gravityFocus = if (showFocus) TaskifyViews.gravityFocus(state.tasks, checkNotNull(state.uid), previewNow) else null
+    // Actual wall-clock deadlines, refreshed on foreground entry and at the
+    // next deadline/minute while visible. No perpetual Compose animation/clock
+    // work; scheduled callbacks are removed when the screen is not active.
+    DisposableEffect(showFocus, state.uid, state.tasks, lifecycle) {
+        if (!showFocus) onDispose {} else {
+            val owner = checkNotNull(state.uid)
+            val handler = Handler(Looper.getMainLooper())
+            val refresh = object : Runnable {
+                override fun run() {
+                    if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+                    val now = Instant.now()
+                    focusTick++
+                    val due = TaskifyViews.gravityFocus(state.tasks, owner, now).next?.dueDate
+                    val until = due?.let { Duration.between(now, Instant.ofEpochSecond(it.seconds, it.nanoseconds.toLong())).toMillis() + 1L }
+                    handler.postDelayed(this, (until ?: 60_000L).coerceIn(1L, 60_000L))
+                }
+            }
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_START) {
+                    handler.removeCallbacks(refresh)
+                    refresh.run()
+                } else if (event == Lifecycle.Event.ON_STOP) {
+                    handler.removeCallbacks(refresh)
+                }
+            }
+            lifecycle.addObserver(observer)
+            onDispose {
+                lifecycle.removeObserver(observer)
+                handler.removeCallbacks(refresh)
+            }
+        }
+    }
+    var focusTarget by remember { mutableStateOf<String?>(null) }
+    val taskHeaderItems = (if (showStatus) 1 else 0) + (if (gravityFocus != null) 1 else 0) +
+        (if (tab != "history") 1 else 0) + (if (showSearch) 1 else 0) + (if (state.loaded) 1 else 0)
+    LaunchedEffect(focusTarget, gravityFocus?.next?.id, shownTasks, taskHeaderItems, tab, search) {
+        val id = focusTarget ?: return@LaunchedEffect
+        val index = shownTasks.indexOfFirst { it.id == id }
+        if (showFocus && gravityFocus?.next?.id == id && index >= 0) {
+            // Use the existing stable canonical row, not a second task control or
+            // modified manual ordering. A concurrent projection change cancels this effect.
+            listState.scrollToItem(taskHeaderItems + index)
+        }
+        focusTarget = null
+    }
     val feedback = state.feedback
     val eligibleFeedback = !editorOpen && state.confirmed && !state.tasksStale && state.error == null && !state.saving
     LaunchedEffect(feedback?.operationId, eligibleFeedback) {
@@ -198,10 +266,13 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         topBar = {
           Column {
             TopAppBar(
+                expandedHeight = maxOf(64.dp, (58 * LocalDensity.current.fontScale).dp),
                 title = {
-                    Column {
-                        Text(stringResource(R.string.title), style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold, modifier = Modifier.testTag("app-header").semantics { heading() })
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                      GravityMark()
+                      Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.title), style = MaterialTheme.typography.headlineSmall.copy(letterSpacing = (-0.6).sp, fontFeatureSettings = "tnum,zero"),
+                            fontWeight = FontWeight.ExtraBold, modifier = Modifier.testTag("app-header").semantics { heading() }, maxLines = 1)
                         Text(
                             when {
                                 profile == ClientProfile.PERSONAL_CONFIGURATION_INVALID -> stringResource(R.string.personal_invalid_badge)
@@ -216,6 +287,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall,
                             maxLines = 1, overflow = TextOverflow.Ellipsis,
                         )
+                      }
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
@@ -275,7 +347,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                     color = MaterialTheme.colorScheme.primaryContainer) {
                     Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(displayedFeedback.kind.message), Modifier.weight(1f).padding(vertical = 6.dp),
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                            style = MaterialTheme.typography.bodyMedium, color = Color(theme.palette.success))
                         val dismiss = stringResource(R.string.dismiss_feedback)
                         IconButton(onClick = { retireShownFeedback() }, modifier = Modifier.semantics { contentDescription = dismiss }) {
                             TaskGlyph(Glyph.CLOSE, MaterialTheme.colorScheme.onPrimaryContainer)
@@ -285,26 +357,19 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
             }
           }
         },
-        floatingActionButton = {
-            if (state.uid != null && tab != "history") {
-                val addLabel = stringResource(R.string.draft_label)
-                if (enabled) FloatingActionButton(
-                    onClick = { if (tab == "completed") tab = "pending"; openEditor() }, shape = RoundedCornerShape(18.dp),
-                    containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
-                    modifier = Modifier.testTag("add-task").semantics { contentDescription = addLabel },
-                ) { TaskGlyph(Glyph.ADD, MaterialTheme.colorScheme.onPrimary) }
-                else Surface(
-                    onClick = {}, enabled = false, shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.size(56.dp).testTag("add-task").semantics { contentDescription = addLabel },
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                ) { Box(contentAlignment = Alignment.Center) { TaskGlyph(Glyph.ADD, MaterialTheme.colorScheme.onSurfaceVariant) } }
-            }
+        bottomBar = {
+            if (state.uid != null) GravityDock(
+                history = tab == "history", canNavigate = !state.saving, canAdd = enabled,
+                onTasks = { selectTab(lastTaskTab) },
+                onAdd = { if (tab != "pending") selectTab("pending"); openEditor() },
+                onHistory = { selectTab("history") },
+            )
         },
      ) { inner ->
         LazyColumn(
             Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding().testTag("firebase-list"), state = listState,
-            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 88.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
+            contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             if (!profile.configured || state.uid == null) {
                 item {
@@ -367,7 +432,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                 }
             }
 
-            if (state.error != null || state.loading || state.saving || state.tasksStale || (state.confirmed && state.feedback == null)) item {
+            if (showStatus) item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     state.error?.let { error ->
                         Text(stringResource(error), Modifier.testTag("error").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
@@ -386,16 +451,31 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                 }
             }
             if (state.uid != null) {
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                        for ((name, label) in listOf("pending" to R.string.pending, "completed" to R.string.completed, "history" to R.string.history)) {
-                            FilterChip(selected = tab == name, onClick = { dismissIme(); retireShownFeedback(); tab = name; scope.launch { listState.scrollToItem(0) } },
+                gravityFocus?.let { projection ->
+                    item(key = "gravity-focus-card") {
+                        GravityFocusCard(projection, projection.next?.let { TaskDatePolicy.summarize(dateText(it)) },
+                            state.tasks.count { it.userId == state.uid && !it.completed }, theme,
+                            onOpen = { id ->
+                                val current = model.state.value
+                                if (current.uid == state.uid && current.sessionLease == state.sessionLease &&
+                                    current.loaded && !current.loading && !current.saving && !current.tasksStale && current.error == null &&
+                                    TaskifyViews.gravityFocus(current.tasks, checkNotNull(current.uid), Instant.now()).next?.id == id) {
+                                    focusTarget = id
+                                }
+                            })
+                    }
+                }
+                if (tab != "history") item(key = "task-filter") {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for ((name, label) in listOf("pending" to R.string.pending, "completed" to R.string.completed)) {
+                            FilterChip(selected = tab == name, onClick = { selectTab(name) },
                                 label = { Text(stringResource(label), style = MaterialTheme.typography.labelMedium, maxLines = 2) },
-                                enabled = !state.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(name))
+                                enabled = !state.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(name),
+                                shape = RoundedCornerShape(16.dp))
                         }
                     }
                 }
-                if (searchExpanded || search.isNotEmpty()) item {
+                if (showSearch) item(key = "task-search") {
                     val searchRequester = remember { FocusRequester() }
                     LaunchedEffect(focusSearch) {
                         if (focusSearch) {
@@ -411,7 +491,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         trailingIcon = {
                             if (search.isNotEmpty()) {
                                 val clear = stringResource(R.string.clear_search)
-                                IconButton(onClick = { search = ""; searchExpanded = false; focusSearch = false; retireShownFeedback(); dismissIme() },
+                                IconButton(onClick = { search = ""; searchExpanded = false; focusSearch = false; retireShownFeedback(); dismissIme(); scope.launch { listState.scrollToItem(0) } },
                                     modifier = Modifier.testTag("clear-search").semantics { contentDescription = clear }) { TaskGlyph(Glyph.CLOSE) }
                             }
                         })
@@ -447,7 +527,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         }
                     }
                 } else {
-                    val shown = TaskifyViews.tasks(state.tasks, state.uid, tab == "completed", search)
+                    val shown = shownTasks
                     val orderView = tab == "pending" && search.isBlank() && state.loaded && !state.tasksStale
                     val displayedIds = shown.map { it.id }
                     if (state.loaded) item {
@@ -457,11 +537,10 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             if (orderView && shown.size > 1) Text(stringResource(R.string.order_hint), style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("order-hint"))
                         }
-                        if (!state.tasksStale && !state.loading && !state.saving && state.error == null && tab == "pending" && search.isBlank()) {
-                            val pending = state.tasks.count { !it.completed }
-                            Text(stringResource(R.string.personality_welcome), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.testTag("personality-welcome"))
-                            Text(stringResource(TaskPersonality.workload(pending)), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.testTag("personality-workload"))
+                        if (gravityFocus != null) {
+                            Text(stringResource(R.string.personality_welcome), color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("personality-welcome"),
+                                maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (tab == "pending" && search.isNotBlank() && !state.tasksStale) Text(stringResource(R.string.order_filter_hint),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -477,18 +556,24 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         var menuIndex by remember { mutableIntStateOf(-1) }
                         Surface(
                             Modifier.fillMaxWidth().animateItem().testTag("task-" + task.id),
-                            shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface,
+                            shape = RoundedCornerShape(
+                                topStart = if (index == 0) 16.dp else 5.dp, topEnd = if (index == 0) 16.dp else 5.dp,
+                                bottomStart = if (index == shown.lastIndex) 16.dp else 5.dp,
+                                bottomEnd = if (index == shown.lastIndex) 16.dp else 5.dp,
+                            ), color = MaterialTheme.colorScheme.surface,
                         ) {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 val label = stringResource(if (task.completed) R.string.reopen_task else R.string.complete_task, task.text)
                                 Checkbox(task.completed, { dismissIme(); retireShownFeedback(); model.setCompleted(task.id, it) }, enabled = enabled,
                                     modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = label })
                                 val editAction = stringResource(R.string.edit)
                                 Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, onClickLabel = editAction, onClick = { openEditor(task) })
-                                    .padding(vertical = 8.dp, horizontal = 2.dp)) {
-                                    Text(task.text, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                    .padding(vertical = 4.dp, horizontal = 2.dp)) {
+                                    Text(task.text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                         textDecoration = if (task.completed) TextDecoration.LineThrough else null)
-                                    if (task.dueDate != null) Text(TaskDatePolicy.summarize(dateText(task)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    if (task.dueDate != null) Text(TaskDatePolicy.summarize(dateText(task)),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                                        color = if (task.completed) MaterialTheme.colorScheme.onSurfaceVariant else Color(theme.palette.due),
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Box {

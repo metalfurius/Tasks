@@ -4,6 +4,9 @@ import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.view.Choreographer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
@@ -40,7 +43,16 @@ class PersonalFixtureJourneyTest {
 
     private fun capture(context: Context, name: String) {
         compose.waitForIdle()
-        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        val framed = CountDownLatch(1)
+        instrumentation.runOnMainSync {
+            Choreographer.getInstance().postFrameCallback {
+                Choreographer.getInstance().postFrameCallback { framed.countDown() }
+            }
+        }
+        assertTrue("Rendered fixture frame did not settle", framed.await(5, TimeUnit.SECONDS))
+        instrumentation.waitForIdleSync()
         val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
         val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
         File(evidence, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
@@ -87,6 +99,10 @@ class PersonalFixtureJourneyTest {
                 assertEquals(2, FixtureProof.chooserCalls)
                 assertEquals(1, FixtureProof.taskFactories)
             }
+            compose.onNodeWithTag("login-google").assertDoesNotExist()
+            compose.onNodeWithTag("gravity-dock").assertIsDisplayed()
+            compose.onNodeWithTag("gravity-focus").assertIsDisplayed()
+            compose.onNodeWithTag("app-header").assertTextEquals("Task0s").assertIsDisplayed()
             capture(context, "personal-fixture-home.png")
             compose.onNodeWithTag("add-task").performClick()
             ready("draft")

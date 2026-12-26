@@ -316,7 +316,7 @@ jobs:
       - name: Build exact nondebuggable unconfigured unsigned personal template
         working-directory: android
         run: gradle --no-daemon --stacktrace :taskifyPersonal:lintPersonalRelease :taskifyPersonal:assemblePersonalRelease -PtaskifyPersonalTemplate=true
-      - name: Verify public unsigned template and preserve exact version-one artifact
+      - name: Verify public unsigned template and preserve exact version-two artifact
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           WORKFLOW_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -362,7 +362,7 @@ jobs:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           WORKFLOW_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 android/scripts/candidate-provenance.py
-      - name: Upload unconfigured unsigned version-one template, never a configured or signed APK
+      - name: Upload unconfigured unsigned version-two template, never a configured or signed APK
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: task0s-personal-template-${{ github.event.pull_request.head.sha || github.sha }}

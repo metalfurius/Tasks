@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-gravity-visual",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Adopt the owner-selected Task0s Gravity identity, coherent native appearance, one bottom dock, compact task rows and a read-only confirmed owner next-due preview; preserve task/session contracts and compile the next monotonic personal release template.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/GravityComponents.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyScreen.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViews.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyTheme.kt",
+    "android/clientCore/src/test/java/es/codeoverdose/taskify/client/GravityProjectionTest.kt",
+    "android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseJourneyTest.kt",
+    "android/taskifyPersonal/build.gradle.kts",
+    "android/scripts/check-personal-template.sh"
+  ]
+}
