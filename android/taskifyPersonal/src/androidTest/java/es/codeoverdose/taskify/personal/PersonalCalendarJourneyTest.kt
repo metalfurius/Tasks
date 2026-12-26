@@ -27,7 +27,6 @@ import es.codeoverdose.taskify.client.*
 import es.codeoverdose.taskify.demo.MAX_DEMO_TASKS
 import es.codeoverdose.taskify.demo.TaskInstant
 import es.codeoverdose.taskify.demo.TaskRecord
-import es.codeoverdose.taskify.demo.MAX_DEMO_TASKS
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -447,7 +446,8 @@ class PersonalCalendarJourneyTest {
             val valid = List(MAX_DEMO_TASKS) { task("bound-" + it, "Tarea límite " + it,
                 null, it.toDouble(), next) }
             compose.runOnUiThread { nextRows.records = valid; second.reload() }
-            ready(second)
+            compose.waitUntil(20_000) { second.state.value.loaded && !second.state.value.loading && !second.state.value.tasksStale }
+            node("add-task").assertIsNotEnabled()
             scroll("result-count").assertTextEquals("200 tareas sin fecha")
             row("bound-199")
             val acceptedStamp = checkNotNull(second.state.value.lastConfirmedAt)

@@ -62,7 +62,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
     }
     private fun query(ticket: SessionTicket) = db.collection("tasks").whereEqualTo("userId", ticket.uid).limit((MAX_DEMO_TASKS + 1).toLong())
     private fun project(documents: List<DocumentSnapshot>, ticket: SessionTicket): List<TaskRecord> {
-        require(documents.size <= MAX_DEMO_TASKS) { "Test dataset exceeds supported limit" }
+        if (documents.size > MAX_DEMO_TASKS) throw ConfirmedCapacityExceeded(CapacityKind.TASKS, documents.size)
         return TaskOperations.owned(documents.map { FirebaseTaskProjection.read(it, ticket.uid) }, ticket.uid)
     }
     override suspend fun list(ticket: SessionTicket): List<TaskRecord> {
@@ -72,6 +72,8 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         val result = query(ticket).get(Source.SERVER).confirmed()
         checkSession(ticket)
         check(!result.metadata.isFromCache && !result.metadata.hasPendingWrites()) { "Unconfirmed task snapshot" }
+        // Confirm the read token before even reporting a bounded overflow.
+        writes.verifyRead(receipt)
         val rows = project(result.documents, ticket)
         writes.verifyRead(receipt)
         lastRead = ticket to receipt
@@ -97,7 +99,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         .limit((MAX_HISTORY_ITEMS + 1).toLong())
 
     private fun projectHistory(documents: List<DocumentSnapshot>, ticket: SessionTicket, cutoff: TaskInstant): List<HistoryRecord> {
-        require(documents.size <= MAX_HISTORY_ITEMS) { "Test history exceeds supported limit" }
+        if (documents.size > MAX_HISTORY_ITEMS) throw ConfirmedCapacityExceeded(CapacityKind.HISTORY, documents.size)
         val records = documents.map { doc ->
             require(doc.exists() && doc.getString("userId") == ticket.uid)
             val timestamp = doc.getTimestamp("timestamp") ?: error("Missing confirmed history timestamp")
@@ -112,6 +114,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         val result = historyQuery(ticket, cutoff).get(Source.SERVER).confirmed()
         checkSession(ticket)
         check(!result.metadata.isFromCache && !result.metadata.hasPendingWrites()) { "Unconfirmed history snapshot" }
+        writes.verifyRead(receipt)
         val rows = projectHistory(result.documents, ticket, cutoff)
         writes.verifyRead(receipt)
         return rows
@@ -136,6 +139,8 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
     override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String {
         require(text.trim().length in 3..500)
         val before = list(ticket)
+        checkSession(ticket)
+        if (before.size == MAX_DEMO_TASKS) throw CreateCapacityReached(before)
         val ref = db.collection("tasks").document()
         val entry = db.collection("history").document()
         val next = TaskOperations.add(before, ticket.uid, ref.id, text, TaskInstant.now()).single { it.id == ref.id }

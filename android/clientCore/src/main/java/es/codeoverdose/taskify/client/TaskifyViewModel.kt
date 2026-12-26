@@ -3,6 +3,7 @@ package es.codeoverdose.taskify.client
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import es.codeoverdose.taskify.demo.TaskRecord
+import es.codeoverdose.taskify.demo.TaskInstant
 import es.codeoverdose.taskify.demo.MAX_DEMO_TASKS
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -18,12 +19,19 @@ data class TaskifyUiState(
     val loaded: Boolean = false, val loading: Boolean = false, val saving: Boolean = false,
     val error: Int? = null, val confirmed: Boolean = false, val tasksStale: Boolean = false,
     val lastConfirmedAt: Instant? = null, val readInvalidationEpoch: Long = 0,
+    val taskOverflowAtLeast: Int? = null,
     val authStatus: ClientAuthStatus = ClientAuthStatus(),
-    val formReset: Long = 0, val deleteReset: Long = 0,
+    val formReset: Long = 0, val deleteReset: Long = 0, val createRefusedReset: Long = 0,
     val feedback: TaskFeedback? = null,
     val history: List<HistoryRecord> = emptyList(), val historyLoaded: Boolean = false,
     val historyLoading: Boolean = false, val historyError: Boolean = false, val historyStale: Boolean = false,
-)
+    val historyCutoff: TaskInstant? = null, val historyLastConfirmedAt: Instant? = null,
+    val historyOverflowAtLeast: Int? = null,
+) {
+    val taskCapacityFull: Boolean get() = uid != null && loaded && !loading && !saving && !tasksStale && tasks.size == MAX_DEMO_TASKS
+    val canCreate: Boolean get() = uid != null && loaded && !loading && !saving && !tasksStale && tasks.size < MAX_DEMO_TASKS
+    val historyCapacityFull: Boolean get() = historyLoaded && !historyLoading && !historyError && !historyStale && history.size == MAX_HISTORY_ITEMS
+}
 
 internal data class FeedbackMarker(val lease: Long, val operationId: Long, val freshnessEpoch: Long)
 
@@ -121,24 +129,31 @@ class TaskifyViewModel(
         }
     }
 
-    private fun rememberConfirmed(ticket: SessionTicket, tasks: List<TaskRecord>): ConfirmedSnapshot {
+    private fun validateTasks(ticket: SessionTicket, tasks: List<TaskRecord>) {
         check(gate.accepts(ticket, backend?.session?.current()))
-        require(tasks.size <= MAX_DEMO_TASKS && tasks.all { it.userId == ticket.uid } && tasks.map { it.id }.toSet().size == tasks.size)
+        require(tasks.all { it.userId == ticket.uid } && tasks.map { it.id }.toSet().size == tasks.size)
+        if (tasks.size > MAX_DEMO_TASKS) throw ConfirmedCapacityExceeded(CapacityKind.TASKS, tasks.size)
+    }
+    private fun rememberConfirmed(ticket: SessionTicket, tasks: List<TaskRecord>): ConfirmedSnapshot {
+        validateTasks(ticket, tasks)
         return ConfirmedSnapshot(ticket, tasks.toList(), confirmationTime()).also { lastConfirmed = it }
     }
+    private fun overflow(failure: Exception?, kind: CapacityKind): Int? =
+        (failure as? ConfirmedCapacityExceeded)?.takeIf { it.kind == kind }?.atLeast
 
     private fun sameSessionSnapshot(ticket: SessionTicket): ConfirmedSnapshot? =
         lastConfirmed?.takeIf { it.ticket == ticket && gate.accepts(ticket, backend?.session?.current()) }
 
     /** Preserve only the last successful server view; loaded stays false so
      * recovery/editor/write gates are NOT unlocked by having read-only content. */
-    private fun unavailableTasks(ticket: SessionTicket, loading: Boolean, error: Int?) {
+    private fun unavailableTasks(ticket: SessionTicket, loading: Boolean, error: Int?, overflowAtLeast: Int? = null) {
         val known = sameSessionSnapshot(ticket)
         feedbackFreshnessEpoch++
         mutableState.value = mutableState.value.copy(tasks = known?.tasks.orEmpty(),
             loaded = false, loading = loading, saving = false, error = error,
             confirmed = false, tasksStale = known != null, lastConfirmedAt = known?.at,
-            readInvalidationEpoch = feedbackFreshnessEpoch, feedback = null)
+            readInvalidationEpoch = feedbackFreshnessEpoch, feedback = null,
+            taskOverflowAtLeast = if (loading) mutableState.value.taskOverflowAtLeast else overflowAtLeast)
     }
 
     private fun discardBackend() {
@@ -262,44 +277,70 @@ class TaskifyViewModel(
             mutableState.value = mutableState.value.copy(authStatus = accountStatus)
         }
     }
-    private fun clearHistory() {
+    private fun endHistoryRequest() {
         historyEpoch += 1
         historyJob?.cancel()
         historyJob = null
         historyListener?.close()
         historyListener = null
-        mutableState.value = mutableState.value.copy(history = emptyList(), historyLoaded = false, historyLoading = false, historyError = false, historyStale = false)
+    }
+    private fun clearHistory() {
+        endHistoryRequest()
+        mutableState.value = mutableState.value.copy(history = emptyList(), historyLoaded = false,
+            historyLoading = false, historyError = false, historyStale = false, historyCutoff = null,
+            historyLastConfirmedAt = null, historyOverflowAtLeast = null)
     }
     fun closeHistory() = clearHistory()
 
+    private fun historyConfirmed(ticket: SessionTicket, cutoff: TaskInstant, rows: List<HistoryRecord>): TaskifyUiState {
+        require(rows.all { it.userId == ticket.uid && (it.timestamp.seconds > cutoff.seconds ||
+            it.timestamp.seconds == cutoff.seconds && it.timestamp.nanoseconds >= cutoff.nanoseconds) })
+        require(rows.map { it.id }.toSet().size == rows.size)
+        if (rows.size > MAX_HISTORY_ITEMS) throw ConfirmedCapacityExceeded(CapacityKind.HISTORY, rows.size)
+        return mutableState.value.copy(history = rows.toList(), historyLoaded = true, historyLoading = false,
+            historyError = false, historyStale = false, historyLastConfirmedAt = confirmationTime(), historyOverflowAtLeast = null)
+    }
+    private fun historyUnavailable(failure: Exception?): TaskifyUiState {
+        val before = mutableState.value
+        val known = before.historyLastConfirmedAt != null
+        return before.copy(history = if (known) before.history else emptyList(), historyLoaded = false,
+            historyLoading = false, historyError = true, historyStale = known,
+            historyOverflowAtLeast = overflow(failure, CapacityKind.HISTORY))
+    }
     fun openHistory() {
         val ticket = gate.current() ?: return
         val clients = backend ?: return
         val repository = adapter ?: return
-        if (!gate.accepts(ticket, clients.session.current())) return
-        clearHistory()
+        if (!gate.accepts(ticket, clients.session.current()) || mutableState.value.historyLoading || mutableState.value.saving) return
+        // The selected history browsing window belongs to this exact accepted model/ticket.
+        // Retry keeps its original cutoff; leaving History, mutation or identity loss clears it.
+        val before = mutableState.value
+        val cutoff = before.historyCutoff ?: TaskifyViews.cutoff()
+        endHistoryRequest()
         val request = historyEpoch
-        val cutoff = TaskifyViews.cutoff()
-        mutableState.value = mutableState.value.copy(historyLoading = true)
+        mutableState.value = before.copy(historyCutoff = cutoff, historyLoading = true, historyLoaded = false,
+            historyError = false, historyStale = before.historyLastConfirmedAt != null)
         historyJob = viewModelScope.launch {
             try {
                 val rows = repository.listHistory(ticket, cutoff)
                 if (!gate.accepts(ticket, clients.session.current()) || request != historyEpoch) return@launch
-                mutableState.value = mutableState.value.copy(history = rows, historyLoaded = true, historyLoading = false, historyError = false, historyStale = false)
+                mutableState.value = historyConfirmed(ticket, cutoff, rows)
                 historyListener = repository.watchHistory(ticket, cutoff) { rows, error, stale ->
                     if (!gate.accepts(ticket, clients.session.current()) || request != historyEpoch) return@watchHistory
                     mutableState.value = if (stale) {
                         mutableState.value.copy(historyStale = true)
                     } else if (error != null || rows == null) {
-                        mutableState.value.copy(history = emptyList(), historyLoaded = false, historyLoading = false, historyError = true, historyStale = false)
-                    } else {
-                        mutableState.value.copy(history = rows, historyLoaded = true, historyLoading = false, historyError = false, historyStale = false)
+                        historyUnavailable(error)
+                    } else try {
+                        historyConfirmed(ticket, cutoff, rows)
+                    } catch (failure: Exception) {
+                        historyUnavailable(failure)
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (_: Exception) {
+            catch (failure: Exception) {
                 if (gate.accepts(ticket, clients.session.current()) && request == historyEpoch) {
-                    mutableState.value = mutableState.value.copy(history = emptyList(), historyLoaded = false, historyLoading = false, historyError = true, historyStale = false)
+                    mutableState.value = historyUnavailable(failure)
                 }
             }
         }
@@ -344,6 +385,7 @@ class TaskifyViewModel(
             try {
                 val tasks = repository.list(ticket)
                 if (gate.accepts(ticket, clients.session.current()) && loading == operationEpoch) {
+                    validateTasks(ticket, tasks) // Do not consume a retained write on rejected capacity data.
                     val savedAfterDeadline = repository.recover(ticket)
                     val prior = recovery?.takeIf { it.ticket == ticket }
                     val matches = if (savedAfterDeadline) prior?.verifyAfter?.invoke(tasks) else null
@@ -358,7 +400,7 @@ class TaskifyViewModel(
                             RecoveryPresentation.UNKNOWN_INTENT -> if (prior != null) R.string.operation_unverified else R.string.recovered_unknown
                             else -> null
                         },
-                        confirmed = presentation == RecoveryPresentation.CONFIRMED, tasksStale = false, lastConfirmedAt = snapshot.at)
+                        confirmed = presentation == RecoveryPresentation.CONFIRMED, tasksStale = false, lastConfirmedAt = snapshot.at, taskOverflowAtLeast = null)
                     if (savedAfterDeadline) prior?.onSaved?.invoke()
                     recovery = null
                     reminderConfirmed(ticket, tasks)
@@ -375,13 +417,13 @@ class TaskifyViewModel(
                                 lastConfirmedAt = known?.at, readInvalidationEpoch = feedbackFreshnessEpoch)
                         } else if (error != null || tasks == null) {
                             feedbackVerification = null
-                            unavailableTasks(ticket, loading = false, error = R.string.load_error)
+                            unavailableTasks(ticket, loading = false, error = R.string.load_error, overflowAtLeast = overflow(error, CapacityKind.TASKS))
                             mutableState.value
                         } else {
-                            val snapshot = try { rememberConfirmed(ticket, tasks) } catch (_: Exception) {
+                            val snapshot = try { rememberConfirmed(ticket, tasks) } catch (failure: Exception) {
                                 reminderInvalidate(ticket)
                                 feedbackVerification = null
-                                unavailableTasks(ticket, loading = false, error = R.string.load_error)
+                                unavailableTasks(ticket, loading = false, error = R.string.load_error, overflowAtLeast = overflow(failure, CapacityKind.TASKS))
                                 return@watch
                             }
                             reminderConfirmed(ticket, snapshot.tasks)
@@ -395,23 +437,24 @@ class TaskifyViewModel(
                                 } else before.error?.takeIf { it == R.string.order_changed_after || it == R.string.recovered_unknown ||
                                     it == R.string.operation_superseded || it == R.string.operation_unverified },
                                 confirmed = before.confirmed && !changed, tasksStale = false,
-                                lastConfirmedAt = snapshot.at, feedback = if (changed) null else before.feedback)
+                                lastConfirmedAt = snapshot.at, taskOverflowAtLeast = null, feedback = if (changed) null else before.feedback)
                         }
                     }
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 if (gate.accepts(ticket, clients.session.current()) && loading == operationEpoch) {
                     reminderInvalidate(ticket)
-                    unavailableTasks(ticket, loading = false, error = R.string.load_error)
+                    unavailableTasks(ticket, loading = false, error = R.string.load_error, overflowAtLeast = overflow(failure, CapacityKind.TASKS))
                 }
             }
         }
     }
     private fun resetForm() { mutableState.value = mutableState.value.copy(formReset = mutableState.value.formReset + 1) }
-    fun create(text: String, date: String, zone: ZoneId = ZoneId.systemDefault()) {
-        try {
+    fun create(text: String, date: String, zone: ZoneId = ZoneId.systemDefault()): Boolean {
+        if (!mutableState.value.canCreate) return false
+        return try {
             require(text.trim().length in 3..500)
             val due = TaskDatePolicy.parseDue(date, zone)
             var createdId: String? = null
@@ -419,10 +462,10 @@ class TaskifyViewModel(
                 feedbackKind = TaskFeedbackKind.CREATED, verifyAfter = { tasks ->
                     createdId?.let { id -> tasks.any { it.id == id && it.text == text.trim() && !it.completed && it.dueDate == due } }
                 })
-        } catch (_: Exception) { invalid() }
+        } catch (_: Exception) { invalid(); false }
     }
-    fun edit(id: String, text: String, date: String, originalDate: String, zone: ZoneId = ZoneId.systemDefault()) {
-        try {
+    fun edit(id: String, text: String, date: String, originalDate: String, zone: ZoneId = ZoneId.systemDefault()): Boolean {
+        return try {
             require(text.trim().length in 3..500)
             val changeDue = date != originalDate
             val due = if (changeDue) TaskDatePolicy.parseDue(date, zone) else null
@@ -430,7 +473,7 @@ class TaskifyViewModel(
                 feedbackKind = TaskFeedbackKind.EDITED, verifyAfter = { tasks ->
                     tasks.any { it.id == id && it.text == text.trim() && (!changeDue || it.dueDate == due) }
                 })
-        } catch (_: Exception) { invalid() }
+        } catch (_: Exception) { invalid(); false }
     }
     fun movePending(id: String, direction: Int, visibleRecords: List<TaskRecord>, visibleIds: List<String>, search: String) {
         val before = mutableState.value
@@ -507,12 +550,13 @@ class TaskifyViewModel(
         verifyAfter: ((List<TaskRecord>) -> Boolean?)? = null,
         feedbackKind: TaskFeedbackKind? = null,
         supersededMessage: Int = R.string.operation_superseded,
-    ) {
-        val ticket = gate.current() ?: return
-        val clients = backend ?: return
-        val repository = adapter ?: return
+    ): Boolean {
+        val ticket = gate.current() ?: return false
+        val clients = backend ?: return false
+        val repository = adapter ?: return false
         val before = mutableState.value
-        if (!before.loaded || before.loading || before.saving || before.tasksStale || !gate.accepts(ticket, clients.session.current())) return
+        if (!before.loaded || before.loading || before.saving || before.tasksStale || !gate.accepts(ticket, clients.session.current())) return false
+        if (feedbackKind == TaskFeedbackKind.CREATED && !before.canCreate) return false
         reminderInvalidate(ticket)
         clearHistory()
         loadingJob?.cancel()
@@ -526,6 +570,7 @@ class TaskifyViewModel(
                 operation(ticket, repository)
                 val tasks = repository.list(ticket)
                 if (gate.accepts(ticket, clients.session.current()) && operationId == operationEpoch) {
+                    validateTasks(ticket, tasks)
                     repository.recover(ticket)
                     val matches = verifyAfter?.invoke(tasks)
                     val confirmedCurrent = verifyAfter == null || matches == true
@@ -537,7 +582,7 @@ class TaskifyViewModel(
                     feedbackVerification = if (event != null && verifyAfter != null) FeedbackVerification(operationId, verifyAfter, supersededMessage) else null
                     mutableState.value = mutableState.value.copy(tasks = snapshot.tasks, loaded = true, loading = false, saving = false,
                         error = if (confirmedCurrent) null else if (matches == false) supersededMessage else R.string.operation_unverified,
-                        confirmed = confirmedCurrent, tasksStale = false, lastConfirmedAt = snapshot.at, feedback = event)
+                        confirmed = confirmedCurrent, tasksStale = false, lastConfirmedAt = snapshot.at, taskOverflowAtLeast = null, feedback = event)
                     reminderConfirmed(ticket, tasks)
                     onSaved()
                 }
@@ -546,16 +591,36 @@ class TaskifyViewModel(
             } catch (failure: Exception) {
                 if (gate.accepts(ticket, clients.session.current()) && operationId == operationEpoch) {
                     val pendingResult = repository.hasRecovery(ticket)
+                    // CreateCapacityReached is issued only by the pre-write verified full owner
+                    // read. A postcommit/ambiguous error must never be converted into a fresh denial.
+                    if (!pendingResult && feedbackKind == TaskFeedbackKind.CREATED && failure is CreateCapacityReached) {
+                        val snapshot = runCatching { rememberConfirmed(ticket, failure.confirmedTasks) }.getOrNull()
+                        if (snapshot != null) {
+                            recovery = null
+                            mutableState.value = mutableState.value.copy(tasks = snapshot.tasks, loaded = true, loading = false,
+                                saving = false, error = null, confirmed = false, tasksStale = false, lastConfirmedAt = snapshot.at,
+                                taskOverflowAtLeast = null, feedback = null, createRefusedReset = mutableState.value.createRefusedReset + 1)
+                            reminderConfirmed(ticket, snapshot.tasks)
+                            return@launch
+                        }
+                    }
+                    if (!pendingResult && feedbackKind == TaskFeedbackKind.CREATED && overflow(failure, CapacityKind.TASKS) != null) {
+                        // A pre-write overflow definitively refused this create. Keep the unsent
+                        // draft editable/cancellable, but never enable saves from historical rows.
+                        mutableState.value = mutableState.value.copy(createRefusedReset = mutableState.value.createRefusedReset + 1)
+                    }
                     recovery = if (pendingResult) MutationRecovery(ticket, onSaved, verifyAfter, supersededMessage) else null
                     // No retry/replay: a timed-out write may have committed. Explicit reload is required.
                     subscriptionEpoch += 1
                     listener?.close()
                     listener = null
                     unavailableTasks(ticket, loading = false,
-                        error = if (failure is OrderConflictException && !pendingResult) R.string.order_conflict else R.string.save_error)
+                        error = if (failure is OrderConflictException && !pendingResult) R.string.order_conflict else R.string.save_error,
+                        overflowAtLeast = overflow(failure, CapacityKind.TASKS))
                 }
             }
         }
+        return true
     }
     override fun onCleared() {
         lastConfirmed = null
