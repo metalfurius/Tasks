@@ -68,6 +68,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(screen, /Modifier.size\(48.dp\).testTag\("cancel-editor"\)/);
     assert.match(screen, /historyLastConfirmedAt != null/);
     assert.match(coreVm, /previous.segment.rows.size\) == previous.segment.rows/);
+    assert.match(coreVm, /result.rows.size > previous.segment.rows.size/);
     assert.match(coreVm, /activeHistory !== target/);
     assert.match(coreVm, /sameHistorySegment\(result, verified\)/);
     assert.match(coreVm, /source.limit == HISTORY_SEGMENT_MAX/);

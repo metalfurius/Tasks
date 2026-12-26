@@ -164,8 +164,8 @@ try {
     assert.deepEqual(readContinuity, { realSdkCommit: true, actualServerReadFailedOffline: true, priorProjectionRetained: true, readOnlyUntilServer: true, noReplay: true, oneCreateOneHistory: true, explicitRecovery: true, durableOffline: false });
     const historyPaging = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-history-paging-contract.json'), 'utf8'));
     const { finalIds, ...historyProof } = historyPaging;
-    assert.deepEqual(historyProof, { actualSdk:true, isolatedSyntheticOwner:true, boundaryCounts:[0,49,50,51,100,500,501,563], progressiveLimits:[50,100,150,200,250], rawSdkOrder:true, tiesAndInclusiveCutoff:true, wrongCursorRejected:true, headMiddleTailLive:true, cachePendingNotConfirmed:true, offlineServerReadRejected:true, foreignReadDenied:true, readQueriesNoWrites:true, beforeCutoffRetained:true, productionData:false });
-    assert.equal(finalIds.length, 567); assert.equal(new Set(finalIds).size, 567);
+    assert.deepEqual(historyProof, { actualSdk:true, isolatedSyntheticOwner:true, boundaryCounts:[0,1,49,50,51,100,101,500,501,563], progressiveLimits:[50,100,150,200,250], rawSdkOrder:true, tiesAndInclusiveCutoff:true, unicodeTieOrderVerified:true, subMillisecondNanosOrderVerified:true, wrongCursorRejected:true, headMiddleTailLive:true, cachePendingNotConfirmed:true, offlineServerReadRejected:true, foreignReadDenied:true, readQueriesNoWrites:true, beforeCutoffRetained:true, productionData:false });
+    assert.equal(finalIds.length, 571); assert.equal(new Set(finalIds).size, 571);
     // Independently traverse the exact same fixed owner/cutoff with the pinned Web SDK.
     // Only the synthetic local D owner is used; deployed PC runtime remains unchanged.
     const webHistoryIds = await page.evaluate(async () => {

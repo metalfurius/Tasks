@@ -115,6 +115,29 @@ class HistoryPagingTest {
         } finally { Dispatchers.resetMain() }
     }
 
+    @Test fun disappearingVerifiedLookaheadOrOlderTailCannotPublishTerminalAfterHeldRead() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val source=Rows(rows(51));val model=model(Session(owner),source);runCurrent();model.openHistory();runCurrent()
+            val known=model.state.value.history;val stamp=model.state.value.historyLastConfirmedAt
+            assertTrue(model.state.value.historyHasMore)
+            val latch=CompletableDeferred<Unit>();source.readLatch=latch;model.loadOlderHistory();runCurrent()
+            // Simulate a remote deletion whose old listener notification is delayed.
+            source.records=source.records.take(50);latch.complete(Unit);runCurrent()
+            assertTrue(model.state.value.historyChanged);assertTrue(model.state.value.historyStale)
+            assertEquals(known,model.state.value.history);assertEquals(stamp,model.state.value.historyLastConfirmedAt)
+            assertEquals(0,source.active);assertFalse(model.state.value.canLoadOlderHistory)
+            source.readLatch=null;source.records=rows(251);model.openHistory();runCurrent()
+            repeat(4){model.loadOlderHistory();runCurrent()}
+            val full=model.state.value.history;assertEquals(250,full.size);assertTrue(model.state.value.historyHasMore)
+            val next=CompletableDeferred<Unit>();source.readLatch=next;model.loadOlderHistory();runCurrent()
+            source.records=source.records.take(250);next.complete(Unit);runCurrent()
+            assertTrue(model.state.value.historyChanged);assertEquals(1,model.state.value.historySegment)
+            assertEquals(full,model.state.value.history);assertEquals(0,source.active);assertEquals(0,source.writes)
+            model.closeHistory()
+        } finally { Dispatchers.resetMain() }
+    }
+
     @Test fun cacheMetadataDoesNotPublishAndFirstListenerMismatchDoesNotInventEmpty() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
@@ -143,6 +166,10 @@ class HistoryPagingTest {
             val madrid=ZoneId.of("Europe/Madrid")
             val beforeDst=Instant.parse("2026-04-10T10:15:00Z")
             val expected=beforeDst.atZone(madrid).minusDays(30).toInstant()
+            val exact = TaskInstant(beforeDst.epochSecond, 123456789)
+            assertEquals("2026-04-10 12:15", historyLocalLabel(exact, madrid))
+            assertEquals("2026-04-10 19:15", historyLocalLabel(exact, ZoneId.of("Asia/Tokyo")))
+            assertEquals("2026-04-10 03:15", historyLocalLabel(exact, ZoneId.of("America/Los_Angeles")))
             assertEquals(TaskInstant(expected.epochSecond,expected.nano),TaskifyViews.cutoff(beforeDst,madrid))
             assertNotEquals(beforeDst.minusSeconds(30L*86400L),expected)
         } finally { Dispatchers.resetMain() }

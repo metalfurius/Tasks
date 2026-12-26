@@ -220,7 +220,7 @@
     <plurals name="history_capacity_full"><item quantity="one">%1$d registro confirmado en esta ventana: límite de lectura del historial. No afecta al límite de tareas.</item><item quantity="other">%1$d registros confirmados en esta ventana: límite de lectura del historial. No afecta al límite de tareas.</item></plurals>
     <string name="history_fixed_cutoff">Desde %1$s (30 días al abrir esta vista).</string>
     <string name="history_last_confirmed">Última lectura del historial: %1$s. Los resultados son históricos.</string>
-    <string name="history_last_known_empty">No había coincidencias en la última lectura de esta ventana. El estado actual no está disponible.</string>
+    <string name="history_last_known_empty">No había coincidencias en la última lectura de este tramo. El estado actual no está disponible.</string>
     <string name="history_restart">Volver al inicio</string>
     <string name="history_changed">El historial cambió. Actualiza desde el inicio; los registros anteriores son históricos.</string>
     <string name="history_confirmed_at">Este tramo se confirmó: %1$s.</string>

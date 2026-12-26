@@ -104,7 +104,7 @@ class FirebaseHistoryPagingTest {
         val repo = clients.client(gate).tasks
         val db = clients.db
         val subscriptions = mutableListOf<ClientSubscription>()
-        val boundaries = listOf(0, 49, 50, 51, 100, 500, 501, 563)
+        val boundaries = listOf(0, 1, 49, 50, 51, 100, 101, 500, 501, 563)
         lateinit var finalIds: List<String>
         try {
             assertTrue(raw(db, uid).isEmpty())
@@ -215,10 +215,34 @@ class FirebaseHistoryPagingTest {
             subscriptions.forEach { it.close() }
             subscriptions.clear()
 
+            // The real SDK supplies tie order even for doc IDs whose UTF-16
+            // and UTF-8 order differ. Do not impose a local string comparator.
+            val bmp = "paging-d-\uE000"
+            val supplementary = "paging-d-\uD83E\uDDEA"
+            val lowNanos = "paging-d-nano-low"
+            val highNanos = "paging-d-nano-high"
+            val tieTime = timestamp(315)
+            val lowTime = Timestamp(cutoff.seconds, cutoff.nanoseconds + 1000)
+            val highTime = Timestamp(cutoff.seconds, cutoff.nanoseconds + 2000)
+            db.batch().apply {
+                set(db.collection("history").document(bmp), fields(uid, 568, tieTime))
+                set(db.collection("history").document(supplementary), fields(uid, 569, tieTime))
+                set(db.collection("history").document(lowNanos), fields(uid, 570, lowTime))
+                set(db.collection("history").document(highNanos), fields(uid, 571, highTime))
+            }.commit().confirmed()
             finalIds = traverse(repo, ticket)
-            assertEquals(567, finalIds.size)
-            assertEquals(raw(db, uid).map { it.id }, finalIds)
-            assertEquals(568, db.collection("history").whereEqualTo("userId", uid).get(Source.SERVER).confirmed().size())
+            val finalRaw = raw(db, uid)
+            assertEquals(571, finalIds.size)
+            assertEquals(finalRaw.map { it.id }, finalIds)
+            val finalById = finalRaw.associateBy { it.id }
+            assertEquals(tieTime, finalById.getValue(bmp).getTimestamp("timestamp"))
+            assertEquals(tieTime, finalById.getValue(supplementary).getTimestamp("timestamp"))
+            assertEquals(1, finalIds.count { it == bmp })
+            assertEquals(1, finalIds.count { it == supplementary })
+            assertEquals(lowTime, finalById.getValue(lowNanos).getTimestamp("timestamp"))
+            assertEquals(highTime, finalById.getValue(highNanos).getTimestamp("timestamp"))
+            assertTrue(finalIds.indexOf(highNanos) < finalIds.indexOf(lowNanos))
+            assertEquals(572, db.collection("history").whereEqualTo("userId", uid).get(Source.SERVER).confirmed().size())
             assertFalse(repo.hasRecovery(ticket))
             assertTrue(old.get(Source.SERVER).confirmed().exists())
             try {
@@ -250,6 +274,7 @@ class FirebaseHistoryPagingTest {
             .put("boundaryCounts", JSONArray(boundaries))
             .put("progressiveLimits", JSONArray(listOf(50, 100, 150, 200, 250)))
             .put("rawSdkOrder", true).put("tiesAndInclusiveCutoff", true)
+            .put("unicodeTieOrderVerified", true).put("subMillisecondNanosOrderVerified", true)
             .put("wrongCursorRejected", true).put("headMiddleTailLive", true)
             .put("cachePendingNotConfirmed", true).put("offlineServerReadRejected", true)
             .put("foreignReadDenied", true).put("readQueriesNoWrites", true)

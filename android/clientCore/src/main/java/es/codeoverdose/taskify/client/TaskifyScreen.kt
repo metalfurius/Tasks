@@ -719,7 +719,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         Text(stringResource(R.string.history_loading), Modifier.testTag("history-busy").semantics { liveRegion = LiveRegionMode.Polite })
                     }
                     state.historyCutoff?.let { cutoff -> item(key = "history-cutoff") {
-                        Text(stringResource(R.string.history_fixed_cutoff, formatInstant(cutoff, state.historyCutoffZone?.let(ZoneId::of) ?: ZoneId.systemDefault())), style = MaterialTheme.typography.labelSmall,
+                        val acceptedZone = state.historyCutoffZone?.let(ZoneId::of) ?: ZoneId.systemDefault()
+                        Text(stringResource(R.string.history_fixed_cutoff, historyLocalLabel(cutoff, acceptedZone) + " · " + acceptedZone.id), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } }
                     if (state.historyStale) item(key = "history-stale") {
@@ -760,7 +761,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                     Text(historyAction(row.action), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                                     Text(row.taskText, style = MaterialTheme.typography.bodyMedium)
-                                    Text(formatInstant(row.timestamp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text(historyLocalLabel(row.timestamp, state.historyCutoffZone?.let(ZoneId::of) ?: ZoneId.systemDefault()), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -997,10 +998,6 @@ private fun EmptyView(label: Int, tag: String) {
         Text(stringResource(label), Modifier.padding(18.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
-
-private fun formatInstant(value: es.codeoverdose.taskify.demo.TaskInstant, zone: ZoneId = ZoneId.systemDefault()): String =
-    Instant.ofEpochSecond(value.seconds, value.nanoseconds.toLong()).atZone(zone)
-        .format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm"))
 
 @Composable
 private fun historyAction(action: String): String = when (action) {

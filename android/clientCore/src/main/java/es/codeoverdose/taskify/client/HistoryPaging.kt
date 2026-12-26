@@ -1,6 +1,9 @@
 package es.codeoverdose.taskify.client
 
 import es.codeoverdose.taskify.demo.TaskInstant
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 const val HISTORY_PAGE_SIZE = 50
 const val HISTORY_SEGMENT_MAX = 250
@@ -13,3 +16,8 @@ interface HistoryCursor
 data class HistorySegment(val rows: List<HistoryRecord>, val hasMore: Boolean, val next: HistoryCursor?)
 
 fun validHistorySegmentLimit(limit: Int): Boolean = limit in HISTORY_PAGE_SIZE..HISTORY_SEGMENT_MAX && limit % HISTORY_PAGE_SIZE == 0
+
+/** Preserve the accepted browsing zone for both cutoff and entries, not a later device zone. */
+fun historyLocalLabel(value: TaskInstant, zone: ZoneId): String =
+    Instant.ofEpochSecond(value.seconds, value.nanoseconds.toLong()).atZone(zone)
+        .format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm"))

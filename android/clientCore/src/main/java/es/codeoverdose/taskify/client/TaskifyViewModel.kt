@@ -367,7 +367,10 @@ class TaskifyViewModel(
                     (previous != null && activeHistory !== previous)) return@launch
                 if (previous != null) {
                     val compatible = if (number == previous.number) {
-                        result.rows.take(previous.segment.rows.size) == previous.segment.rows
+                        // This expansion was authorized by a verified lookahead. If no older
+                        // row remains, the boundary changed even when the old prefix is equal.
+                        result.rows.size > previous.segment.rows.size &&
+                            result.rows.take(previous.segment.rows.size) == previous.segment.rows
                     } else {
                         // A previously verified lookahead existed. A vanished/duplicate older
                         // segment is a change, not proof that the whole history is now empty.

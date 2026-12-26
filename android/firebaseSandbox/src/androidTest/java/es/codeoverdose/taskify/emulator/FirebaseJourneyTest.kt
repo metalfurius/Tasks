@@ -946,9 +946,23 @@ class FirebaseJourneyTest {
                 scroll(hasTestTag("history-stale"))
                 compose.onNodeWithTag("history-stale").assertIsDisplayed()
                 compose.onNodeWithTag("history-empty").assertDoesNotExist()
+                waitVisible("history-last-known-empty")
+                scroll(hasTestTag("history-last-confirmed"))
+                val historicalLabel = compose.onNodeWithTag("history-last-confirmed")
+                    .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
                 clients.db.enableNetwork().confirmed()
-                waitVisible("history-empty")
-                compose.onNodeWithTag("history-empty").assertIsDisplayed()
+                // Reconnection cannot silently make an invalidated cursor/current history fresh.
+                waitVisible("history-stale")
+                scroll(hasTestTag("history-last-confirmed"))
+                assertEquals(historicalLabel, compose.onNodeWithTag("history-last-confirmed")
+                    .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text })
+                waitVisible("history-last-known-empty")
+                compose.onNodeWithTag("history-empty").assertDoesNotExist()
+                click("history-retry"); waitHistoryReady()
+                waitVisible("history-segment-no-matches")
+                compose.onNodeWithTag("history-segment-no-matches").assertIsDisplayed()
+                compose.onNodeWithTag("history-empty").assertDoesNotExist()
+                click("clear-search"); waitVisible("history-view-history-a-7")
             }
         } finally {
             clients.db.enableNetwork().confirmed()
