@@ -5,12 +5,18 @@ import es.codeoverdose.taskify.client.ClientSession
 import es.codeoverdose.taskify.client.ClientSubscription
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.resumeWithException
 
 /**
  * One process-owned gateway per configured FirebaseAuth. A provider selection, raw SDK auth
@@ -35,6 +41,7 @@ class GoogleIdentitySession internal constructor(
 
     private data class Accepted(val identity: ClientIdentity, val raw: RawFirebaseIdentity)
     private class Attempt(val lease: Long) {
+        var chooser: Deferred<SelectedGoogleProof>? = null
         var expectedSubject: String? = null
         var sdk: FirebaseGoogleAttempt? = null
         var callerFinished = false
@@ -92,7 +99,8 @@ class GoogleIdentitySession internal constructor(
 
     private fun fail(reason: GoogleIdentityFailure): Nothing = throw GoogleIdentityException(reason)
 
-    private fun begin(key: String): Attempt = synchronized(lock) {
+    private fun begin(key: String, caller: CoroutineContext): Attempt = synchronized(lock) {
+        caller.ensureActive()
         if (key != GOOGLE_LOGIN_KEY) fail(GoogleIdentityFailure.INVALID_REQUEST)
         if (attempt != null || cleanupRunning) fail(GoogleIdentityFailure.BUSY)
         if (mutableStatus.value.phase == GoogleIdentityPhase.CLEANUP_FAILED) {
@@ -104,6 +112,7 @@ class GoogleIdentitySession internal constructor(
             startCleanupLocked(GoogleIdentityFailure.SESSION_MISMATCH)
             fail(GoogleIdentityFailure.SESSION_MISMATCH)
         }
+        caller.ensureActive()
         if (accepted != null || raw != null) {
             accepted = null
             startCleanupLocked(GoogleIdentityFailure.SESSION_MISMATCH)
@@ -116,19 +125,26 @@ class GoogleIdentitySession internal constructor(
     }
 
     override suspend fun login(key: String): ClientIdentity {
-        val owner = begin(key)
+        val caller = currentCoroutineContext()
+        caller.ensureActive()
+        val owner = begin(key, caller)
         try {
             // Only this explicit call opens the credential chooser; initialization and
             // claim/observe never request a credential.
-            val caller = currentCoroutineContext()
-            val sdk = credentials.choose().let { proof ->
+            val sdk = awaitSelection(owner, caller).let { proof ->
                 caller.ensureActive()
                 synchronized(lock) {
+                    val raw = firebase.rawIdentity()
                     caller.ensureActive()
-                    if (attempt !== owner || owner.invalidated || firebase.rawIdentity() != null) {
+                    if (attempt !== owner || owner.invalidated || raw != null ||
+                        owner.chooser?.isCompleted != true) {
                         fail(GoogleIdentityFailure.SESSION_MISMATCH)
                     }
+                    // The chooser actually returned. Do not retain the proof-containing
+                    // deferred in process state during Firebase exchange or recovery.
+                    owner.chooser = null
                     owner.expectedSubject = proof.subject
+                    caller.ensureActive()
                     firebase.signIn(proof).also {
                         owner.sdk = it
                         if (!owner.invalidated) mutableStatus.value = GoogleIdentityStatus(GoogleIdentityPhase.EXCHANGING)
@@ -138,22 +154,7 @@ class GoogleIdentitySession internal constructor(
             sdk.whenSettled { sdkSettled(owner, sdk) }
             val result = withTimeoutOrNull(exchangeDeadlineMillis) { sdk.awaitUser() }
                 ?: fail(GoogleIdentityFailure.AUTH_DEADLINE)
-            caller.ensureActive()
-            val identity = synchronized(lock) {
-                caller.ensureActive()
-                if (attempt !== owner || owner.invalidated || owner.sdk !== sdk || !sdk.isSettled ||
-                    result.uid.isBlank() || result.googleSubject.isNullOrBlank() ||
-                    result.googleSubject != owner.expectedSubject || firebase.rawIdentity() != result
-                ) fail(GoogleIdentityFailure.SESSION_MISMATCH)
-                val confirmed = ClientIdentity(result.uid, GOOGLE_LOGIN_KEY, owner.lease)
-                accepted = Accepted(confirmed, result)
-                owner.callerFinished = true
-                attempt = null
-                mutableStatus.value = GoogleIdentityStatus(GoogleIdentityPhase.SIGNED_IN)
-                confirmed
-            }
-            notifyObservers()
-            return identity
+            return acceptConfirmed(owner, sdk, result, caller)
         } catch (cancelled: CancellationException) {
             reject(owner, GoogleIdentityFailure.USER_CANCELLED)
             throw cancelled
@@ -164,6 +165,86 @@ class GoogleIdentitySession internal constructor(
             val actual = reject(owner, GoogleIdentityFailure.AUTH_FAILED)
             throw GoogleIdentityException(actual)
         }
+    }
+
+    /** The platform's cancellable suspend wrapper can return to a cancelled caller before
+     * the provider has actually settled. Own the chooser in the process scope instead.
+     * Cancelled callers invalidate their slot; they do not cancel/forget the provider.
+     * Back/dismiss from the actual chooser returns a normal terminal provider response. */
+    private suspend fun awaitSelection(owner: Attempt, caller: CoroutineContext): SelectedGoogleProof {
+        val deferred = synchronized(lock) {
+            caller.ensureActive()
+            if (attempt !== owner || owner.invalidated) fail(GoogleIdentityFailure.SESSION_MISMATCH)
+            processScope.async(start = CoroutineStart.LAZY) {
+                synchronized(lock) {
+                    caller.ensureActive()
+                    if (attempt !== owner || owner.invalidated) fail(GoogleIdentityFailure.SESSION_MISMATCH)
+                }
+                credentials.choose()
+            }.also { owner.chooser = it }
+        }
+        deferred.invokeOnCompletion { chooserSettled(owner, deferred) }
+        deferred.start()
+        return deferred.await()
+    }
+
+    private fun chooserSettled(owner: Attempt, chooser: Deferred<SelectedGoogleProof>) {
+        synchronized(lock) {
+            if (attempt !== owner || owner.chooser !== chooser || !chooser.isCompleted ||
+                !owner.callerFinished || !owner.invalidated || owner.sdk != null) return
+            // Do not exchange the late proof. The owner is abandoned and the provider
+            // is now terminal, so we can begin app-local credential state cleanup.
+            owner.chooser = null
+            attempt = null
+            startCleanupLocked(owner.failure)
+        }
+        notifyObservers()
+    }
+
+    private suspend fun acceptConfirmed(
+        owner: Attempt, sdk: FirebaseGoogleAttempt, result: RawFirebaseIdentity, caller: CoroutineContext,
+    ): ClientIdentity = suspendCancellableCoroutine { continuation ->
+        val identity = try {
+            synchronized(lock) {
+                caller.ensureActive()
+                val settled = sdk.isSettled
+                val raw = firebase.rawIdentity()
+                // Both SDK reads are external calls. Cancellation or an auth callback can
+                // occur during either read. Recheck AFTER the reads, immediately at the
+                // publication linearization point, not just before invoking the SDK.
+                caller.ensureActive()
+                if (attempt !== owner || owner.invalidated || owner.sdk !== sdk || !settled ||
+                    result.uid.isBlank() || result.googleSubject.isNullOrBlank() ||
+                    result.googleSubject != owner.expectedSubject || raw != result
+                ) fail(GoogleIdentityFailure.SESSION_MISMATCH)
+                if (!continuation.isActive) throw CancellationException("Login result no longer requested")
+                caller.ensureActive()
+                val confirmed = ClientIdentity(result.uid, GOOGLE_LOGIN_KEY, owner.lease)
+                accepted = Accepted(confirmed, result)
+                owner.callerFinished = true
+                attempt = null
+                mutableStatus.value = GoogleIdentityStatus(GoogleIdentityPhase.SIGNED_IN)
+                confirmed
+            }
+        } catch (failure: Exception) {
+            continuation.resumeWithException(failure)
+            return@suspendCancellableCoroutine
+        }
+        // If a cancellation happens after publication but before the suspended login can
+        // deliver its result, revoke ONLY this undelivered lease. A newer claim/lease is
+        // never affected by this old continuation's cancellation.
+        continuation.resume(identity) { _, undelivered, _ -> revokeUndelivered(undelivered) }
+        notifyObservers()
+    }
+
+    private fun revokeUndelivered(identity: ClientIdentity) {
+        synchronized(lock) {
+            if (accepted?.identity != identity) return
+            accepted = null
+            epoch += 1
+            startCleanupLocked(GoogleIdentityFailure.USER_CANCELLED)
+        }
+        notifyObservers()
     }
 
     private fun invalidateLocked(owner: Attempt, reason: GoogleIdentityFailure) {
@@ -181,9 +262,10 @@ class GoogleIdentitySession internal constructor(
             owner.callerFinished = true
             invalidateLocked(owner, reason)
             val failure = owner.failure ?: reason
-            // Cancellation or timeout does NOT cancel an already submitted Firebase Task.
-            // Never release this slot for a newer sign-in merely because the caller stopped.
-            if (owner.sdk?.isSettled != false) {
+            // Cancellation does NOT prove the provider or a submitted Firebase Task
+            // settled. Retain the slot until each outstanding remote operation is terminal.
+            if (owner.chooser?.isCompleted != false && owner.sdk?.isSettled != false) {
+                owner.chooser = null
                 attempt = null
                 startCleanupLocked(failure)
             }

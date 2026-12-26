@@ -90,12 +90,15 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(identityAdapter, /manager.clearCredentialState\(ClearCredentialStateRequest\(\)\)/);
     assert.doesNotMatch(identityAdapter, /FirebaseApp.initializeApp|FirebaseAuth.getInstance|useEmulator|System.getenv|SharedPreferences|Log\.[a-z]+\(|selected\.id\b|selected\.email|GoogleSignInClient/);
     const identitySession = await read('android/googleIdentity/src/main/java/es/codeoverdose/taskify/googleidentity/GoogleIdentitySession.kt');
-    assert.match(identitySession, /result.googleSubject != owner.expectedSubject \|\| firebase.rawIdentity\(\) != result/);
-    assert.match(identitySession, /owner.sdk\?\.isSettled != false/);
+    assert.match(identitySession, /result.googleSubject != owner.expectedSubject \|\| raw != result/);
+    assert.match(identitySession, /owner.chooser\?\.isCompleted != false && owner.sdk\?\.isSettled != false/);
     assert.match(identitySession, /attempt !== owner \|\| owner.sdk !== sdk \|\| !sdk.isSettled/);
     assert.match(identitySession, /if \(currentLocked\(\) != expected\) return/);
     assert.match(identitySession, /GoogleIdentityPhase.CLEANUP_FAILED/);
     assert.match(identitySession, /fun retryCredentialCleanup\(\): Boolean/);
+    assert.match(identitySession, /processScope.async\(start = CoroutineStart.LAZY\)/);
+    assert.match(identitySession, /owner.chooser !== chooser \|\| !chooser.isCompleted/);
+    assert.match(identitySession, /continuation.resume\(identity\) \{ _, undelivered, _ -> revokeUndelivered\(undelivered\) \}/);
     const candidateManifest = await read('android/taskify/src/main/AndroidManifest.xml');
     assert.doesNotMatch(candidateManifest, /uses-permission|FirebaseInitProvider/);
     assert.match(candidateManifest, /android:allowBackup="false"/);

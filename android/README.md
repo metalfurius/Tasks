@@ -448,12 +448,19 @@ or new authority is included.
   accepted. Never infer ownership from an email address or raw Auth listener; ID token data is
   passed directly to the SDK, not logged, persisted, exposed through an error, or stored in the
   accepted session.
-- A selection and SDK exchange occupy one attempt slot. Lifecycle cancellation, explicit
-  provider cancellation, failure, mismatch or a bounded SDK deadline never publishes identity
-  or automatically retries an exchange. An already-submitted Firebase Task may finish later:
-  retain its exact attempt until caller and SDK both settle, reject unexpected raw identities,
-  clear local auth and block a new chooser until credential-state cleanup settles. A stale
-  terminal notification cannot sign out a newer confirmed lease. Claim rotates the full lease;
+- A selection and SDK exchange occupy one attempt slot. The actual Credential Manager chooser
+  is awaited in the process scope: cancelling its caller invalidates the attempt but does not
+  cancel/forget the underlying provider, whose suspend wrapper can otherwise suppress late
+  callbacks. Back/dismiss returns an actual provider terminal response. Until that response
+  (or an already-submitted Firebase Task's terminal callback), the cancelled attempt retains its
+  slot; its late proof is never exchanged and no new chooser or credential clear starts early.
+  If a provider never settles, remain blocked rather than inventing a terminal result or
+  force-closing a chooser; physical provider lifecycle/restart recovery remains a future gate.
+  Lifecycle/explicit provider cancellation, failure, mismatch or a bounded SDK exchange deadline
+  never publishes identity or automatically retries an exchange. Check caller cancellation again
+  after foreign SDK reads and use cancellable result delivery: a cancelled, undelivered accepted
+  receipt revokes exactly its own lease, never a newer claim. A stale terminal notification cannot
+  sign out a newer confirmed lease. Claim rotates the full lease;
   sign-out revokes only the exact current lease. An unaccepted raw user restored at process start
   fails closed and is cleaned up; durable trusted-session restoration is not implemented.
 - Local Firebase sign-out and Credential Manager's app-specific `clearCredentialState()` are
@@ -471,8 +478,8 @@ callback isolation, same-UID new lease, and distinct app-local/provider cleanup 
 Actual API36 instrumentation constructs the pinned Google ID request, checks no auto-selection,
 verifies `uniqueId`/nonce decoding and GoogleAuthProvider credential construction locally, and
 exercises actual Google SDK Task completion/cancellation with synthetic results only. Its test
-manifest removes INTERNET and FirebaseInitProvider; the test verifies no network permission or
-configured Firebase app. It NEVER invokes a real provider or sign-in network operation. The same
+manifest removes INTERNET and FirebaseInitProvider; the installed-package test verifies no
+network permission, auto-init provider or configured Firebase app in target/test contexts. It NEVER invokes a real provider or sign-in network operation. The same
 CI job still exercises the real unconfigured candidate launcher and no-INTERNET APK provenance.
 Existing emulator Auth/Firestore and Web SDK compatibility, AN-01 upgrade, security/knowledge
 and 41-asset desktop Pages isolation remain required.

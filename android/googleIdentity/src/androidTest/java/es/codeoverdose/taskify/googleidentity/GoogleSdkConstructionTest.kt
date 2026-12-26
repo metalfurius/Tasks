@@ -2,6 +2,7 @@ package es.codeoverdose.taskify.googleidentity
 
 import android.Manifest
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Parcel
 import androidx.credentials.CustomCredential
@@ -61,9 +62,20 @@ class GoogleSdkConstructionTest {
     }
 
     @Test fun syntheticTestProcessHasNoInternetPermissionOrConfiguredFirebaseApp() {
-        val context = InstrumentationRegistry.getInstrumentation().targetContext
-        assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.INTERNET))
-        assertTrue(FirebaseApp.getApps(context).isEmpty())
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        for (context in listOf(instrumentation.targetContext, instrumentation.context).distinctBy { it.packageName }) {
+            assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.INTERNET))
+            val pkg = if (Build.VERSION.SDK_INT >= 33) {
+                context.packageManager.getPackageInfo(context.packageName,
+                    PackageManager.PackageInfoFlags.of(PackageManager.GET_PROVIDERS.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PROVIDERS)
+            }
+            assertTrue("No auto-initialising Firebase provider in the installed synthetic APK",
+                pkg.providers.orEmpty().none { it.name == "com.google.firebase.provider.FirebaseInitProvider" })
+            assertTrue(FirebaseApp.getApps(context).isEmpty())
+        }
     }
 
     @Test fun actualGooglePickerRequestHasOneExplicitOptionFreshNonceAndNoAutoSelect() {

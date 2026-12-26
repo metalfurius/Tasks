@@ -162,9 +162,11 @@ internal object GoogleCredentialCodec {
             // NOT a signature, issuer, audience or trust verification of a JWT; Firebase
             // authenticates the exact token at signInWithCredential. No claim is trusted
             // for a session until its server-authenticated provider UID matches uniqueId.
-            val parts = token.split('.')
-            if (expectedNonce.isBlank() || token.length > 65_536 ||
-                parts.size != 3 || parts.any { it.isEmpty() }) {
+            if (expectedNonce.isBlank() || token.length > 65_536) {
+                throw GoogleIdentityException(GoogleIdentityFailure.INVALID_CREDENTIAL)
+            }
+            val parts = token.split('.', limit = 4)
+            if (parts.size != 3 || parts.any { it.isEmpty() }) {
                 throw GoogleIdentityException(GoogleIdentityFailure.INVALID_CREDENTIAL)
             }
             val payload = JSONObject(String(Base64.getUrlDecoder().decode(parts[1]), Charsets.UTF_8))

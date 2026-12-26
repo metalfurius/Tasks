@@ -4,11 +4,16 @@ import es.codeoverdose.taskify.client.ClientIdentity
 import es.codeoverdose.taskify.client.ClientSubscription
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -66,11 +71,17 @@ class GoogleIdentitySessionTest {
         var failSignOut = false
         var signOuts = 0
         var rawDuringStart: RawFirebaseIdentity? = null
+        var onNextRawRead: (() -> Unit)? = null
         val attempts = mutableListOf<FakeAttempt>()
         val selectedSubjects = mutableListOf<String>()
         private val listeners = mutableSetOf<() -> Unit>()
 
-        override fun rawIdentity(): RawFirebaseIdentity? = raw
+        override fun rawIdentity(): RawFirebaseIdentity? {
+            val hook = onNextRawRead
+            onNextRawRead = null
+            hook?.invoke()
+            return raw
+        }
         fun rawIdentityChanged(value: RawFirebaseIdentity?, notify: Boolean = true) {
             raw = value
             if (notify) signal()
@@ -207,11 +218,113 @@ class GoogleIdentitySessionTest {
         val login = launch { f.session.login(GOOGLE_LOGIN_KEY) }
         runCurrent()
         login.cancelAndJoin()
+        assertEquals(GoogleIdentityPhase.WAITING_FOR_PREVIOUS_ATTEMPT, f.phase())
+        assertEquals(GoogleIdentityFailure.BUSY, refusal(f.session))
+        assertEquals(1, f.credentials.choices)
+        assertEquals(0, f.credentials.clears)
+        // The independent provider chooser still owns its terminal response. No late
+        // proof can be exchanged, and cleanup/relogin wait for that actual response.
         f.credentials.select(checkNotNull(userA.googleSubject))
         runCurrent()
         assertTrue(f.firebase.attempts.isEmpty())
+        assertEquals(1, f.credentials.clears)
         assertNull(f.session.current())
         assertEquals(GoogleIdentityPhase.READY, f.phase())
+        assertEquals(userB.uid, accept(f, userB).uid)
+    }
+
+    @Test fun cancelledCallerWaitsForActualLateProviderFailureBeforeClearing(): Unit = runTest {
+        val f = fixture()
+        val login = launch { f.session.login(GOOGLE_LOGIN_KEY) }
+        runCurrent()
+        login.cancelAndJoin()
+        assertEquals(GoogleIdentityPhase.WAITING_FOR_PREVIOUS_ATTEMPT, f.phase())
+        assertEquals(GoogleIdentityFailure.BUSY, refusal(f.session))
+        assertEquals(0, f.credentials.clears)
+        f.credentials.choice.completeExceptionally(GoogleIdentityException(GoogleIdentityFailure.PROVIDER_FAILURE))
+        runCurrent()
+        assertEquals(GoogleIdentityPhase.READY, f.phase())
+        assertEquals(1, f.credentials.clears)
+        assertTrue(f.firebase.attempts.isEmpty())
+        assertEquals(userB.uid, accept(f, userB).uid)
+    }
+
+    @Test fun alreadyCancelledCallerCannotBeginChooserOrCleanup(): Unit = runTest {
+        val f = fixture()
+        val login = launch {
+            currentCoroutineContext().cancel()
+            f.session.login(GOOGLE_LOGIN_KEY)
+        }
+        runCurrent()
+        login.join()
+        assertNull(f.session.current())
+        assertEquals(GoogleIdentityPhase.READY, f.phase())
+        assertEquals(0, f.credentials.choices)
+        assertEquals(0, f.credentials.clears)
+    }
+
+    @Test fun cancellationDuringPreExchangeRawReadCannotSubmitSdkCredential(): Unit = runTest {
+        val f = fixture()
+        val login = launch { f.session.login(GOOGLE_LOGIN_KEY) }
+        runCurrent()
+        f.firebase.onNextRawRead = { login.cancel() }
+        f.credentials.select(checkNotNull(userA.googleSubject))
+        runCurrent()
+        login.join()
+        assertTrue(f.firebase.attempts.isEmpty())
+        assertNull(f.session.current())
+        assertNull(f.session.claim())
+        assertEquals(GoogleIdentityPhase.READY, f.phase())
+        assertEquals(userB.uid, accept(f, userB).uid)
+    }
+
+    @Test fun cancellationDuringFinalRawReadDoesNotPublishOrClaimAccount(): Unit = runTest {
+        val f = fixture()
+        val observed = mutableListOf<ClientIdentity?>()
+        val subscription = f.session.observe { observed.add(it) }
+        val login = launch { f.session.login(GOOGLE_LOGIN_KEY) }
+        runCurrent()
+        f.credentials.select(checkNotNull(userA.googleSubject))
+        runCurrent()
+        f.firebase.rawIdentityChanged(userA)
+        f.firebase.onNextRawRead = { login.cancel() }
+        f.firebase.attempts.single().success(userA)
+        runCurrent()
+        login.join()
+        assertTrue(observed.none { it != null })
+        assertNull(f.session.current())
+        assertNull(f.session.claim())
+        assertNull(f.firebase.rawIdentity())
+        assertEquals(GoogleIdentityPhase.READY, f.phase())
+        assertEquals(userB.uid, accept(f, userB).uid)
+        subscription.close()
+    }
+
+    @Test fun cancelledUndeliveredAcceptedReceiptRevokesOnlyThatLease(): Unit = runTest {
+        val f = fixture()
+        lateinit var login: Job
+        var cancelledAtPublication = false
+        val statusObserver = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
+            f.session.status.collect { status ->
+                if (status.phase == GoogleIdentityPhase.SIGNED_IN && !cancelledAtPublication) {
+                    cancelledAtPublication = true
+                    login.cancel()
+                }
+            }
+        }
+        login = launch { f.session.login(GOOGLE_LOGIN_KEY) }
+        runCurrent()
+        f.credentials.select(checkNotNull(userA.googleSubject))
+        runCurrent()
+        f.firebase.rawIdentityChanged(userA)
+        f.firebase.attempts.single().success(userA)
+        runCurrent()
+        login.join()
+        assertTrue("Cancellation was triggered by the accepted publication before delivery", cancelledAtPublication)
+        assertNull(f.session.current())
+        assertNull(f.firebase.rawIdentity())
+        assertEquals(GoogleIdentityPhase.READY, f.phase())
+        statusObserver.cancel()
         assertEquals(userB.uid, accept(f, userB).uid)
     }
 
