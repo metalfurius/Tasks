@@ -121,6 +121,9 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     const personalManifest = await read('android/taskifyPersonal/src/main/AndroidManifest.xml');
     assert.match(personalManifest, /android:allowBackup="false"/);
     assert.match(personalManifest, /android:name="es.codeoverdose.taskify.personal.PersonalApplication"/);
+    assert.match(personalManifest, /android:icon="@drawable\/ic_taskify_personal"/);
+    assert.deepEqual(await read('android/taskifyPersonal/src/main/res/drawable/ic_taskify_personal.xml'),
+        await read('android/taskify/src/main/res/drawable/ic_taskify_candidate.xml'));
     assert.match(personalManifest, /android:usesCleartextTraffic="false"/);
     assert.match(personalManifest, /com.google.firebase.provider.FirebaseInitProvider"[\s\S]*?tools:node="remove"/);
     assert.doesNotMatch(personalManifest, /android.permission.INTERNET/);
