@@ -66,7 +66,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun TaskifyApp(model: TaskifyViewModel, onThemeMode: (Boolean) -> Unit = {}) {
+fun TaskifyApp(model: TaskifyViewModel, reminders: ClientReminderUi? = null, onThemeMode: (Boolean) -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     var themeId by rememberSaveable { mutableStateOf(TaskThemePreferences.read(context).id) }
     // The durable per-device opt-out is authoritative, not a restored Compose
@@ -97,7 +97,7 @@ fun TaskifyApp(model: TaskifyViewModel, onThemeMode: (Boolean) -> Unit = {}) {
     MaterialTheme(colorScheme = scheme) {
         val state by model.state.collectAsStateWithLifecycle()
         key(model.saveableSessionNamespace, state.uid, state.sessionLease) {
-            TaskifyTasks(state, model, theme, touchFeedback, touchRevision,
+            TaskifyTasks(state, model, theme, touchFeedback, touchRevision, reminders,
                 onTouchFeedback = { allowed ->
                     touchRevision.longValue++
                     touchFeedback = allowed
@@ -140,7 +140,7 @@ private data class ArmedFeedback(val marker: FeedbackMarker, val preferenceRevis
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: TaskTheme,
-    touchFeedback: Boolean, touchRevision: LongState, onTouchFeedback: (Boolean) -> Unit, onTheme: (TaskTheme) -> Unit) {
+    touchFeedback: Boolean, touchRevision: LongState, reminders: ClientReminderUi?, onTouchFeedback: (Boolean) -> Unit, onTheme: (TaskTheme) -> Unit) {
     val profile = model.profile
     val taskCopy = profile.taskCopy()
     val listState = rememberLazyListState()
@@ -189,6 +189,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var accountMenu by remember { mutableStateOf(false) }
+    var reminderDialog by rememberSaveable { mutableStateOf(false) }
     var themeDialog by rememberSaveable { mutableStateOf(false) }
     var consumedFormReset by rememberSaveable { mutableLongStateOf(0L) }
     var consumedDeleteReset by rememberSaveable { mutableLongStateOf(0L) }
@@ -329,6 +330,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         dismissButton = { TextButton(enabled = !state.saving, onClick = { deleteId = null }) { Text(stringResource(R.string.cancel)) } },
     )
 
+    if (reminderDialog && reminders != null && profile.configured) ReminderSettingsDialog(reminders) { reminderDialog = false }
     if (themeDialog && state.uid != null) TaskThemeDialog(theme, touchFeedback,
         onTouchFeedback = { allowed -> if (!allowed) hapticArm = null; onTouchFeedback(allowed) },
         onSelect = { choice -> onTheme(choice); themeDialog = false }, onClose = { themeDialog = false })
@@ -410,6 +412,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 DropdownMenuItem(text = { Text(stringResource(R.string.appearance)) },
                                     onClick = { accountMenu = false; themeDialog = true }, modifier = Modifier.testTag("appearance-settings"))
+                                if (reminders != null) DropdownMenuItem(text = { Text(stringResource(R.string.reminder_settings)) },
+                                    onClick = { accountMenu = false; reminderDialog = true }, modifier = Modifier.testTag("reminder-settings"))
                                 DropdownMenuItem(text = { Text(stringResource(R.string.sign_out)) }, onClick = { accountMenu = false; model.signOut() },
                                     modifier = Modifier.testTag("sign-out"))
                             }
@@ -491,6 +495,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         }
                     } else if (profile.personal) {
                         Text(stringResource(R.string.personal_signed_out), Modifier.testTag("signed-out"))
+                        if (reminders != null && profile.configured) TextButton(onClick = { reminderDialog = true },
+                            modifier = Modifier.testTag("reminder-settings")) { Text(stringResource(R.string.reminder_settings)) }
                         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
                             Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(stringResource(R.string.personal_login_title), style = MaterialTheme.typography.titleLarge)

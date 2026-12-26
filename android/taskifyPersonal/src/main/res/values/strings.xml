@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="personal_app_name">Task0s</string>
+    <string name="reminder_channel">Avisos locales de Task0s</string>
+    <string name="reminder_channel_detail">Recordatorios orientativos de tu última lista confirmada</string>
+    <string name="reminder_title">Task0s · Recordatorio</string>
+    <string name="reminder_body">El reloj ha hecho su parte. Según tu última lista confirmada, conviene que revises Task0s.</string>
+    <string name="reminder_generic_public">Revisa Task0s.</string>
 </resources>

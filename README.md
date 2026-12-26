@@ -256,3 +256,12 @@ only an exact current foreground task receipt requests a confirmation, never a
 stale, unknown, remote or replayed result. Larger text wraps key focus statuses.
 [Motion and accessibility acceptance, private template v3](android/README.md#an-04b--gravity-motion-and-confirmed-tactile-acknowledgment).
 Desktop code and real identity/data contracts remain unchanged.
+
+
+### AN-05a — Local GLaD0s-style reminders
+
+Optional generic approximate check-ins from the last confirmed task schedule,
+with explicit Android permission, editable quiet hours, secret lock-screen
+visibility, a bounded local timing grant and no background Auth or task reads.
+[Local reminder semantics and private template v4](android/README.md#an-05a--optional-local-glad0s-style-check-ins).
+Desktop behavior remains unchanged.

@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-local-reminders",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Add opt-in generic historical local check-ins with exact owner/lease projection fences, strict same-boot bounded timing grant, at-most-once WorkManager delivery, Android permission and quiet hours; compile monotonic template v4.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/ReminderController.kt",
+    "android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/ReminderPolicy.kt",
+    "android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/LocalReminderWorker.kt",
+    "android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalActivity.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/ClientReminders.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViewModel.kt",
+    "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalFixtureJourneyTest.kt",
+    "android/taskifyPersonal/build.gradle.kts",
+    "android/scripts/check-personal-template.sh"
+  ]
+}
