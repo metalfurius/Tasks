@@ -10,7 +10,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.doesNotMatch(demoManifest, /android.permission.INTERNET/);
     const sandbox = await read('android/firebaseSandbox/build.gradle.kts');
     assert.match(sandbox, /applicationId = "es.codeoverdose.taskify.emulator"/);
-    assert.match(sandbox, /withBuildType\("release"\)\)\) \{ it.enable = false/);
+    assert.match(sandbox, /withBuildType\("release"\)\) \{ it.enable = false/);
     assert.doesNotMatch(sandbox, /google-services/);
     const backend = await read('android/firebaseSandbox/src/main/java/es/codeoverdose/taskify/emulator/EmulatorBackend.kt');
     assert.match(backend, /PROJECT = "demo-taskify-native"/);
