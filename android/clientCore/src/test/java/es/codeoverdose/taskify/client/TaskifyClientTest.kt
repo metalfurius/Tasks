@@ -95,6 +95,22 @@ class TaskifyClientTest {
         override suspend fun delete(ticket: SessionTicket, id: String) = error("Not used by this fake")
     }
 
+    @Test fun destructiveAndConfirmedCopyCannotCrossRealAndSyntheticProfiles() {
+        val live = ClientProfile.PERSONAL_CONFIGURED.taskCopy()
+        val fixture = ClientProfile.PERSONAL_FIXTURE.taskCopy()
+        val emulator = ClientProfile.EMULATOR.taskCopy()
+        assertEquals(R.string.personal_delete_title, live.deleteTitle)
+        assertEquals(R.string.personal_delete_detail, live.deleteDetail)
+        assertEquals(R.string.personal_tasks_loading, live.loading)
+        assertEquals(R.string.personal_tasks_saving, live.saving)
+        assertEquals(R.string.personal_tasks_confirmed, live.confirmed)
+        assertEquals(R.string.personal_history_error, live.historyError)
+        assertEquals(R.string.fixture_delete_detail, fixture.deleteDetail)
+        assertEquals(R.string.fixture_tasks_confirmed, fixture.confirmed)
+        assertEquals(R.string.delete_detail, emulator.deleteDetail)
+        assertTrue(setOf(live.deleteDetail, fixture.deleteDetail, emulator.deleteDetail).size == 3)
+    }
+
     @Test fun personalProfileColdFactoryWaitsForExplicitGoogleAndNeverAdoptsRawCallback() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {

@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.ZoneId
+import java.util.UUID
 
 data class TaskifyUiState(
     val uid: String? = null, val account: String? = null, val sessionLease: Long? = null, val tasks: List<TaskRecord> = emptyList(),
@@ -26,6 +27,10 @@ class TaskifyViewModel(
     private val existingBackendFactory: ((SessionGate) -> ClientBackend?)? = null,
     private val backendFactory: (SessionGate) -> ClientBackend,
 ) : ViewModel() {
+    // A UID and numeric SDK lease can repeat after process death. A retained VM
+    // preserves this namespace across rotation, but a different VM/cold process
+    // cannot consume an earlier owner's saved editor/delete/ACK composition.
+    internal val saveableSessionNamespace = UUID.randomUUID().toString()
     private val mutableState = MutableStateFlow(TaskifyUiState())
     val state = mutableState.asStateFlow()
     private val gate = SessionGate()

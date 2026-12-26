@@ -518,13 +518,15 @@ in-memory account and task repository in a separate fixture source set. Public C
 actual live composition code alongside this fixture and exercises its shared launcher, model,
 lazy task-access boundary, explicit chooser result, account rejection, cleanup failure/retry,
 task CRUD and Activity recreation without any actual Firebase app, provider chooser, production
-configuration, user account, token, signing key or network request. No fixture or production APK
-is uploaded by this workflow.
+configuration, user account, token, signing key or network request. CI also lists actual Gradle tasks to prove only the expected fixture build variant exists and
+verifies enabling without private metadata fails. No fixture or production APK is uploaded by this workflow.
 
 The real personalRelease variant (applicationId es.codeoverdose.taskify) is **disabled** unless
 a separately authorized private build explicitly supplies both taskifyPersonalEnable=true and
 taskifyPersonalConfigFile as an absolute, canonical regular file outside the entire checkout.
-The maximum 16 KiB JSON file must contain exactly these application-registration facts:
+The configured variant is explicitly rejected inside GitHub Actions or another declared CI environment;
+this slice supports an independently controlled private build only. Malformed JSON errors must not
+quote private values. The maximum 16 KiB JSON file must contain exactly these application-registration facts:
 
 - schemaVersion (integer 1), applicationId, projectId, projectNumber, firebaseApplicationId;
 - webOAuthClientId (existing Web OAuth client matching the project number), apiKey (registered
@@ -552,7 +554,9 @@ FirebaseApp (no default app, FirebaseInitProvider removed) with exact configured
 An existing, already-confirmed process lease may be claimed without choosing a provider. A
 cold SDK-restored Auth user is never trusted; its app-local state and Credential Manager
 state must be cleaned before the explicitly requested chooser. Durable silent session restoration
-is not implemented; a new process requires explicit Google access. No account list, provider
+is not implemented; a new process requires explicit Google access. A fresh ViewModel has a
+unique non-saved composition namespace, so a restarted numeric lease cannot restore earlier
+editor/delete/feedback state; the same retained model still restores on Activity rotation. No account list, provider
 token or email is stored in application preferences or logs.
 
 Reject a Google subject other than the configured existing owner's **before** Firebase Auth
@@ -560,10 +564,14 @@ exchange, then require the exact owner Firebase UID AND subject from Firebase's 
 server-authenticated result and current raw identity before accepting a lease. A post-exchange
 mismatch is cleaned locally and cannot access tasks. The initial correct subject and admin-
 verified existing registration/account are necessary, because Firebase sign-in can otherwise
-create a user. No claim is made that locally decoded JWT fields or metadata prove account
+create a user. In particular, if the previously verified owner's provider link or Firebase account is
+removed after verification, the SDK could create a different UID before the post-exchange gate
+rejects it. No automatic delete or task access follows such a mismatch. No claim is made that locally decoded JWT fields or metadata prove account
 ownership. Provider/SDK cancellation, deadline, stale callback, unknown write, sign-out and
 credential-state cleanup retain their existing process fences; the personal UI exposes truthful
-typed blocked, cancellation and retry states without emulator A/B labels.
+typed blocked, cancellation and retry states without emulator A/B labels. Real task status and
+deletion confirmations explicitly describe the actual server/account, including irreversible deletion;
+fixture and emulator dialogs identify synthetic mutations.
 
 Only the exact accepted owner and local generation/lease can obtain the task transport, whose
 Firestore instance is lazily initialized with **memory-only** cache. The existing Firebase

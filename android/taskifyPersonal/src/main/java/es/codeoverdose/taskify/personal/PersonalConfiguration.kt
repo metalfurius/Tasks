@@ -68,7 +68,7 @@ internal data class PersonalConfiguration private constructor(
             val decoded = Base64.getDecoder().decode(encoded).toString(Charsets.UTF_8)
             require(decoded.length in 1..16_384)
             val value = JSONObject(decoded)
-            require(value.keySet() == fields && value.opt("schemaVersion") == 1) { "Invalid private configuration schema" }
+            require(value.keys().asSequence().toSet() == fields && value.opt("schemaVersion") == 1) { "Invalid private configuration schema" }
             fun field(key: String): String = (value.opt(key) as? String)?.takeIf { it.isNotBlank() && it.none(Char::isISOControl) }
                 ?: error("Invalid private configuration field")
             val project = field("projectId")

@@ -138,4 +138,16 @@
     <string name="personal_auth_error">No se pudo confirmar la cuenta de Google. Vuelve a intentarlo.</string>
     <string name="personal_connection_error">No se pudo establecer una conexión verificada. La web sigue disponible.</string>
     <string name="personal_retry_cleanup">Reintentar limpieza de sesión</string>
+    <string name="personal_tasks_loading">Cargando tus tareas…</string>
+    <string name="personal_tasks_saving">Confirmando los cambios en el servidor…</string>
+    <string name="personal_tasks_confirmed">Cambios confirmados por el servidor.</string>
+    <string name="personal_delete_title">¿Eliminar esta tarea?</string>
+    <string name="personal_delete_detail">Se eliminará de tu cuenta de Taskify. Esta acción no se puede deshacer.</string>
+    <string name="personal_history_error">Historial no disponible o superior al límite de 500 registros. Actualiza para reintentar.</string>
+    <string name="fixture_tasks_loading">Cargando tareas sintéticas…</string>
+    <string name="fixture_tasks_saving">Confirmando cambios de la prueba local…</string>
+    <string name="fixture_tasks_confirmed">Cambios confirmados en la prueba local.</string>
+    <string name="fixture_delete_title">¿Eliminar esta tarea sintética?</string>
+    <string name="fixture_delete_detail">Se eliminará solo de esta prueba local. No afecta a ninguna tarea real.</string>
+    <string name="fixture_history_error">Historial de prueba no disponible. Actualiza para reintentar.</string>
 </resources>

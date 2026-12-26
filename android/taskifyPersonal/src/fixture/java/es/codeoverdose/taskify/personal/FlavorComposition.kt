@@ -152,7 +152,7 @@ private class FixtureRepository(private val owner: String) : ClientTaskRepositor
     override suspend fun reorder(ticket: SessionTicket, plan: PendingOrderPlan) {
         owner(ticket); plan.expected.verify(rows)
         rows = TaskOperations.owned(rows.map { row -> plan.updates[row.id]?.let { row.copy(order = it.toDouble()) } ?: row }, owner)
-        update("Tasks reordered", "Orden sintético")
+        watchers.toList().forEach { it(rows, null, false) }
     }
     override suspend fun delete(ticket: SessionTicket, id: String) {
         owner(ticket)

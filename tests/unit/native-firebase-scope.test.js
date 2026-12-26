@@ -109,6 +109,9 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(personal, /applicationIdSuffix = ".personalfixture"/);
     assert.match(personal, /check\(enablePersonal == \(suppliedPath != null\)\)/);
     assert.match(personal, /file.isAbsolute && file.isFile/);
+    assert.match(personal, /providers.environmentVariable\("GITHUB_ACTIONS"\).orNull != "true"/);
+    assert.match(personal, /providers.environmentVariable\("CI"\).orNull.isNullOrBlank\(\)/);
+    assert.match(personal, /catch \(_: Exception\) \{ null \} \?: error\("Invalid personal configuration"\)/);
     assert.match(personal, /!canonical.toPath\(\).startsWith\(rootProject.rootDir.parentFile.canonicalFile.toPath\(\)\)/);
     assert.match(personal, /!enablePersonal \|\| it.buildType != "release"/);
     assert.match(personal, /withFlavor\("connection" to "fixture"\)\)[\s\S]*?if \(it.buildType != "debug"\) it.enable = false/);
@@ -131,7 +134,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(personalConfig, /signatures\).single\(\)/);
     assert.match(personalConfig, /installed.packageName == expectedPackage/);
     assert.match(personalConfig, /installed.signingSha256.lowercase\(Locale.ROOT\) == signingSha256/);
-    assert.match(personalConfig, /value.keySet\(\) == fields/);
+    assert.match(personalConfig, /value.keys\(\).asSequence\(\).toSet\(\) == fields/);
     const runtime = await read('android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalRuntime.kt');
     assert.match(runtime, /config.mode == PersonalMode.LIVE && context.packageName == PERSONAL_PACKAGE/);
     assert.match(runtime, /override fun existing\(gate: SessionGate\): ClientBackend\? = clients\?\.backend\(gate\)/);
@@ -152,6 +155,14 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(guarded, /ticket.uid == owner && gate.accepts\(ticket, identity\)/);
     assert.ok(guarded.indexOf('gate.accepts(ticket, identity)') < guarded.indexOf('return delegate'));
     assert.match(coreVm, /if \(backend == null && profile.personal\)/);
+    assert.match(coreVm, /saveableSessionNamespace = UUID.randomUUID\(\).toString\(\)/);
+    assert.match(screen, /key\(model.saveableSessionNamespace, state.uid, state.sessionLease\)/);
+    assert.match(screen, /stringResource\(taskCopy.deleteDetail\)/);
+    assert.match(screen, /stringResource\(taskCopy.confirmed\)/);
+    assert.match(screen, /stringResource\(taskCopy.historyError\)/);
+    const taskCopy = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/ClientTaskCopy.kt');
+    assert.match(taskCopy, /ClientProfile.PERSONAL_CONFIGURED -> ClientTaskCopy\([\s\S]*?R.string.personal_delete_title, R.string.personal_delete_detail/);
+    assert.match(taskCopy, /ClientProfile.PERSONAL_FIXTURE -> ClientTaskCopy\([\s\S]*?R.string.fixture_delete_title, R.string.fixture_delete_detail/);
     assert.match(coreVm, /account != PERSONAL_GOOGLE_KEY \|\| !before.authStatus.canChoose/);
     assert.match(identitySession, /proof.subject != ownerPolicy.googleSubject/);
     assert.ok(identitySession.indexOf('proof.subject != ownerPolicy.googleSubject') < identitySession.indexOf('firebase.signIn(proof)'));
@@ -246,5 +257,6 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.doesNotMatch(workflow, /android\/taskify\/build\/outputs\/apk/);
     assert.match(workflow, /:taskifyPersonal:testFixtureDebugUnitTest/);
     assert.match(workflow, /:taskifyPersonal:connectedFixtureDebugAndroidTest/);
-    assert.doesNotMatch(workflow, /:taskifyPersonal:assemblePersonalRelease|taskifyPersonalEnable|android\/taskifyPersonal\/build\/outputs\/apk/);
+    assert.doesNotMatch(workflow, /:taskifyPersonal:assemblePersonalRelease|taskifyPersonalConfigFile|android\/taskifyPersonal\/build\/outputs\/apk/);
+    assert.match(workflow, /:taskifyPersonal:tasks -PtaskifyPersonalEnable=true/);
 });

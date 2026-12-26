@@ -294,6 +294,20 @@ jobs:
           "$pinned/bin/sdkmanager" --version
       - name: Install fixed Android SDK packages
         run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
+      - name: Verify the unregistered release variant is actually unavailable
+        working-directory: android
+        shell: bash
+        run: |
+          set -euo pipefail
+          gradle --no-daemon :taskifyPersonal:tasks --all > "$RUNNER_TEMP/taskify-variant-list.txt"
+          grep -qE '^assembleFixtureDebug([[:space:]]|$)' "$RUNNER_TEMP/taskify-variant-list.txt"
+          if grep -qE '^(assemble|bundle|install|package)(Personal(Release|Debug)|FixtureRelease)([[:space:]]|$)' "$RUNNER_TEMP/taskify-variant-list.txt"; then
+            echo "Unexpected configured or release variant"; exit 1
+          fi
+          if gradle --no-daemon :taskifyPersonal:tasks -PtaskifyPersonalEnable=true > "$RUNNER_TEMP/taskify-disabled-build.txt" 2>&1; then
+            echo "Unexpected enabled personal build without private metadata"; exit 1
+          fi
+          grep -Fq 'Personal release requires explicit enable and external private configuration' "$RUNNER_TEMP/taskify-disabled-build.txt"
       - name: Build common client and unconfigured candidate, JVM contracts and lint
         working-directory: android
         run: gradle --no-daemon --stacktrace --info :clientCore:testDebugUnitTest :clientCore:lintDebug :firebaseClient:lintDebug :taskify:lintDebug :taskify:assembleDebug :taskify:assembleDebugAndroidTest :googleIdentity:testDebugUnitTest :googleIdentity:lintDebug :googleIdentity:assembleDebug :googleIdentity:assembleDebugAndroidTest :taskifyPersonal:testFixtureDebugUnitTest :taskifyPersonal:lintFixtureDebug :taskifyPersonal:assembleFixtureDebug :taskifyPersonal:assembleFixtureDebugAndroidTest

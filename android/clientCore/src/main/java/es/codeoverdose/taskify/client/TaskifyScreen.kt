@@ -58,7 +58,7 @@ fun TaskifyApp(model: TaskifyViewModel, onThemeMode: (Boolean) -> Unit = {}) {
     SideEffect { onThemeMode(theme.dark) }
     MaterialTheme(colorScheme = scheme) {
         val state by model.state.collectAsStateWithLifecycle()
-        key(state.uid, state.sessionLease) {
+        key(model.saveableSessionNamespace, state.uid, state.sessionLease) {
             TaskifyTasks(state, model, theme) { selection ->
                 themeId = selection.id
                 TaskThemePreferences.write(context, selection)
@@ -99,6 +99,7 @@ private fun TaskGlyph(glyph: Glyph, color: Color = MaterialTheme.colorScheme.onS
 @Composable
 private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: TaskTheme, onTheme: (TaskTheme) -> Unit) {
     val profile = model.profile
+    val taskCopy = profile.taskCopy()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -179,8 +180,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     val selectedDelete = state.tasks.singleOrNull { it.id == deleteId }
     if (selectedDelete != null) AlertDialog(
         onDismissRequest = { if (!state.saving) deleteId = null },
-        title = { Text(stringResource(R.string.delete_title)) },
-        text = { Text(stringResource(R.string.delete_detail)) },
+        title = { Text(stringResource(taskCopy.deleteTitle)) },
+        text = { Text(stringResource(taskCopy.deleteDetail)) },
         confirmButton = {
             TextButton(enabled = enabled, onClick = { model.delete(selectedDelete.id) }, modifier = Modifier.testTag("confirm-delete")) {
                 Text(stringResource(R.string.delete))
@@ -376,12 +377,12 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                     }
                     if (state.loading || state.saving) {
                         LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text(stringResource(if (state.saving) R.string.saving else R.string.loading), Modifier.testTag("busy").semantics { liveRegion = LiveRegionMode.Polite },
+                        Text(stringResource(if (state.saving) taskCopy.saving else taskCopy.loading), Modifier.testTag("busy").semantics { liveRegion = LiveRegionMode.Polite },
                             style = MaterialTheme.typography.bodySmall)
                     }
                     if (state.tasksStale) Text(stringResource(R.string.tasks_stale), Modifier.testTag("tasks-stale").semantics { liveRegion = LiveRegionMode.Polite },
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (state.confirmed && state.feedback == null && !state.saving && !state.tasksStale) Text(stringResource(R.string.confirmed), Modifier.testTag("confirmed"), style = MaterialTheme.typography.labelSmall)
+                    if (state.confirmed && state.feedback == null && !state.saving && !state.tasksStale) Text(stringResource(taskCopy.confirmed), Modifier.testTag("confirmed"), style = MaterialTheme.typography.labelSmall)
                 }
             }
             if (state.uid != null) {
@@ -429,7 +430,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         }
                         if (state.historyStale) Text(stringResource(R.string.history_stale), Modifier.testTag("history-stale").semantics { liveRegion = LiveRegionMode.Polite },
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (state.historyError) Text(stringResource(R.string.history_error), Modifier.testTag("history-error").semantics { liveRegion = LiveRegionMode.Polite },
+                        if (state.historyError) Text(stringResource(taskCopy.historyError), Modifier.testTag("history-error").semantics { liveRegion = LiveRegionMode.Polite },
                             color = MaterialTheme.colorScheme.error)
                     }
                     val shownHistory = TaskifyViews.history(state.history, state.uid, TaskifyViews.cutoff(), search)

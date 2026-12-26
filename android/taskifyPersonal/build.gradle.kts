@@ -13,6 +13,10 @@ plugins {
 val enablePersonal = providers.gradleProperty("taskifyPersonalEnable").orNull == "true"
 val suppliedPath = providers.gradleProperty("taskifyPersonalConfigFile").orNull
 check(enablePersonal == (suppliedPath != null)) { "Personal release requires explicit enable and external private configuration" }
+check(!enablePersonal || (providers.environmentVariable("GITHUB_ACTIONS").orNull != "true" &&
+    providers.environmentVariable("CI").orNull.isNullOrBlank())) {
+    "Private personal configuration is unavailable in CI"
+}
 val personalJson = if (enablePersonal) {
     val file = File(checkNotNull(suppliedPath))
     require(file.isAbsolute && file.isFile && file.length() in 1L..16_384L) { "Invalid external personal configuration" }
@@ -20,7 +24,9 @@ val personalJson = if (enablePersonal) {
     require(!canonical.toPath().startsWith(rootProject.rootDir.parentFile.canonicalFile.toPath())) {
         "Personal configuration must be outside the repository"
     }
-    val values = JsonSlurper().parseText(canonical.readText()) as? Map<*, *> ?: error("Invalid personal configuration")
+    // Malformed parser diagnostics may quote the private JSON. Never propagate them.
+    val values = try { JsonSlurper().parseText(canonical.readText()) as? Map<*, *> }
+        catch (_: Exception) { null } ?: error("Invalid personal configuration")
     val fields = setOf("schemaVersion", "applicationId", "projectId", "projectNumber", "firebaseApplicationId",
         "webOAuthClientId", "apiKey", "ownerFirebaseUid", "ownerGoogleSubject", "signingSha256")
     require(values.keys == fields && values["schemaVersion"] == 1) { "Invalid personal configuration schema" }
