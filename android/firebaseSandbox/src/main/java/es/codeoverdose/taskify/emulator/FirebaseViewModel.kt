@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 data class FirebaseUiState(
     val uid: String? = null, val account: String? = null, val tasks: List<TaskRecord> = emptyList(),
     val loaded: Boolean = false, val loading: Boolean = false, val saving: Boolean = false,
-    val error: Int? = null, val confirmed: Boolean = false,
+    val error: Int? = null, val confirmed: Boolean = false, val tasksStale: Boolean = false,
     val formReset: Long = 0, val deleteReset: Long = 0,
     val history: List<HistoryRecord> = emptyList(), val historyLoaded: Boolean = false,
     val historyLoading: Boolean = false, val historyError: Boolean = false, val historyStale: Boolean = false,
@@ -157,21 +157,23 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
         operationEpoch += 1
         val watching = subscriptionEpoch
         val loading = operationEpoch
-        mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = true, error = null, confirmed = false)
+        mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = true, error = null, confirmed = false, tasksStale = false)
         loadingJob = viewModelScope.launch {
             try {
                 val tasks = repository.list(ticket)
                 if (gate.accepts(ticket, clients.auth.currentUser?.uid) && loading == operationEpoch) {
                     val savedAfterDeadline = repository.recover(ticket)
-                    mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, error = null, confirmed = savedAfterDeadline)
+                    mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, error = null, confirmed = savedAfterDeadline, tasksStale = false)
                     if (savedAfterDeadline) recovery?.takeIf { it.first == ticket }?.second?.invoke()
                     recovery = null
-                    listener = repository.watch(ticket) { tasks, error ->
+                    listener = repository.watch(ticket) { tasks, error, stale ->
                         if (!gate.accepts(ticket, clients.auth.currentUser?.uid) || watching != subscriptionEpoch || mutableState.value.saving) return@watch
-                        mutableState.value = if (error != null || tasks == null) {
-                            mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, error = R.string.load_error, confirmed = false)
+                        mutableState.value = if (stale) {
+                            mutableState.value.copy(tasksStale = true)
+                        } else if (error != null || tasks == null) {
+                            mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, error = R.string.load_error, confirmed = false, tasksStale = false)
                         } else {
-                            mutableState.value.copy(tasks = tasks, loaded = true, loading = false, error = null)
+                            mutableState.value.copy(tasks = tasks, loaded = true, loading = false, error = null, tasksStale = false)
                         }
                     }
                 }
@@ -212,7 +214,7 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
         val clients = backend ?: return
         val repository = adapter ?: return
         val before = mutableState.value
-        if (!before.loaded || before.loading || before.saving || !gate.accepts(ticket, clients.auth.currentUser?.uid)) return
+        if (!before.loaded || before.loading || before.saving || before.tasksStale || !gate.accepts(ticket, clients.auth.currentUser?.uid)) return
         clearHistory()
         loadingJob?.cancel()
         operationEpoch += 1
@@ -224,7 +226,7 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
                 val tasks = repository.list(ticket)
                 if (gate.accepts(ticket, clients.auth.currentUser?.uid) && operationId == operationEpoch) {
                     repository.recover(ticket)
-                    mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, saving = false, error = null, confirmed = true)
+                    mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, saving = false, error = null, confirmed = true, tasksStale = false)
                     onSaved()
                 }
             } catch (cancelled: CancellationException) {
@@ -236,7 +238,7 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
                     subscriptionEpoch += 1
                     listener?.remove()
                     listener = null
-                    mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, saving = false, error = R.string.save_error, confirmed = false)
+                    mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, saving = false, error = R.string.save_error, confirmed = false, tasksStale = false)
                 }
             }
         }

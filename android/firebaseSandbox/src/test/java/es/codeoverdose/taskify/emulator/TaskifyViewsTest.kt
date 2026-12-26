@@ -34,6 +34,16 @@ class TaskifyViewsTest {
         assertEquals(listOf("later", "boundary"), TaskifyViews.history(records, "a", TaskInstant(10, 500), " hístoria ").map { it.id })
         assertEquals(listOf("other", "later", "boundary"), TaskifyViews.history(records, "a", TaskInstant(10, 500), "").map { it.id })
     }
+    @Test fun readOnlyHistoryLimitFailsClosedRatherThanSilentlyTruncating() {
+        val records = (1..MAX_HISTORY_ITEMS).map {
+            HistoryRecord("item-$it", "a", "Task created", "Actividad $it", TaskInstant(it.toLong(), 0))
+        }
+        assertEquals(MAX_HISTORY_ITEMS, TaskifyViews.history(records, "a", TaskInstant(0, 0), "").size)
+        assertThrows(IllegalArgumentException::class.java) {
+            TaskifyViews.history(records + HistoryRecord("excess", "a", "Task edited", "Excess", TaskInstant(999, 0)),
+                "a", TaskInstant(0, 0), "")
+        }
+    }
     @Test fun calendarWindowMatchesLocalCalendarAcrossDaylightSavingChange() {
         val zone = ZoneId.of("Europe/Madrid")
         val current = Instant.parse("2026-04-15T10:15:00Z")

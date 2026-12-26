@@ -30,6 +30,7 @@ object TaskifyViews {
         return TaskInstant(value.epochSecond, value.nano)
     }
     fun history(records: List<HistoryRecord>, owner: String, cutoff: TaskInstant, search: String): List<HistoryRecord> {
+        require(records.size <= MAX_HISTORY_ITEMS) { "Test history exceeds supported limit" }
         val normalized = term(search)
         return records.filter {
             it.userId == owner && matches(it.taskText, normalized) &&

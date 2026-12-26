@@ -151,7 +151,10 @@ scrolls into view. No dependency, endpoint, permission, production login or desk
   inclusive by exact timestamp, newest first with deterministic ID tie-break. The full test window
   is bounded at 500 records; over-limit results are an explicit error, never a silently clipped list.
   A fresh server read on entering or refreshing precedes the history watch; only confirmed server
-  snapshots replace the view. Cached snapshots indicate that the last confirmed read may be stale.
+  snapshots replace the view. Task and history reads reject server responses with local pending
+  overlays as well as cache responses. Cache or pending metadata leaves only the last confirmed
+  records visible, explicitly labeled stale; definitive empty/missing-match messages are suppressed,
+  and task writes are disabled until a current confirmed snapshot returns.
   Switching tabs/accounts cancels the query/listener and invalidates stale callbacks. No automatic
   retention cleanup or historical deletion is performed; the desktop's later load-more implementation
   may read outside its initial 30-day window, and that bug is not reproduced. Production composite

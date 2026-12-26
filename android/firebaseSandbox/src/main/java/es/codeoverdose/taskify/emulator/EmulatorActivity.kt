@@ -93,7 +93,7 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
     }
     // Do not accept fresh input while the current composition still owes a save acknowledgement.
     val acknowledged = consumedFormReset == state.formReset && consumedDeleteReset == state.deleteReset
-    val enabled = state.loaded && !state.loading && !state.saving && acknowledged
+    val enabled = state.loaded && !state.loading && !state.saving && !state.tasksStale && acknowledged
     val selectedDelete = state.tasks.singleOrNull { it.id == deleteId }
     if (selectedDelete != null) AlertDialog(
         onDismissRequest = { if (!state.saving) deleteId = null },
@@ -161,7 +161,9 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
                 Text(stringResource(if (state.saving) R.string.saving else R.string.loading), Modifier.testTag("busy")
                     .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
             }
-            if (state.confirmed && !state.saving) Text(stringResource(R.string.confirmed), Modifier.testTag("confirmed"))
+            if (state.tasksStale) Text(stringResource(R.string.tasks_stale), Modifier.testTag("tasks-stale")
+                .semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (state.confirmed && !state.saving && !state.tasksStale) Text(stringResource(R.string.confirmed), Modifier.testTag("confirmed"))
         }
         if (state.uid != null) {
             item {
@@ -228,7 +230,7 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
                 }
                 val shownHistory = TaskifyViews.history(state.history, state.uid, TaskifyViews.cutoff(), search)
                 if (state.historyLoaded && !state.historyError) {
-                    if (shownHistory.isEmpty()) item {
+                    if (shownHistory.isEmpty() && !state.historyStale) item {
                         EmptyView(if (search.isBlank()) R.string.history_empty else R.string.no_matches, "history-empty")
                     }
                     items(shownHistory, key = { "history-" + it.id }) { row ->
@@ -248,10 +250,10 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
             } else {
             val shown = TaskifyViews.tasks(state.tasks, state.uid, tab == "completed", search)
             if (state.loaded) item {
-                Text(pluralStringResource(R.plurals.result_count, shown.size, shown.size), Modifier.testTag("result-count").semantics { heading() },
+                Text(pluralStringResource(if (state.tasksStale) R.plurals.stale_result_count else R.plurals.result_count, shown.size, shown.size), Modifier.testTag("result-count").semantics { heading() },
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             }
-            if (state.loaded && !state.loading && shown.isEmpty()) item {
+            if (state.loaded && !state.loading && !state.tasksStale && shown.isEmpty()) item {
                 EmptyView(if (search.isBlank()) R.string.empty else R.string.no_matches, "empty")
             }
             items(shown, key = { it.id }) { task ->

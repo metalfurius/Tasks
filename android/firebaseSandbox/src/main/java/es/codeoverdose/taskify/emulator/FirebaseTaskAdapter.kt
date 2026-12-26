@@ -72,16 +72,18 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         writes.ensureSettled(ticket.uid)
         val result = query(ticket).get(Source.SERVER).confirmed()
         checkSession(ticket)
+        check(!result.metadata.isFromCache && !result.metadata.hasPendingWrites()) { "Unconfirmed task snapshot" }
         return project(result.documents, ticket)
     }
-    fun watch(ticket: SessionTicket, changed: (List<TaskRecord>?, Exception?) -> Unit): ListenerRegistration {
+    fun watch(ticket: SessionTicket, changed: (List<TaskRecord>?, Exception?, Boolean) -> Unit): ListenerRegistration {
         checkSession(ticket)
         return query(ticket).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
             if (!gate.accepts(ticket, auth.currentUser?.uid)) return@addSnapshotListener
-            if (error != null) {
-                changed(null, error)
-            } else if (snapshot != null && !snapshot.metadata.isFromCache && !snapshot.metadata.hasPendingWrites()) {
-                try { changed(project(snapshot.documents, ticket), null) } catch (invalid: Exception) { changed(null, invalid) }
+            if (error != null) changed(null, error, false)
+            else if (snapshot != null) {
+                if (snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites()) changed(null, null, true)
+                else try { changed(project(snapshot.documents, ticket), null, false) }
+                catch (invalid: Exception) { changed(null, invalid, false) }
             }
         }
     }
@@ -106,6 +108,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         writes.ensureSettled(ticket.uid)
         val result = historyQuery(ticket, cutoff).get(Source.SERVER).confirmed()
         checkSession(ticket)
+        check(!result.metadata.isFromCache && !result.metadata.hasPendingWrites()) { "Unconfirmed history snapshot" }
         return projectHistory(result.documents, ticket, cutoff)
     }
     fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit): ListenerRegistration {
@@ -113,8 +116,8 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         return historyQuery(ticket, cutoff).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
             if (!gate.accepts(ticket, auth.currentUser?.uid)) return@addSnapshotListener
             if (error != null) changed(null, error, false)
-            else if (snapshot != null && !snapshot.metadata.hasPendingWrites()) {
-                if (snapshot.metadata.isFromCache) changed(null, null, true)
+            else if (snapshot != null) {
+                if (snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites()) changed(null, null, true)
                 else try { changed(projectHistory(snapshot.documents, ticket, cutoff), null, false) }
                 catch (invalid: Exception) { changed(null, invalid, false) }
             }

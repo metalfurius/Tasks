@@ -51,4 +51,6 @@
     <string name="action_cleared">Tareas pendientes eliminadas</string>
     <string name="edit_label">Editar tarea</string>
     <string name="history_stale">Última lectura confirmada; esperando conexión al servidor.</string>
+    <string name="tasks_stale">Última lista confirmada. Esperando conexión; no se pueden guardar cambios.</string>
+    <plurals name="stale_result_count"><item quantity="one">%1$d tarea en la última lectura</item><item quantity="other">%1$d tareas en la última lectura</item></plurals>
 </resources>

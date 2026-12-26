@@ -25,6 +25,12 @@ class FirebaseJourneyTest {
     private fun waitFor(matcher: SemanticsMatcher) = compose.waitUntil(20000) {
         compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
     }
+    private fun waitVisible(tag: String) = compose.waitUntil(20000) {
+        try {
+            scroll(hasTestTag(tag))
+            compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+        } catch (_: AssertionError) { false }
+    }
     private fun waitHistoryReady() = compose.waitUntil(20000) {
         try {
             scroll(hasTestTag("history-retry"))
@@ -165,7 +171,7 @@ class FirebaseJourneyTest {
             capture("firebase-native-entry.png")
         }
     }
-    @Test fun searchAndThirtyDayHistoryAreOwnerScopedAndVisibleBeyondFive() = runBlocking {
+    @Test fun searchAndThirtyDayHistoryAreOwnerScopedAndVisibleBeyondFive(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
         clients.auth.signOut()
         ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
@@ -238,6 +244,7 @@ class FirebaseJourneyTest {
             val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
             File(evidence, "firebase-native-history.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
+            type("search", "hístoria") // deliberately leave a nonempty query when changing accounts
             click("sign-out")
             waitFor(hasTestTag("signed-out"))
             compose.onAllNodesWithText("Hístoria 🐙 <script>literal</script>").assertCountEquals(0)
@@ -256,22 +263,45 @@ class FirebaseJourneyTest {
         }
     }
 
-    @Test fun historyServerErrorIsNotAnEmptySuccessfulSearch() = runBlocking {
+    @Test fun historyServerErrorIsNotAnEmptySuccessfulSearch(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
         clients.auth.signOut()
         clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
         try {
             ActivityScenario.launch(EmulatorActivity::class.java).use {
                 ready()
+                type("search", "no existe esta tarea")
+                waitVisible("empty")
+                clients.db.disableNetwork().confirmed()
+                waitVisible("tasks-stale")
+                scroll(hasTestTag("result-count"))
+                compose.onNodeWithTag("result-count").assertTextEquals("0 tareas en la última lectura")
+                compose.onNodeWithTag("empty").assertDoesNotExist()
+                scroll(hasTestTag("save"))
+                compose.onNodeWithTag("save").assertIsNotEnabled()
+                clients.db.enableNetwork().confirmed()
+                ready()
+                waitVisible("empty")
+                click("clear-search")
+
                 clients.db.disableNetwork().confirmed()
                 click("history")
-                waitFor(hasTestTag("history-error"))
+                waitVisible("history-error")
                 compose.onNodeWithTag("history-empty").assertDoesNotExist()
                 clients.db.enableNetwork().confirmed()
                 click("history-retry")
                 waitHistoryReady()
-                scroll(hasTestTag("history-view-history-a-7"))
-                compose.onNodeWithTag("history-view-history-a-7").assertIsDisplayed()
+                waitVisible("history-view-history-a-7")
+
+                // A previously confirmed history must visibly become stale on a later disconnect.
+                clients.db.disableNetwork().confirmed()
+                waitVisible("history-stale")
+                type("search", "no existe esta actividad")
+                scroll(hasTestTag("history-retry"))
+                compose.onNodeWithTag("history-stale").assertIsDisplayed()
+                compose.onNodeWithTag("history-empty").assertDoesNotExist()
+                clients.db.enableNetwork().confirmed()
+                waitVisible("history-empty")
             }
         } finally {
             clients.db.enableNetwork().confirmed()
@@ -279,7 +309,7 @@ class FirebaseJourneyTest {
         }
     }
 
-    @Test fun sdkRulesRejectForeignOwnersAndFieldScopedEditsPreserveTimestampAndExtensions() = runBlocking {
+    @Test fun sdkRulesRejectForeignOwnersAndFieldScopedEditsPreserveTimestampAndExtensions(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
         clients.auth.signOut()
         clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
@@ -323,7 +353,7 @@ class FirebaseJourneyTest {
             } catch (_: IllegalStateException) { /* fenced before query */ }
         } finally { clients.auth.signOut() }
     }
-    @Test fun unavailableServerIsNotShownAsAnEmptySuccessfulList() = runBlocking {
+    @Test fun unavailableServerIsNotShownAsAnEmptySuccessfulList(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
         clients.auth.signOut()
         clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
@@ -344,14 +374,14 @@ class FirebaseJourneyTest {
         }
     }
     // The SDK token implementation requires Android's real main Looper.
-    @Test fun sdkCancellationIsAnOperationFailureNotLifecycleCancellation() = runBlocking {
+    @Test fun sdkCancellationIsAnOperationFailureNotLifecycleCancellation(): Unit = runBlocking {
         val token = CancellationTokenSource()
         val source = TaskCompletionSource<String>(token.token)
         token.cancel()
         try { source.task.confirmed(1000); fail("Expected SDK cancellation") }
         catch (_: SdkTaskCancelledException) { }
     }
-    @Test fun pendingWriteIsSharedAcrossReplacementAdaptersWithinTheProcess() = runBlocking {
+    @Test fun pendingWriteIsSharedAcrossReplacementAdaptersWithinTheProcess(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
         clients.auth.signOut()
         clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
