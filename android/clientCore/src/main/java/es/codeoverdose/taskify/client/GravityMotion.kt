@@ -8,7 +8,9 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.runtime.Composable
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -22,8 +24,14 @@ internal object GravityMotion {
     const val ACCENT_MS = 180
 
     @Composable
-    fun selection(target: Color, label: String): State<Color> =
-        animateColorAsState(target, tween(SELECT_MS, easing = FastOutSlowInEasing), label = label)
+    fun selection(target: Color, label: String): State<Color> {
+        val palette = MaterialTheme.colorScheme
+        // Never interpolate the previous theme's background under the new
+        // foreground: cross-palette frames could make labels unreadable.
+        return key(palette.primary, palette.primaryContainer, palette.surface, palette.background, palette.outline) {
+            animateColorAsState(target, tween(SELECT_MS, easing = FastOutSlowInEasing), label = label)
+        }
+    }
 
     // Apply only to the inner glyph/label, never the interactive bounds.
     @Composable

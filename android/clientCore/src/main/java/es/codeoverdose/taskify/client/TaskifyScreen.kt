@@ -68,15 +68,37 @@ import java.time.format.DateTimeFormatter
 fun TaskifyApp(model: TaskifyViewModel, onThemeMode: (Boolean) -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     var themeId by rememberSaveable { mutableStateOf(TaskThemePreferences.read(context).id) }
-    var touchFeedback by rememberSaveable { mutableStateOf(TaskThemePreferences.touchFeedback(context)) }
+    // The durable per-device opt-out is authoritative, not a restored Compose
+    // boolean from an earlier window. Refresh from it on resume and changes.
+    var touchFeedback by remember(context) { mutableStateOf(TaskThemePreferences.touchFeedback(context)) }
+    val touchRevision = remember(context) { mutableLongStateOf(0L) }
+    val appLifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(context, appLifecycle) {
+        val unsubscribe = runCatching {
+            TaskThemePreferences.observeTouchFeedback(context) { allowed ->
+                touchFeedback = allowed
+                // Even an off→on pair before a frame invalidates an earlier arm.
+                touchRevision.longValue++
+            }
+        }.getOrElse { touchFeedback = false; touchRevision.longValue++; {} }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val allowed = TaskThemePreferences.touchFeedback(context)
+                if (allowed != touchFeedback) { touchFeedback = allowed; touchRevision.longValue++ }
+            }
+        }
+        appLifecycle.addObserver(observer)
+        onDispose { appLifecycle.removeObserver(observer); unsubscribe() }
+    }
     val theme = TaskTheme.fromId(themeId)
     val scheme = remember(theme) { theme.colorScheme() }
     SideEffect { onThemeMode(theme.dark) }
     MaterialTheme(colorScheme = scheme) {
         val state by model.state.collectAsStateWithLifecycle()
         key(model.saveableSessionNamespace, state.uid, state.sessionLease) {
-            TaskifyTasks(state, model, theme, touchFeedback,
+            TaskifyTasks(state, model, theme, touchFeedback, touchRevision,
                 onTouchFeedback = { allowed ->
+                    touchRevision.longValue++
                     touchFeedback = allowed
                     TaskThemePreferences.writeTouchFeedback(context, allowed)
                 },
@@ -112,10 +134,12 @@ private fun TaskGlyph(glyph: Glyph, color: Color = MaterialTheme.colorScheme.onS
     }
 }
 
+private data class ArmedFeedback(val marker: FeedbackMarker, val preferenceRevision: Long)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: TaskTheme,
-    touchFeedback: Boolean, onTouchFeedback: (Boolean) -> Unit, onTheme: (TaskTheme) -> Unit) {
+    touchFeedback: Boolean, touchRevision: LongState, onTouchFeedback: (Boolean) -> Unit, onTheme: (TaskTheme) -> Unit) {
     val profile = model.profile
     val taskCopy = profile.taskCopy()
     val listState = rememberLazyListState()
@@ -123,10 +147,12 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val haptic = LocalHapticFeedback.current
+    val preferenceContext = LocalContext.current.applicationContext
+    fun touchAllowed() = touchFeedback && TaskThemePreferences.touchFeedback(preferenceContext)
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     // Only a deliberate operation accepted in this foreground composition can arm
     // a tactile receipt. Never save the arm across rotation/process/account changes.
-    var hapticArm by remember { mutableStateOf<FeedbackMarker?>(null) }
+    var hapticArm by remember { mutableStateOf<ArmedFeedback?>(null) }
     DisposableEffect(lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) hapticArm = null
@@ -136,12 +162,14 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     }
     fun performTaskAction(action: () -> Unit) {
         hapticArm = null
-        val before = if (touchFeedback && lifecycle.currentState == Lifecycle.State.RESUMED)
-            runCatching { model.feedbackMarker() }.getOrNull() else null
+        val preferenceRevision = touchRevision.longValue
+        val canArm = touchAllowed() && lifecycle.currentState == Lifecycle.State.RESUMED
+        val before = if (canArm) runCatching { model.feedbackMarker() }.getOrNull() else null
         action()
-        if (touchFeedback && lifecycle.currentState == Lifecycle.State.RESUMED) {
+        if (canArm && touchAllowed() && lifecycle.currentState == Lifecycle.State.RESUMED &&
+            touchRevision.longValue == preferenceRevision) {
             val after = runCatching { model.feedbackMarker() }.getOrNull()
-            if (after != null && after != before) hapticArm = after
+            if (after != null && after != before) hapticArm = ArmedFeedback(after, preferenceRevision)
         }
     }
     fun dismissIme() { focus.clearFocus(); keyboard?.hide() }
@@ -396,9 +424,9 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         consumedFeedback = displayedFeedback.operationId
                         val armed = hapticArm
                         hapticArm = null
-                        if (touchFeedback && lifecycle.currentState == Lifecycle.State.RESUMED &&
-                            armed == FeedbackMarker(displayedFeedback.lease, displayedFeedback.operationId) &&
-                            runCatching { model.currentFeedback(displayedFeedback) }.getOrDefault(false)) {
+                        if (touchAllowed() && lifecycle.currentState == Lifecycle.State.RESUMED &&
+                            armed != null && armed.preferenceRevision == touchRevision.longValue &&
+                            runCatching { model.currentFeedback(displayedFeedback, armed.marker) }.getOrDefault(false)) {
                             // Standard action feedback follows Android's touch setting.
                             // A missing motor or platform error is not a task error.
                             runCatching { haptic.performHapticFeedback(HapticFeedbackType.Confirm) }

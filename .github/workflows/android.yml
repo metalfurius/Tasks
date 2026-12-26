@@ -354,9 +354,7 @@ jobs:
             gradle -p android --no-daemon :taskifyPersonal:connectedFixtureDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
             mkdir -p android/taskifyPersonal/build/evidence
             adb pull /sdcard/Android/data/es.codeoverdose.taskify.personalfixture/files/evidence/ android/taskifyPersonal/build/evidence/
-            for proof in gravity-motion-contract.json gravity-haptics-contract.json gravity-motion-selection-before.png gravity-motion-selection-intermediate.png gravity-motion-selection-settled.png gravity-motion-selection-zero-scale.png gravity-motion-pressed.png; do
-              test -s "android/taskifyPersonal/build/evidence/evidence/$proof"
-            done
+            for proof in gravity-motion-contract.json gravity-haptics-contract.json gravity-motion-selection-before.png gravity-motion-selection-intermediate.png gravity-motion-selection-settled.png gravity-motion-selection-zero-scale.png gravity-motion-theme-snap.png gravity-motion-pressed.png; do test -s "android/taskifyPersonal/build/evidence/evidence/$proof" || { echo "Missing synthetic proof: $proof"; exit 1; }; done
             # Real signed-out personal launcher with only offline synthetic configuration and
             # throwaway signer. No production metadata or credentials, no provider selection.
             bash android/scripts/check-personal-template.sh

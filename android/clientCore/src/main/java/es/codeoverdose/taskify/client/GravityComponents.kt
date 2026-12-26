@@ -139,14 +139,18 @@ internal fun GravityFocusCard(focus: GravityFocus, dueSummary: String?, pendingC
 internal fun GravityFilter(label: String, tag: String, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
     val background by GravityMotion.selection(
         if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background, "gravity-filter-background")
-    val border by GravityMotion.selection(
-        if (selected) Color.Transparent else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), "gravity-filter-outline")
+    // Keep the 3:1 control boundary opaque in every frame, even before the
+    // newly selected tint arrives. Only the decorative fill transitions.
     Surface(modifier.heightIn(min = 48.dp).testTag(tag)
         .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
-        shape = RoundedCornerShape(16.dp), color = background, border = BorderStroke(1.dp, border)) {
+        shape = RoundedCornerShape(16.dp), color = background, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
         Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 4.dp),
             contentAlignment = Alignment.CenterStart) {
-            Text(label, color = if (enabled && selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+            Text(label, color = when {
+                !enabled -> MaterialTheme.colorScheme.outline
+                selected -> MaterialTheme.colorScheme.onPrimaryContainer
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            },
                 style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
     }
@@ -242,7 +246,11 @@ private fun DockTab(label: String, tag: String, icon: DockIcon, selected: Boolea
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 4.dp),
             verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
-            val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            val tint = when {
+                !enabled -> MaterialTheme.colorScheme.outline
+                selected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.onSurfaceVariant
+            }
             GravityDockIcon(icon, tint)
             Text(label, style = MaterialTheme.typography.labelMedium, color = tint,
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 2)

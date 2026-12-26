@@ -72,6 +72,15 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(motion, /PRESS_MS = 120/);
     assert.match(motion, /ACCENT_MS = 180/);
     assert.match(motion, /animateColorAsState\(target, tween\(SELECT_MS/);
+    assert.match(motion, /key\(palette.primary, palette.primaryContainer, palette.surface, palette.background, palette.outline\)/);
+    assert.match(gravity, /border = BorderStroke\(1.dp, MaterialTheme.colorScheme.outline\)/);
+    assert.match(screen, /armed.preferenceRevision == touchRevision.longValue/);
+    assert.match(screen, /touchFeedback && TaskThemePreferences.touchFeedback\(preferenceContext\)/);
+    assert.match(screen, /observeTouchFeedback\(context\)/);
+    const tactileModel = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViewModel.kt');
+    assert.match(tactileModel, /if \(stale\) \{[\s\S]*?feedbackFreshnessEpoch \+= 1/);
+    assert.match(tactileModel, /feedbackIssuedAtFreshness == freshness/);
+    assert.match(tactileModel, /feedbackMarker\(\) == armed/);
     assert.match(motion, /collectIsPressedAsState\(\)/);
     assert.match(motion, /LaunchedEffect\(progress\)/);
     assert.doesNotMatch(motion, /infiniteRepeatable|rememberInfiniteTransition|delay\(|Firebase|performHapticFeedback|model\./);
@@ -83,7 +92,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(screen, /val haptic = LocalHapticFeedback.current/);
     assert.deepEqual((screen.match(/performHapticFeedback\(/g) ?? []).length, 1);
     assert.match(screen, /Lifecycle.Event.ON_PAUSE[\s\S]*?hapticArm = null/);
-    assert.match(screen, /consumedFeedback = displayedFeedback.operationId[\s\S]*?hapticArm = null[\s\S]*?armed == FeedbackMarker\(displayedFeedback.lease, displayedFeedback.operationId\)[\s\S]*?model.currentFeedback\(displayedFeedback\)[\s\S]*?performHapticFeedback\(HapticFeedbackType.Confirm\)/);
+    assert.match(screen, /consumedFeedback = displayedFeedback.operationId[\s\S]*?hapticArm = null[\s\S]*?armed != null[\s\S]*?model.currentFeedback\(displayedFeedback, armed.marker\)[\s\S]*?performHapticFeedback\(HapticFeedbackType.Confirm\)/);
     assert.match(screen, /performTaskAction \{ model.setCompleted/);
     assert.match(screen, /if \(state.tasksStale \|\| state.error != null \|\| !touchFeedback\) hapticArm = null/);
     assert.doesNotMatch(screen + motion + gravity, /android\.os\.Vibrator|VibrationEffect|FLAG_IGNORE_GLOBAL_SETTING|FLAG_IGNORE_VIEW_SETTING/);
@@ -95,6 +104,9 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(motionTest, /moveToState\(Lifecycle.State.STARTED\)/);
     assert.match(motionTest, /session.loseOwner\(\)/);
     assert.match(motionTest, /normalConfirmedRequests/);
+    assert.match(motionTest, /conflatedStaleSilent/);
+    assert.match(motionTest, /conflatedOptOutSilent/);
+    assert.match(motionTest, /themeContrastSnaps/);
     assert.match(screen, /TaskDueControl\(/);
     assert.match(screen, /model.edit\(id, draft, date, originalDate, ZoneId.of\(editorZoneId\)\)/);
     assert.match(screen, /TaskThemePreferences.write\(context, selection\)/);

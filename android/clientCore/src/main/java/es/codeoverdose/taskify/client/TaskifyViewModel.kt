@@ -22,7 +22,7 @@ data class TaskifyUiState(
     val historyLoading: Boolean = false, val historyError: Boolean = false, val historyStale: Boolean = false,
 )
 
-internal data class FeedbackMarker(val lease: Long, val operationId: Long)
+internal data class FeedbackMarker(val lease: Long, val operationId: Long, val freshnessEpoch: Long)
 
 class TaskifyViewModel(
     val profile: ClientProfile,
@@ -48,6 +48,10 @@ class TaskifyViewModel(
     private var loadingJob: Job? = null
     private var subscriptionEpoch = 0L
     private var operationEpoch = 0L
+    // Accepted stale metadata invalidates a tactile arm even if StateFlow
+    // conflates stale→fresh before Compose sees an intermediate frame.
+    private var feedbackFreshnessEpoch = 0L
+    private var feedbackIssuedAtFreshness: Long? = null
     private var acceptedIdentity: ClientIdentity? = null
     private var loginEpoch = 0L
     private var loginPending = false
@@ -300,6 +304,7 @@ class TaskifyViewModel(
                         if (!gate.accepts(ticket, clients.session.current()) || watching != subscriptionEpoch || mutableState.value.saving) return@watch
                         val before = mutableState.value
                         mutableState.value = if (stale) {
+                            feedbackFreshnessEpoch += 1
                             // Keep an undisplayed exact ACK receipt through a transient metadata
                             // notification, but the UI must hide it while stale. Reverify on server data.
                             before.copy(tasksStale = true)
@@ -386,19 +391,21 @@ class TaskifyViewModel(
         val clients = backend ?: return null
         val current = mutableState.value
         val operation = operationEpoch
+        val freshness = feedbackFreshnessEpoch
         if (current.uid != ticket.uid || current.sessionLease != ticket.lease ||
-            !gate.accepts(ticket, clients.session.current()) || mutableState.value != current || operationEpoch != operation) return null
+            !gate.accepts(ticket, clients.session.current()) || mutableState.value != current ||
+            operationEpoch != operation || feedbackFreshnessEpoch != freshness) return null
         val receipt = current.feedback
         val matchingReceipt = receipt != null && receipt.lease == ticket.lease && receipt.operationId == operation &&
-            current.loaded && current.confirmed && !current.loading && !current.saving && !current.tasksStale && current.error == null
-        return if (current.saving || matchingReceipt) FeedbackMarker(ticket.lease, operation) else null
+            feedbackIssuedAtFreshness == freshness && current.loaded && current.confirmed && !current.loading && !current.saving && !current.tasksStale && current.error == null
+        return if (current.saving || matchingReceipt) FeedbackMarker(ticket.lease, operation, freshness) else null
     }
 
     /** Check the exact live receipt and gateway lease again at the applied visual effect,
      * not an earlier Compose snapshot. No haptic, write or acknowledgment state here. */
-    internal fun currentFeedback(receipt: TaskFeedback): Boolean =
+    internal fun currentFeedback(receipt: TaskFeedback, armed: FeedbackMarker): Boolean =
         mutableState.value.feedback == receipt && !mutableState.value.saving &&
-            feedbackMarker() == FeedbackMarker(receipt.lease, receipt.operationId)
+            armed.lease == receipt.lease && armed.operationId == receipt.operationId && feedbackMarker() == armed
 
     /** Retire only a receipt actually presented/dismissed by its still-accepted model lease. */
     fun retireFeedback(lease: Long, operationId: Long) {
@@ -431,6 +438,7 @@ class TaskifyViewModel(
         operationEpoch += 1
         val operationId = operationEpoch
         feedbackVerification = null
+        feedbackIssuedAtFreshness = null
         mutableState.value = mutableState.value.copy(saving = true, error = null, confirmed = false, feedback = null)
         viewModelScope.launch {
             try {
@@ -443,6 +451,7 @@ class TaskifyViewModel(
                     // A confirmed SDK write is consumed even if its result has since been superseded.
                     // Only a matching *current* read-back can claim success or present personality.
                     val event = feedbackKind?.takeIf { confirmedCurrent }?.let { TaskFeedback(operationId, ticket.lease, it) }
+                    feedbackIssuedAtFreshness = event?.let { feedbackFreshnessEpoch }
                     feedbackVerification = if (event != null && verifyAfter != null) FeedbackVerification(operationId, verifyAfter, supersededMessage) else null
                     mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, saving = false,
                         error = if (confirmedCurrent) null else if (matches == false) supersededMessage else R.string.operation_unverified,

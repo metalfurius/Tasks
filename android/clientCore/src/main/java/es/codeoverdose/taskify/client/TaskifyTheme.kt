@@ -1,6 +1,7 @@
 package es.codeoverdose.taskify.client
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -152,6 +153,15 @@ object TaskThemePreferences {
     }.getOrDefault(false)
     fun writeTouchFeedback(context: Context, enabled: Boolean) {
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(TOUCH_KEY, enabled).apply()
+    }
+    internal fun observeTouchFeedback(context: Context, changed: (Boolean) -> Unit): () -> Unit {
+        val preferences = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val observer = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == TOUCH_KEY) changed(touchFeedback(context))
+        }
+        preferences.registerOnSharedPreferenceChangeListener(observer)
+        changed(touchFeedback(context))
+        return { preferences.unregisterOnSharedPreferenceChangeListener(observer) }
     }
 }
 

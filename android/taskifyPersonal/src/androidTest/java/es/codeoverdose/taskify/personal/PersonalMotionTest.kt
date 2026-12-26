@@ -44,13 +44,16 @@ class PersonalMotionTest {
     private val owner = ClientIdentity("synthetic-motion-owner", PERSONAL_GOOGLE_KEY, 1)
     private val title = "Tarea sintética de movimiento"
     private var originalTouch = true
+    private var originalTheme = TaskTheme.DARK
 
     @Before fun resetFixturePreference() {
         originalTouch = TaskThemePreferences.touchFeedback(context)
+        originalTheme = TaskThemePreferences.read(context)
         TaskThemePreferences.writeTouchFeedback(context, true)
     }
     @After fun restoreFixturePreference() {
         TaskThemePreferences.writeTouchFeedback(context, originalTouch)
+        TaskThemePreferences.write(context, originalTheme)
         compose.mainClock.autoAdvance = true
     }
 
@@ -192,6 +195,24 @@ class PersonalMotionTest {
             compose.mainClock.advanceTimeBy(240)
             assertEquals(reduced, backgroundPixel("history"))
             scale.scaleFactor = 1f
+            // User switches between light and dark while the normal animation
+            // scale is enabled. The new foreground must never sit on old palette.
+            compose.mainClock.autoAdvance = true
+            val nextTheme = if (TaskThemePreferences.read(context).dark) TaskTheme.LIGHT else TaskTheme.DARK
+            compose.onNodeWithTag("account-menu").performClick()
+            compose.onNodeWithTag("appearance-settings").performClick()
+            val themeOption = compose.onNodeWithTag("theme-" + nextTheme.id).performScrollTo()
+            compose.mainClock.autoAdvance = false
+            themeOption.performSemanticsAction(SemanticsActions.OnClick)
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithTag("visual-theme-" + nextTheme.id).assertExists()
+            assertEquals("New theme foreground has new dock background immediately",
+                nextTheme.palette.primaryContainer.toInt(), backgroundPixel("dock-tasks"))
+            assertEquals("New theme filter uses new palette immediately",
+                nextTheme.palette.primaryContainer.toInt(), backgroundPixel("pending"))
+            capture("theme-snap")
             val add = compose.onNodeWithTag("add-task")
             val bounds = add.fetchSemanticsNode().boundsInRoot
             val normalInk = plusPixels()
@@ -209,7 +230,7 @@ class PersonalMotionTest {
             compose.onNodeWithTag("editor-sheet").assertDoesNotExist()
             assertEquals(0, rows.writes)
             File(File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }, "gravity-motion-contract.json").writeText(
-                "{\"actualIntermediateColor\":true,\"zeroScaleSnaps\":true,\"immediateSelection\":true,\"pressInnerGlyphOnly\":true,\"writes\":0}")
+                "{\"actualIntermediateColor\":true,\"zeroScaleSnaps\":true,\"themeContrastSnaps\":true,\"immediateSelection\":true,\"pressInnerGlyphOnly\":true,\"beforeArgb\":\""+before.toUInt().toString(16)+"\",\"intermediateArgb\":\""+intermediate.toUInt().toString(16)+"\",\"settledArgb\":\""+settled.toUInt().toString(16)+"\",\"normalInk\":"+normalInk+",\"pressedInk\":"+pressedInk+",\"writes\":0}")
         } finally {
             compose.mainClock.autoAdvance = true
             compose.runOnIdle { store.clear() }
@@ -263,22 +284,43 @@ class PersonalMotionTest {
             // App-private opt-out is real, does not change the actual task operation,
             // and turning it on again cannot replay the previous acknowledgment.
             changeTouch(false)
+            changeTouch(true)
             compose.onNodeWithTag("completed").performClick()
             compose.runOnIdle { rows.prepare() }
             tapRow(true)
             compose.waitUntil(20000) { model.state.value.saving && rows.writes == 2 }
-            compose.runOnIdle { rows.settle(true) }
+            // Another UI can persist an opt-out after the operation was armed.
+            // The actual preference is authoritative at emission, not stale composition.
+            compose.runOnUiThread { TaskThemePreferences.writeTouchFeedback(context, false); rows.settle(true) }
             ready()
             compose.onNodeWithTag("personality-feedback").assertIsDisplayed()
             assertEquals(1, recorder.confirms.get())
             changeTouch(true)
             assertEquals(1, recorder.confirms.get())
 
-            // A known SDK-like completion with a contradicting read-back gets no success.
+            // An off→on pair before a frame also invalidates the earlier tactile arm,
+            // despite the authoritative preference being on again at emission.
             compose.onNodeWithTag("pending").performClick()
             compose.runOnIdle { rows.prepare() }
             tapRow(false)
             compose.waitUntil(20000) { model.state.value.saving && rows.writes == 3 }
+            compose.mainClock.autoAdvance = false
+            compose.runOnUiThread {
+                TaskThemePreferences.writeTouchFeedback(context, false)
+                TaskThemePreferences.writeTouchFeedback(context, true)
+                rows.settle(true)
+            }
+            compose.mainClock.autoAdvance = true
+            ready()
+            assertTrue(model.state.value.tasks.single().completed)
+            assertTrue(TaskThemePreferences.touchFeedback(context))
+            assertEquals(1, recorder.confirms.get())
+
+            // A known SDK-like completion with a contradicting read-back gets no success.
+            compose.onNodeWithTag("completed").performClick()
+            compose.runOnIdle { rows.prepare() }
+            tapRow(true)
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 4 }
             compose.runOnIdle { rows.settle(false) }
             ready()
             assertNotNull(model.state.value.error)
@@ -289,8 +331,8 @@ class PersonalMotionTest {
             // An acknowledged write whose receipt became stale before the first applied
             // frame cannot buzz. A later fresh read may display the current receipt silently.
             compose.runOnIdle { rows.prepare() }
-            tapRow(false)
-            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 4 }
+            tapRow(true)
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 5 }
             compose.mainClock.autoAdvance = false
             compose.runOnUiThread { rows.settle(true) }
             compose.waitUntil(20000) { !model.state.value.saving && model.state.value.feedback != null }
@@ -301,7 +343,23 @@ class PersonalMotionTest {
             compose.runOnUiThread { rows.fresh() }
             compose.mainClock.autoAdvance = true
             ready()
+            assertFalse(model.state.value.tasks.single().completed)
+            assertEquals(1, recorder.confirms.get())
+
+            // A stale→fresh pair can be conflated into a single StateFlow render.
+            // The VM's exact tactile freshness fence, not a visual effect, must disarm it.
+            compose.onNodeWithTag("pending").performClick()
+            compose.runOnIdle { rows.prepare() }
+            tapRow(false)
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 6 }
+            compose.mainClock.autoAdvance = false
+            compose.runOnUiThread { rows.settle(true) }
+            compose.waitUntil(20000) { !model.state.value.saving && model.state.value.feedback != null }
+            compose.runOnUiThread { rows.stale(); rows.fresh() }
+            compose.mainClock.autoAdvance = true
+            ready()
             assertTrue(model.state.value.tasks.single().completed)
+            assertTrue(model.state.value.confirmed)
             assertEquals(1, recorder.confirms.get())
 
             // A real Activity pause while an otherwise successful action is unresolved
@@ -309,7 +367,7 @@ class PersonalMotionTest {
             compose.onNodeWithTag("completed").performClick()
             compose.runOnIdle { rows.prepare() }
             tapRow(true)
-            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 5 }
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 7 }
             compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
             compose.runOnUiThread { rows.settle(true) }
             compose.waitUntil(20000) { !model.state.value.saving && model.state.value.feedback != null }
@@ -323,14 +381,14 @@ class PersonalMotionTest {
             compose.onNodeWithTag("pending").performClick()
             compose.runOnIdle { rows.prepare() }
             tapRow(false)
-            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 6 }
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 8 }
             compose.runOnIdle { session.loseOwner(); rows.settle(true) }
             compose.waitUntil(20000) { compose.onAllNodesWithTag("signed-out").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("personality-feedback").assertDoesNotExist()
             compose.onNodeWithTag("gravity-dock").assertDoesNotExist()
             assertEquals(1, recorder.confirms.get())
             File(File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }, "gravity-haptics-contract.json").writeText(
-                "{\"normalConfirmedRequests\":1,\"noReplayRestore\":true,\"optOutPersists\":true,\"mismatchSilent\":true,\"staleSilent\":true,\"pauseSilent\":true,\"ownerSwitchSilent\":true,\"physicalMotorTested\":false}")
+                "{\"normalConfirmedRequests\":1,\"noReplayRestore\":true,\"optOutPersists\":true,\"conflatedOptOutSilent\":true,\"mismatchSilent\":true,\"staleSilent\":true,\"conflatedStaleSilent\":true,\"pauseSilent\":true,\"ownerSwitchSilent\":true,\"physicalMotorTested\":false}")
         } finally {
             compose.mainClock.autoAdvance = true
             compose.runOnIdle { store.clear() }

@@ -732,8 +732,8 @@ Gravity visual delivery is not automatic installation or physical Google consent
 ## AN-04b — Gravity motion and confirmed tactile acknowledgment
 
 The native design keeps one dock and immediate task state. Gravity's additional motion is
-bounded: 170 ms decorative selected-surface tint for the dock and Pending/Completed
-filters, 120 ms inner plus/save-label pressure response, a single 180 ms focus-arrow or
+bounded: 170 ms decorative same-palette selected-surface tint for the dock and Pending/Completed
+filters (new palettes snap directly and control outlines remain opaque), 120 ms inner plus/save-label pressure response, a single 180 ms focus-arrow or
 applied receipt accent, and 180 ms canonical row placement with no incoming/outgoing
 content fade. The material editor and IME use their existing native sheet transition.
 No transition retains an outgoing owner, hides an error or waits before changing an
@@ -751,7 +751,10 @@ override of system preferences. An explicit foreground task mutation arms only i
 accepted process lease/operation. The existing exact-current, actually applied
 personality receipt consumes its operation ID first; a standard Confirm haptic is then
 requested only when the matching arm remains foreground, allowed and still verified
-against the current gateway lease and model. No feedback on a tap/optimistic update,
+against the current gateway lease and model. A private receipt freshness epoch and
+preference revision invalidate the arm even when stale→fresh or opt-out→opt-in
+notifications are conflated into one UI frame; the actual current preference is
+read again at emission. No feedback on a tap/optimistic update,
 remote read, stale/error/mismatch, uncertain recovery, wrong owner, background or
 recreated/composition-disposed arm. Toggling the preference cannot replay a consumed
 receipt. A missing device motor or platform feedback failure never changes task state.
@@ -761,7 +764,8 @@ The actual synthetic personal client exercises the Compose duration scale at con
 inner glyph press with unchanged interactive bounds, and verifies immediate selection
 and no task mutations. A standard LocalHapticFeedback recorder (not a fake app success
 or physical vibration measurement) requires one normal confirmed current receipt,
-silent opt-out, no recreation replay, contradicting readback, stale receipt, pause/resume or lost owner,
+silent opt-out (including same-frame preference change), no recreation replay, contradicting readback,
+stale receipt including same-frame stale→fresh, pause/resume or lost owner,
 and a privately persisted preference. All existing API36 Firebase and Web SDK,
 permission, identity, editor, density, 320dp/large text, release-template and desktop
 isolation gates remain. These are emulator/UI-frame and action-request proofs, not
