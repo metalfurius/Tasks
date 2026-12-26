@@ -59,3 +59,14 @@ order before writes. Android transaction APIs cannot transactionally query unkno
 compatible newly created pending tasks append at ≥1000. Server read-back checks the known intended
 result and appended pending suffix, surfacing later changes rather than mislabeling confirmation.
 This does not change server schema or rules and is not a production-wide serialization guarantee.
+
+
+### Injectable native client boundary
+`:clientCore` owns the SDK-neutral task/wire projection, session-generation contract and shared
+Compose/ViewModel state. `:firebaseClient` implements the task repository with supplied Auth/Firestore
+clients; no endpoint/configuration discovery. The emulator launcher alone creates its fixed local
+backend. The separate production-candidate launcher is unconfigured and has no provider, network
+permission or backend factory invocation. A UID must be an accepted explicit login result (not a raw
+SDK callback) before task/history state is loaded; signout or unexpected/old callbacks cannot publish
+another session. Production actual UID/config/signing, rules/indexes, durable sync and pagination are
+still acceptance gates; no data or record schema is changed here.

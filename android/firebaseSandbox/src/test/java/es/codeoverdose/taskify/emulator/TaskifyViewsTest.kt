@@ -1,5 +1,7 @@
 package es.codeoverdose.taskify.emulator
 
+import es.codeoverdose.taskify.client.*
+
 import es.codeoverdose.taskify.demo.TaskInstant
 import es.codeoverdose.taskify.demo.TaskRecord
 import java.time.Instant

@@ -216,3 +216,73 @@ scrolls into view. No dependency, endpoint, permission, production login or desk
   picker must preserve a previously stored date/time instant and precision unless the user explicitly
   changes it, including DST ambiguity/gaps and date boundaries. Do not replace a date-only web value
   or existing timestamp with an implicit midnight/UTC conversion in this reorder slice.
+
+
+## AN-03a — reusable native client and an unconfigured production candidate
+
+This is the intermediate architecture cut needed to turn the isolated Firebase test UI into a real
+Android client without weakening its safety boundary. It is not another independent mock of the task UI.
+
+- `:clientCore` is an Android library with no Firebase, provider or network permission. It contains
+  the existing Compose task screen/theme, SDK-neutral session generations, task/history/search/order
+  projections, date validation, recovery presentation and injectable `ClientSession` /
+  `ClientTaskRepository` contracts. Both app launchers use the same `TaskifyApp` and ViewModel.
+  The original TaskRecord/TaskCodec source remains once in `android/shared`; the no-network AN-01 app
+  still uses it directly without depending on either new client library or Firebase.
+- `:firebaseClient` is the real Auth/Firestore SDK transport returning core projections and closeable
+  subscriptions. It accepts explicitly supplied SDK clients and SessionGate/WriteFence, never initializes
+  a Firebase project, discovers a host, loads configuration, or chooses production versus emulator.
+  Its existing confirmed server reads, bounded lists, field writes, atomic history, order and fences
+  remain under the full Firebase Android/pinned Web SDK emulator journey. Only `:firebaseSandbox`
+  initializes the fixed fake project and fixed 10.0.2.2 endpoints, requiring emulator hardware, with
+  the same dedicated application ID and backup/network rules.
+- The session port exposes only an explicit confirmed UID for the login request, not raw SDK callbacks.
+  The shared ViewModel binds attempts/generation and ignores detached callbacks; a late or mismatched
+  login cannot select an account or load tasks. The process-lived synthetic emulator gateway keeps
+  an outstanding SDK login Task fenced until settlement, exposes only accepted identities, and
+  signs out a later unaccepted SDK identity even when no Activity is observing. Synthetic JVM tests
+  exercise cancellation/error, same-key stale request, wrong UID/key, sign-out, old task/history
+  callbacks, cache gating and confirmed CRUD via injected ports. Real emulator journeys exercise the
+  same extracted ViewModel and transport, not a parallel test-only state machine.
+- `:taskify` proposes application ID `es.codeoverdose.taskify` (not a registered/final signing identity)
+  and label **Taskify · Candidato**. It uses only `:clientCore` and the same UI, with explicit
+  configuration-required entry; there is no Firebase/credentials dependency, network permission,
+  provider, config-loading path, fake Google action or synthetic login controls. The unconfigured
+  profile never even evaluates its backend factory. Release variant is disabled, backup and transfer
+  disabled. Its actual API36 launcher and recreation are checked for the unconfigured state and absence
+  of authentication/task controls; APK manifest/resources/signature metadata and screenshot are verified.
+  CI records test evidence and public APK digest/certificate only, **does not upload the candidate APK**.
+  This debug candidate must not be installed/delivered as an actual signed production app.
+- The existing emulator APK stays explicitly local-only. The separate candidate cannot be turned into
+  a production client by a runtime flag. The reviewed future configured composition must wire a supported
+  gateway and the reusable Firebase transport only under scoped, verified configuration and stable identity.
+
+### Next minimal-usable acceptance gates (not authorized by this architecture change)
+
+1. Implement and test the supported Android Google Credential Manager + Firebase `GoogleAuthProvider`
+   gateway in a bounded follow-up. Keep Activity context only for the provider selection, no token logging
+   or embedded-WebView OAuth. Account selection cancellation, late SDK success, matching UID/session
+   generation, Firebase sign-out and Credential Manager clear state must be tested with synthetic adapters
+   before enabling real authentication. The shared transport/session contract is now in place; this change
+   intentionally does **not** claim the real provider implementation or launch is complete.
+2. Scope one actual configuration/identity approval before connecting: verify existing web Firebase
+   project and Google provider, confirm candidate package availability, register the Android app with the
+   verified public certificate fingerprints, retrieve verified app configuration, map the Web OAuth client
+   ID required by Credential Manager and ensure actual same-account UID. No production rules changes,
+   database writes, extra permissions, billing or Play Store in that authorization. Do not copy any real
+   authentication/session material into the repo, logs or public CI artifacts.
+3. Stable signing identity/custody and versioned release provenance outside public PR CI. Separate verified
+   signing/delivery path after two judges and green CI, private APK delivery only, and two real signed
+   upgrades preserving state. No new signing key exists in this slice. First physical installation/login
+   and Android update consent remain actual security/device gates; no silent install claim.
+4. Before real tasks, production-rule/index verification with authorized minimum scope, existing account
+   semantics, truthful query pagination beyond 200 tasks/500 history or explicit supported bounds, native
+   date/time picker preserving existing instant/DST, reliable account-safe online-only mode or durable
+   pending-write/restart reconciliation, error/offline/reconnection and accessible mobile QA. No automatic
+   destructive cleanup or data migration. The emulator tests demonstrate the core task features and safe
+   browsing/order, but do not prove the final physical/production application or complete web parity.
+
+Sources: [Firebase Google sign-in](https://firebase.google.com/docs/auth/android/google-signin),
+[Firebase project setup](https://firebase.google.com/docs/projects/learn-more),
+[Android app signing](https://developer.android.com/studio/publish/app-signing). All current checks use
+existing free standard CI and synthetic accounts only; no billing, external registration or new authority.

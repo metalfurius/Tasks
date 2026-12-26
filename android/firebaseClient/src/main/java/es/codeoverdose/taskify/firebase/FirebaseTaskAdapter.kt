@@ -1,21 +1,17 @@
-package es.codeoverdose.taskify.emulator
+package es.codeoverdose.taskify.firebase
 
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
-import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.Source
 import es.codeoverdose.taskify.demo.MAX_DEMO_TASKS
 import es.codeoverdose.taskify.demo.TaskInstant
 import es.codeoverdose.taskify.demo.TaskOperations
 import es.codeoverdose.taskify.demo.TaskRecord
-import java.time.LocalDateTime
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.ResolverStyle
+import es.codeoverdose.taskify.client.*
 
 object FirebaseTaskProjection {
     fun read(doc: DocumentSnapshot, owner: String): TaskRecord {
@@ -33,21 +29,12 @@ object FirebaseTaskProjection {
         )
     }
     fun timestamp(instant: TaskInstant): Timestamp = Timestamp(instant.seconds, instant.nanoseconds)
-    fun parseDue(input: String, zone: ZoneId = ZoneId.systemDefault(), now: LocalDateTime = LocalDateTime.now(zone)): TaskInstant? {
-        if (input.isBlank()) return null
-        val date = LocalDateTime.parse(input.trim(), DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm").withResolverStyle(ResolverStyle.STRICT))
-        require(!date.toLocalDate().isBefore(now.toLocalDate()) && !date.isAfter(now.plusYears(1)))
-        // Do not silently reinterpret a nonexistent/ambiguous wall-clock time.
-        val offsets = zone.rules.getValidOffsets(date)
-        require(offsets.size == 1)
-        val instant = date.toInstant(offsets.single())
-        return TaskInstant(instant.epochSecond, instant.nano)
-    }
+
 }
 
-class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: FirebaseFirestore, private val gate: SessionGate, private val writes: WriteFence) {
-    fun hasRecovery(ticket: SessionTicket): Boolean = writes.hasRecovery(ticket.uid)
-    fun recover(ticket: SessionTicket): Boolean {
+class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: FirebaseFirestore, private val gate: SessionGate, private val writes: WriteFence) : ClientTaskRepository {
+    override fun hasRecovery(ticket: SessionTicket): Boolean = writes.hasRecovery(ticket.uid)
+    override fun recover(ticket: SessionTicket): Boolean {
         checkSession(ticket)
         return writes.recover(ticket.uid)
     }
@@ -67,7 +54,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         require(documents.size <= MAX_DEMO_TASKS) { "Test dataset exceeds supported limit" }
         return TaskOperations.owned(documents.map { FirebaseTaskProjection.read(it, ticket.uid) }, ticket.uid)
     }
-    suspend fun list(ticket: SessionTicket): List<TaskRecord> {
+    override suspend fun list(ticket: SessionTicket): List<TaskRecord> {
         checkSession(ticket)
         writes.ensureSettled(ticket.uid)
         val result = query(ticket).get(Source.SERVER).confirmed()
@@ -75,9 +62,9 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         check(!result.metadata.isFromCache && !result.metadata.hasPendingWrites()) { "Unconfirmed task snapshot" }
         return project(result.documents, ticket)
     }
-    fun watch(ticket: SessionTicket, changed: (List<TaskRecord>?, Exception?, Boolean) -> Unit): ListenerRegistration {
+    override fun watch(ticket: SessionTicket, changed: (List<TaskRecord>?, Exception?, Boolean) -> Unit): ClientSubscription {
         checkSession(ticket)
-        return query(ticket).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+        val registration = query(ticket).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
             if (!gate.accepts(ticket, auth.currentUser?.uid)) return@addSnapshotListener
             if (error != null) changed(null, error, false)
             else if (snapshot != null) {
@@ -86,6 +73,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
                 catch (invalid: Exception) { changed(null, invalid, false) }
             }
         }
+        return ClientSubscription { registration.remove() }
     }
     private fun historyQuery(ticket: SessionTicket, cutoff: TaskInstant) = db.collection("history")
         .whereEqualTo("userId", ticket.uid)
@@ -103,7 +91,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         }
         return TaskifyViews.history(records, ticket.uid, cutoff, "")
     }
-    suspend fun listHistory(ticket: SessionTicket, cutoff: TaskInstant): List<HistoryRecord> {
+    override suspend fun listHistory(ticket: SessionTicket, cutoff: TaskInstant): List<HistoryRecord> {
         checkSession(ticket)
         writes.ensureSettled(ticket.uid)
         val result = historyQuery(ticket, cutoff).get(Source.SERVER).confirmed()
@@ -111,9 +99,9 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         check(!result.metadata.isFromCache && !result.metadata.hasPendingWrites()) { "Unconfirmed history snapshot" }
         return projectHistory(result.documents, ticket, cutoff)
     }
-    fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit): ListenerRegistration {
+    override fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit): ClientSubscription {
         checkSession(ticket)
-        return historyQuery(ticket, cutoff).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+        val registration = historyQuery(ticket, cutoff).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
             if (!gate.accepts(ticket, auth.currentUser?.uid)) return@addSnapshotListener
             if (error != null) changed(null, error, false)
             else if (snapshot != null) {
@@ -122,12 +110,13 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
                 catch (invalid: Exception) { changed(null, invalid, false) }
             }
         }
+        return ClientSubscription { registration.remove() }
     }
 
     private fun history(ticket: SessionTicket, action: String, text: String): Map<String, Any> = mapOf(
         "userId" to ticket.uid, "action" to action, "taskText" to text, "timestamp" to Timestamp.now(),
     )
-    suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String {
+    override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String {
         require(text.trim().length in 3..500)
         val before = list(ticket)
         val ref = db.collection("tasks").document()
@@ -149,7 +138,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         checkSession(ticket)
         return ref.id
     }
-    suspend fun edit(ticket: SessionTicket, id: String, text: String, due: TaskInstant?, changeDue: Boolean = true) {
+    override suspend fun edit(ticket: SessionTicket, id: String, text: String, due: TaskInstant?, changeDue: Boolean) {
         require(text.trim().length in 3..500)
         require(id.isNotBlank() && !id.contains('/'))
         checkSession(ticket)
@@ -167,7 +156,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         } }
         checkSession(ticket)
     }
-    suspend fun setCompleted(ticket: SessionTicket, id: String, completed: Boolean) {
+    override suspend fun setCompleted(ticket: SessionTicket, id: String, completed: Boolean) {
         require(id.isNotBlank() && !id.contains('/'))
         val before = list(ticket)
         val existing = before.single { it.id == id }
@@ -187,10 +176,10 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         } }
         checkSession(ticket)
     }
-    suspend fun reorder(ticket: SessionTicket, plan: PendingOrderPlan) = prepareReorder(ticket, plan).invoke()
+    override suspend fun reorder(ticket: SessionTicket, plan: PendingOrderPlan) = prepareReorder(ticket, plan).invoke()
 
     /** The one-shot prepared operation lets instrumentation exercise the actual post-preflight race. */
-    internal suspend fun prepareReorder(ticket: SessionTicket, plan: PendingOrderPlan): suspend () -> Unit {
+    suspend fun prepareReorder(ticket: SessionTicket, plan: PendingOrderPlan): suspend () -> Unit {
         checkSession(ticket)
         require(plan.expected.owner == ticket.uid)
         require(plan.orderedIds.size == plan.expected.pendingIds.size &&
@@ -223,7 +212,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
             checkSession(ticket)
         }
     }
-    suspend fun delete(ticket: SessionTicket, id: String) {
+    override suspend fun delete(ticket: SessionTicket, id: String) {
         require(id.isNotBlank() && !id.contains('/'))
         checkSession(ticket)
         val ref = db.collection("tasks").document(id)

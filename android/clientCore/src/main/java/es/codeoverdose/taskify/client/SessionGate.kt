@@ -1,4 +1,4 @@
-package es.codeoverdose.taskify.emulator
+package es.codeoverdose.taskify.client
 
 data class SessionTicket(val generation: Long, val uid: String)
 

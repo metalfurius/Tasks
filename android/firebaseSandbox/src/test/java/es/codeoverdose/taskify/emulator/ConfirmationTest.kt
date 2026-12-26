@@ -1,5 +1,8 @@
 package es.codeoverdose.taskify.emulator
 
+import es.codeoverdose.taskify.client.*
+import es.codeoverdose.taskify.firebase.*
+
 import com.google.android.gms.tasks.TaskCompletionSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async

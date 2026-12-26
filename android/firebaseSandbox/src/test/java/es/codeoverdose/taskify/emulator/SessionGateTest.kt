@@ -1,5 +1,7 @@
 package es.codeoverdose.taskify.emulator
 
+import es.codeoverdose.taskify.client.*
+
 import org.junit.Assert.*
 import org.junit.Test
 

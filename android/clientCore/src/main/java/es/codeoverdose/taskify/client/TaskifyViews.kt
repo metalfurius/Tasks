@@ -1,4 +1,4 @@
-package es.codeoverdose.taskify.emulator
+package es.codeoverdose.taskify.client
 
 import es.codeoverdose.taskify.demo.TaskInstant
 import es.codeoverdose.taskify.demo.TaskRecord

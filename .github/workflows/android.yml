@@ -251,3 +251,93 @@ jobs:
             android/firebaseSandbox/build/outputs/androidTest-results/
             android/firebaseSandbox/build/reports/
             android/firebaseSandbox/build/evidence/
+
+  native-candidate:
+    name: Unconfigured native candidate and shared client contracts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install exact Gradle with official pinned checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --proto '=https' --tlsv1.2 https://services.gradle.org/distributions/gradle-9.6.0-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "bbaeb2fef8710818cf0e261201dab964c572f92b942812df0c3620d62a529a01  $RUNNER_TEMP/gradle.zip" | sha256sum --check --strict
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-9.6.0/bin" >> "$GITHUB_PATH"
+      - name: Bootstrap the pinned Android command-line SDK
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          cmdline-tools-version: '17093898'
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Keep emulator runner on the same pinned command-line SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned="$ANDROID_HOME/cmdline-tools/17093898"
+          test -x "$pinned/bin/sdkmanager"
+          # The pinned emulator action prepends cmdline-tools/latest to PATH.
+          # Replace only the ephemeral runner alias, not the downloaded tools.
+          if [ -e "$ANDROID_HOME/cmdline-tools/latest" ]; then
+            mv "$ANDROID_HOME/cmdline-tools/latest" "$RUNNER_TEMP/taskify-original-cmdline-tools"
+          fi
+          ln -s "$pinned" "$ANDROID_HOME/cmdline-tools/latest"
+          "$pinned/bin/sdkmanager" --version
+      - name: Install fixed Android SDK packages
+        run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
+      - name: Build common client and unconfigured candidate, JVM contracts and lint
+        working-directory: android
+        run: gradle --no-daemon --stacktrace --info :clientCore:testDebugUnitTest :clientCore:lintDebug :firebaseClient:lintDebug :taskify:lintDebug :taskify:assembleDebug :taskify:assembleDebugAndroidTest
+      - name: Enable emulator hardware acceleration on the standard runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-taskify-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Real candidate launcher cannot authenticate or read tasks
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        with:
+          api-level: '36'
+          arch: x86_64
+          target: google_apis
+          profile: pixel_2
+          ram-size: 2048M
+          heap-size: 512M
+          disk-size: 4096M
+          pre-emulator-launch-script: |
+            adb start-server
+            "$ANDROID_HOME/emulator/emulator" -accel-check
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -gpu swangle -noaudio -no-boot-anim -camera-back none
+          script: |
+            adb shell getprop ro.build.version.sdk
+            gradle -p android --no-daemon :taskify:connectedDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
+            mkdir -p android/taskify/build/evidence
+            adb pull /sdcard/Android/data/es.codeoverdose.taskify/files/evidence/candidate-unconfigured.png android/taskify/build/evidence/candidate-unconfigured.png
+      - name: Verify candidate APK boundary and public provenance without publishing the APK
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          WORKFLOW_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 android/scripts/candidate-provenance.py
+      - name: Upload candidate tests and synthetic screenshot only, no APK
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: taskify-unconfigured-candidate-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            android/clientCore/build/test-results/
+            android/clientCore/build/reports/
+            android/firebaseClient/build/reports/
+            android/taskify/build/outputs/androidTest-results/
+            android/taskify/build/reports/
+            android/taskify/build/evidence/
