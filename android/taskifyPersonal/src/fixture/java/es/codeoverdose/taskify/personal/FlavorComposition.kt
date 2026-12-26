@@ -133,6 +133,33 @@ private class FixtureRepository(private val owner: String) : ClientTaskRepositor
     override fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit): ClientSubscription {
         owner(ticket); historyWatchers.add(changed); return ClientSubscription { historyWatchers.remove(changed) }
     }
+    private class FixtureCursor(val source: Any, val ticket: SessionTicket, val window: HistoryWindow, val row: HistoryRecord) : HistoryCursor
+    private fun fixtureSegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int): HistorySegment {
+        owner(ticket); require(validHistorySegmentLimit(limit))
+        val sorted = history.filter { it.timestamp.seconds > window.cutoff.seconds ||
+            it.timestamp.seconds == window.cutoff.seconds && it.timestamp.nanoseconds >= window.cutoff.nanoseconds }
+            .sortedWith(compareByDescending<HistoryRecord> { it.timestamp.seconds }.thenByDescending { it.timestamp.nanoseconds }.thenByDescending { it.id })
+        val start = if (after == null) 0 else {
+            val cursor = after as? FixtureCursor ?: error("Unknown synthetic cursor")
+            require(cursor.source === this && cursor.ticket == ticket && cursor.window == window)
+            val index = sorted.indexOf(cursor.row); require(index >= 0); index + 1
+        }
+        val found = sorted.drop(start).take(limit + 1); val displayed = found.take(limit)
+        val more = found.size > limit
+        return HistorySegment(displayed, more, if (more) FixtureCursor(this, ticket, window, displayed.last()) else null)
+    }
+    override suspend fun readHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int) =
+        fixtureSegment(ticket, window, after, limit)
+    override fun watchHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int,
+        changed: (HistorySegment?, Exception?, Boolean) -> Unit): ClientSubscription {
+        val listener: (List<HistoryRecord>?, Exception?, Boolean) -> Unit = { _, error, stale ->
+            if (error != null || stale) changed(null, error, stale) else try { changed(fixtureSegment(ticket, window, after, limit), null, false) }
+            catch (failure: Exception) { changed(null, failure, false) }
+        }
+        owner(ticket); historyWatchers.add(listener)
+        listener(history, null, false)
+        return ClientSubscription { historyWatchers.remove(listener) }
+    }
     override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String {
         owner(ticket)
         val id = "personal-task-" + ++serial

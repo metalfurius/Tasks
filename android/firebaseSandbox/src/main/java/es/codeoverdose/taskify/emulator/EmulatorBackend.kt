@@ -26,7 +26,7 @@ class EmulatorBackend private constructor(val auth: FirebaseAuth, val db: Fireba
         const val FIRESTORE_PORT = 8080
         const val TEST_PASSWORD = "Local-emulator-only-36!"
         fun email(account: String): String {
-            require(account in setOf("A", "B", "C"))
+            require(account in setOf("A", "B", "C", "D"))
             return "taskify-test-" + account.lowercase() + "@example.invalid"
         }
         @Volatile private var instance: EmulatorBackend? = null
@@ -70,6 +70,7 @@ private class EmulatorSession(private val auth: FirebaseAuth) : ClientSession {
             EmulatorBackend.email("A") -> "A"
             EmulatorBackend.email("B") -> "B"
             EmulatorBackend.email("C") -> "C" // Dedicated capacity instrumentation only.
+            EmulatorBackend.email("D") -> "D" // Dedicated history paging instrumentation only.
             else -> "unexpected"
         }
         RawIdentity(user.uid, key)

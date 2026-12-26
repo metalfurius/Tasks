@@ -109,6 +109,14 @@ object TaskifyViews {
         val value = now.atZone(zone).minusDays(30).toInstant()
         return TaskInstant(value.epochSecond, value.nano)
     }
+    /** Filter the already-confirmed current segment; preserve the SDK's server order and
+     * never derive an older-page cursor from matching/visible rows. */
+    fun historySegment(records: List<HistoryRecord>, owner: String, cutoff: TaskInstant, search: String): List<HistoryRecord> {
+        require(records.size <= HISTORY_SEGMENT_MAX)
+        val normalized = term(search)
+        return records.filter { it.userId == owner && matches(it.taskText, normalized) &&
+            (it.timestamp.seconds > cutoff.seconds || it.timestamp.seconds == cutoff.seconds && it.timestamp.nanoseconds >= cutoff.nanoseconds) }
+    }
     fun history(records: List<HistoryRecord>, owner: String, cutoff: TaskInstant, search: String): List<HistoryRecord> {
         require(records.size <= MAX_HISTORY_ITEMS) { "Test history exceeds supported limit" }
         val normalized = term(search)

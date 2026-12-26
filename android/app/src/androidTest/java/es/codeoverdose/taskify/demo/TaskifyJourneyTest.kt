@@ -2,8 +2,8 @@ package es.codeoverdose.taskify.demo
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.view.KeyEvent
 import androidx.core.view.ViewCompat
+import androidx.compose.ui.geometry.Rect
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -29,32 +29,55 @@ class TaskifyJourneyTest {
     private fun scrollTo(matcher: SemanticsMatcher) {
         compose.onNodeWithTag("task-list").performScrollToNode(matcher)
     }
-    private fun hideImeIfVisible(scenario: ActivityScenario<MainActivity>) {
-        var visible = false
+    private fun imeHidden(scenario: ActivityScenario<MainActivity>): Boolean {
+        var hidden = false
         scenario.onActivity { activity ->
-            visible = ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+            hidden = insets != null && !insets.isVisible(WindowInsetsCompat.Type.ime()) &&
+                insets.getInsets(WindowInsetsCompat.Type.ime()).bottom == 0
         }
-        if (visible) InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-        compose.waitUntil(10000) {
-            var hidden = false
-            scenario.onActivity { activity ->
-                hidden = ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == false
-            }
-            hidden
+        return hidden
+    }
+    private fun logImeFailure(scenario: ActivityScenario<MainActivity>) {
+        compose.onRoot(useUnmergedTree = true).printToLog("NativeDemoImeFocusFailure")
+        scenario.onActivity { activity ->
+            val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+            android.util.Log.e("NativeDemoImeFocusFailure", "imeVisible=" +
+                insets?.isVisible(WindowInsetsCompat.Type.ime()) + " imeBottom=" +
+                insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom)
         }
     }
 
-    private fun tapPersistedCheckbox(label: String) {
+    private fun tapPersistedCheckbox(scenario: ActivityScenario<MainActivity>, label: String) {
+        val beforeTap = DemoRepository(AtomicTaskStore(context.filesDir)).list().single()
         val matcher = hasContentDescription(label)
+        fun geometry(): Pair<Rect, Rect>? {
+            if (!imeHidden(scenario)) return null
+            val viewport = compose.onNodeWithTag("task-list").fetchSemanticsNode().boundsInRoot
+            val node = compose.onNodeWithContentDescription(label).assertIsDisplayed().assertIsEnabled().fetchSemanticsNode()
+            val bounds = node.boundsInRoot
+            return if (bounds.height >= node.size.height - 1f && bounds.width >= node.size.width - 1f &&
+                bounds.left >= viewport.left - 1f && bounds.right <= viewport.right + 1f &&
+                bounds.top >= viewport.top - 1f && bounds.bottom <= viewport.bottom + 1f) viewport to bounds else null
+        }
+        var settled: Pair<Rect, Rect>? = null
         compose.waitUntil(10000) {
             try {
                 scrollTo(matcher)
-                val node = compose.onNodeWithContentDescription(label).assertIsDisplayed().assertIsEnabled().fetchSemanticsNode()
-                node.boundsInRoot.height >= node.size.height - 1f && node.boundsInRoot.width >= node.size.width - 1f
-            } catch (_: AssertionError) { false }
+                compose.waitForIdle()
+                val current = geometry()
+                val stable = current != null && current == settled
+                settled = current
+                stable
+            } catch (_: AssertionError) { settled = null; false }
         }
+        // Re-prove the exact real, full target inside the settled viewport at the
+        // point of physical input. Never fall back to a semantic click or a retry.
         compose.waitForIdle()
-        compose.onNodeWithContentDescription(label).performTouchInput { click() }
+        assertNotNull(settled)
+        assertEquals(settled, geometry())
+        assertEquals(beforeTap, DemoRepository(AtomicTaskStore(context.filesDir)).list().single())
+        compose.onNodeWithContentDescription(label).performTouchInput { click(center) }
     }
 
     @Test fun actualEntryCreatesCompletesReopensAndSurvivesRecreation() {
@@ -74,6 +97,8 @@ class TaskifyJourneyTest {
             waitFor("error")
             compose.onNodeWithTag("error").assertIsDisplayed()
             scrollTo(hasTestTag("draft"))
+            assertEquals("ab", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertTrue(DemoRepository(AtomicTaskStore(context.filesDir)).list().isEmpty())
             compose.onNodeWithTag("draft").performTextClearance()
             val title = "<b>Tarea sintética Android</b>"
             compose.onNodeWithTag("draft").performTextInput(title)
@@ -81,14 +106,20 @@ class TaskifyJourneyTest {
             compose.onNodeWithTag("add").performClick()
             compose.waitUntil(10000) { DemoRepository(AtomicTaskStore(context.filesDir)).list().size == 1 }
             val createdTag = "task-" + DemoRepository(AtomicTaskStore(context.filesDir)).list().single().id
-            // A persisted record can precede the Compose acknowledgement clearing the draft.
-            // Require that actual acknowledgement before scrolling to the saved row, never a
-            // transient editable field with the same text.
-            compose.waitUntil(10000) {
-                try {
-                    scrollTo(hasTestTag("draft"))
-                    compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isEmpty()
-                } catch (_: AssertionError) { false }
+            // The actual UI ACK must clear the input and dismiss the IME on
+            // persisted success. No test focus manipulation or keyboard hide.
+            try {
+                compose.waitUntil(10000) {
+                    try {
+                        scrollTo(hasTestTag("draft"))
+                        compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isEmpty() &&
+                            compose.onAllNodes(hasTestTag("draft") and isFocused()).fetchSemanticsNodes().isEmpty() &&
+                            imeHidden(scenario)
+                    } catch (_: AssertionError) { false }
+                }
+            } catch (failure: Throwable) {
+                logImeFailure(scenario)
+                throw failure
             }
             compose.waitUntil(10000) {
                 try {
@@ -99,10 +130,9 @@ class TaskifyJourneyTest {
             }
             compose.onNodeWithTag(createdTag).assertIsDisplayed()
             compose.onNodeWithText(title).assertIsDisplayed()
-            // The create field can still own the soft keyboard after its ACK. Hide the
-            // actual IME and wait for a fully laid-out enabled checkbox before the pointer tap.
-            hideImeIfVisible(scenario)
-            tapPersistedCheckbox("Completar tarea: " + title)
+            // Confirm the real ACK left an available, fully laid-out target;
+            // completion and reopen each use exactly one physical pointer tap.
+            tapPersistedCheckbox(scenario, "Completar tarea: " + title)
             try {
                 compose.waitUntil(10000) { DemoRepository(AtomicTaskStore(context.filesDir)).list().single().completed }
             } catch (failure: Throwable) {
@@ -113,7 +143,7 @@ class TaskifyJourneyTest {
             compose.onNodeWithTag("completed").performClick()
             scrollTo(hasText(title))
             compose.onNodeWithText(title).assertIsDisplayed()
-            tapPersistedCheckbox("Volver a pendiente: " + title)
+            tapPersistedCheckbox(scenario, "Volver a pendiente: " + title)
             try {
                 compose.waitUntil(10000) { !DemoRepository(AtomicTaskStore(context.filesDir)).list().single().completed }
             } catch (failure: Throwable) {

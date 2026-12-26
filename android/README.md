@@ -1,6 +1,6 @@
 # Task0s native Android — current personal client and isolated test foundations
 
-The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desktop web client**, on 2026-12-25. The current personal composition and Gravity UI are described in AN-03e through AN-06c below. The original AN-01 section is historical test-foundation documentation, not the current product status.
+The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desktop web client**, on 2026-12-25. The current personal composition and Gravity UI are described in AN-03e through AN-07a below. The original AN-01 section is historical test-foundation documentation, not the current product status.
 
 ## What this slice does
 - Native launcher, Compose task list, create, complete and reopen.
@@ -34,7 +34,12 @@ CI uploads only the debug APK, public provenance/checksum and synthetic test evi
 ## Data contract and safety
 See [the shared field contract](../contracts/README.md). Tests preserve IDs, owner, order, literal task text, null dates, nanoseconds and local date boundaries. This proves compatible **synthetic projections**, not network synchronization. The Android sandbox cannot connect to the web/Firebase and cannot change an existing account.
 
-The repository serializes across instances and confirms exact persisted content before reporting a successful save. AtomicFile is finalized before a separate byte-for-byte read-back (outside the rollback path); the repository also verifies its store contract. A discarded write or failed post-commit read is **unconfirmed**, never described as a guaranteed rollback. Mutations are fenced until an explicit successful local reload; the draft and last confirmed view remain, with no automatic create replay. Corrupt/foreign/duplicate data is an error, not silently cleared or described as empty. Backup and transfer are disabled for the sandbox. Retry does not overwrite a failed load.
+The repository serializes across instances and confirms exact persisted content before reporting a successful save. AtomicFile is finalized before a separate byte-for-byte read-back (outside the rollback path); the repository also verifies its store contract. A discarded write or failed post-commit read is **unconfirmed**, never described as a guaranteed rollback. Mutations are fenced until an explicit successful local reload; the draft and last confirmed view remain, with no automatic create replay. Corrupt/foreign/duplicate data is an error, not silently cleared or described as empty. Backup and transfer are disabled for the sandbox. Retry does not overwrite a failed load. The demo's successful persisted create
+acknowledgement clears the draft and dismisses the real Compose input/IME, so the list remains
+available for physical completion/reopen. Failed validation or writes do not trigger that
+dismissal or reset. The actual entry test checks invalid draft preservation, no invalid write,
+successful acknowledgement and hidden real IME, stable visible checkbox bounds, one physical
+tap for each transition, persisted state and recreation. This is separate from the personal app.
 
 ## Next independently reviewed slices
 1. Supported Android Google authentication and Firebase adapter **designed first**: confirm same project/UID, app registration/certificate configuration, owner isolation, concurrent writes/history/deletion semantics, schema compatibility and bounded free quotas. No production configuration, rules or real-data writes without scoped authorization.
@@ -1020,3 +1025,44 @@ Mandatory 320dp/150% Compose screenshots/contracts, pure admission/recovery/owne
 real SDK capacity contract and all previous tests/Pages 41-byte-asset isolation remain. The
 private personal prerelease compiles9 (0.9.3-capacity), synthetic same-signer upgrade10. Physical
 Google/device acceptance and stable release remain separate.
+
+
+### AN-07a — History paging without a full-window claim
+
+The live product uses only readHistorySegment/watchHistorySegment with an opaque snapshot
+cursor scoped to exact adapter, SessionTicket and HistoryWindow. Old direct bounded history
+methods are retained only for synthetic compatibility checks; unavailable new transport fails
+closed, never falls back to a full query. The existing query order is timestamp DESC plus the
+SDK's implicit document-name direction; the view filters without re-sorting. All returned
+rows including the +1 lookahead are validated. The unfiltered last visible raw document is
+exclusive cursor; no additional index or production schema change. Fixed civil cutoff/zone
+are model/session-local and refreshed only on leaving/re-entering the view.
+
+The segment is one active bounded SDK query, limit 51/101/151/201/251, explicitly expanded
+from the same anchor. The previous confirmed prefix must match the new read exactly; the old
+listener guards the read until replacement, then the new listener must first confirm matching
+rows/hasMore without cache/pending metadata. Its identity/epoch invalidates queued work on
+change/metadata/error/close/pause/signout/disposal. Initial stale metadata never publishes and
+has a read deadline. At250, explicit older segment replaces prior rows from the last raw cursor;
+no retained anchor chain, no prefetch, no hidden cap at500. Each model keeps at most 250
+rendered history rows and one listener; candidate read result bounded251. Read failure or
+mismatch leaves prior rows/time historical and disables old cursor until deliberate restart
+from the beginning of that exact cutoff. Outside the active segment, backdated/new records
+can change independently and require explicit refresh. No atomic current whole-window claim.
+
+History search shows only the actual loaded segment; no-match is not global and More remains
+reachable. Pure traversal/race/cutoff/owner tests, actual 320dp/150% segment controls and synthetic
+SDK D >500 boundary/cursor/listener tests require Android 571 unique records in exact raw
+SDK order at both 50- and 250-row cursors. The pinned Web SDK 9.23 raw query must contain the
+same 571 IDs and every exact timestamp, with only one adjacent Unicode imported-key tie
+ordered differently. Actual 50- and 250-row Web cursor traversals each omit exactly its
+supplementary-character ID (570 unique records), no other omission/duplicate/unexpected record,
+and preserve all 569 canonical ASCII keys in exact native order. The separate known-negative
+receipt explicitly characterizes this existing pinned Web limitation; it is not Web Unicode
+paging acceptance. Neither Android product nor Web sources perform a local re-sort. Desktop
+cutoff/cursor integrity is separate TF-04d backlog; no deployed Web change. The unlimited raw
+comparison query is only a synthetic emulator test oracle. A/B/C
+legacy SDK contracts, 200 task capacity/create admission/WriteFence and prior UI evidence remain.
+No writes, retention changes, production data, paid services, new privileges or Web changes.
+Candidate10 (0.9.4-history), actual synthetic upgrade11; independent exact proof and private signing
+required separately.

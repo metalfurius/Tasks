@@ -46,7 +46,7 @@ try {
         storeSdk.connectFirestoreEmulator(db, '127.0.0.1', 8080);
         window.testClient = { auth, db, authSdk, storeSdk, password };
         const ids = {};
-        for (const account of ['A', 'B', 'C']) {
+        for (const account of ['A', 'B', 'C', 'D']) {
             const user = await authSdk.createUserWithEmailAndPassword(auth, 'taskify-test-' + account.toLowerCase() + '@example.invalid', password);
             ids[account] = user.user.uid;
             await authSdk.signOut(auth);
@@ -149,7 +149,7 @@ try {
     ], { stdio: 'inherit', timeout: 600000, env: { ...process.env, JAVA_HOME: process.env.TASKIFY_GRADLE_JAVA_HOME } });
     const nativePassed = result.status === 0;
     if (!nativePassed) console.log('Collecting available synthetic screenshots from failed suite; no passing receipt will be written.');
-    for (const nativeEvidence of ['firebase-capacity-contract.json', 'firebase-calendar-contract.json', 'firebase-calendar-stale.png', 'firebase-read-continuity-draft.png', 'firebase-read-continuity-contract.json', 'firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png', 'firebase-native-feedback.png', 'firebase-native-home-density.json', 'firebase-native-focus-target.png', 'firebase-native-gravity-empty.png', 'firebase-native-gravity-error.png', 'firebase-native-date-picker.png', 'firebase-native-time-picker.png', 'firebase-native-date-selected.png', 'firebase-native-date-contract.json', 'firebase-native-theme-light.png', 'firebase-native-theme-sepia.png', 'firebase-native-theme-midnight.png', 'firebase-native-theme-midnight-restored.png', 'firebase-native-theme-dark.png', 'firebase-native-theme-contract.json']) {
+    for (const nativeEvidence of ['firebase-history-paging-contract.json', 'firebase-capacity-contract.json', 'firebase-calendar-contract.json', 'firebase-calendar-stale.png', 'firebase-read-continuity-draft.png', 'firebase-read-continuity-contract.json', 'firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png', 'firebase-native-feedback.png', 'firebase-native-home-density.json', 'firebase-native-focus-target.png', 'firebase-native-gravity-empty.png', 'firebase-native-gravity-error.png', 'firebase-native-date-picker.png', 'firebase-native-time-picker.png', 'firebase-native-date-selected.png', 'firebase-native-date-contract.json', 'firebase-native-theme-light.png', 'firebase-native-theme-sepia.png', 'firebase-native-theme-midnight.png', 'firebase-native-theme-midnight-restored.png', 'firebase-native-theme-dark.png', 'firebase-native-theme-contract.json']) {
         const pull = spawnSync('adb', [
             'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/' + nativeEvidence,
             path.join(root, evidence, nativeEvidence),
@@ -162,6 +162,102 @@ try {
     const nativeDate = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-native-date-contract.json'), 'utf8'));
     const readContinuity = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-read-continuity-contract.json'), 'utf8'));
     assert.deepEqual(readContinuity, { realSdkCommit: true, actualServerReadFailedOffline: true, priorProjectionRetained: true, readOnlyUntilServer: true, noReplay: true, oneCreateOneHistory: true, explicitRecovery: true, durableOffline: false });
+    const historyPaging = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-history-paging-contract.json'), 'utf8'));
+    const { finalIds, finalRawRecords, ...historyProof } = historyPaging;
+    assert.deepEqual(historyProof, { actualSdk:true, isolatedSyntheticOwner:true, boundaryCounts:[0,1,49,50,51,100,101,500,501,563], progressiveLimits:[50,100,150,200,250], rawSdkOrder:true, tiesAndInclusiveCutoff:true, unicodeTieOrderVerified:true, unicodeCursorBoundaryVerified:true, subMillisecondNanosOrderVerified:true, wrongCursorRejected:true, headMiddleTailLive:true, cachePendingNotConfirmed:true, offlineServerReadRejected:true, foreignReadDenied:true, readQueriesNoWrites:true, beforeCutoffRetained:true, productionData:false });
+    assert.equal(finalIds.length, 571); assert.equal(new Set(finalIds).size, 571);
+    assert.deepEqual(finalRawRecords.map(row => row.id),finalIds,'Native exact raw SDK records and cursor must agree');
+    // Independently traverse the exact same fixed owner/cutoff with the pinned Web SDK.
+    // Only the synthetic local D owner is used; deployed PC runtime remains unchanged.
+    const webHistory = await page.evaluate(async () => {
+        const { auth, db, authSdk, storeSdk, password } = window.testClient;
+        const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-d@example.invalid', password);
+        const owner = user.user.uid;
+        const base = storeSdk.query(storeSdk.collection(db, 'history'), storeSdk.where('userId','==',owner),
+            storeSdk.where('timestamp','>=',new storeSdk.Timestamp(1600000000,123456000)), storeSdk.orderBy('timestamp','desc'));
+        const checkedRows = snapshot => {
+            if(snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) throw Error('Unconfirmed Web history');
+            return snapshot.docs.map(doc => {
+                const data = doc.data();
+                if(data.userId !== owner || !(data.timestamp instanceof storeSdk.Timestamp)) throw Error('Invalid or foreign Web history');
+                return {id:doc.id, seconds:data.timestamp.seconds, nanoseconds:data.timestamp.nanoseconds};
+            });
+        };
+        try {
+            // Unlimited query is a test-only oracle over owner D in the local
+            // emulator, never a production query or pagination implementation.
+            const raw = checkedRows(await storeSdk.getDocsFromServer(base));
+            const traverse = async limit => {
+                const ids = []; let after = null;
+                for (let i=0;i<20;i++) {
+                    const q = after === null ? storeSdk.query(base,storeSdk.limit(limit+1)) :
+                        storeSdk.query(base,storeSdk.startAfter(after),storeSdk.limit(limit+1));
+                    const snapshot = await storeSdk.getDocsFromServer(q);
+                    const shown = checkedRows(snapshot).slice(0,limit);
+                    ids.push(...shown.map(row => row.id));
+                    if(snapshot.size<=limit) return ids;
+                    after=snapshot.docs[shown.length-1];
+                }
+                throw Error('Synthetic Web paging exceeded expected bound');
+            };
+            return { paged50:await traverse(50), paged250:await traverse(250), raw };
+        } finally { await authSdk.signOut(auth); }
+    });
+    const webRawIds = webHistory.raw.map(row => row.id);
+    assert.equal(webRawIds.length,571); assert.equal(new Set(webRawIds).size,571);
+    assert.deepEqual(new Set(webRawIds),new Set(finalIds),'Both full raw SDK queries must observe the same complete ID set');
+    const bmp = 'paging-d-0316\uE000';
+    const supplementary = 'paging-d-0316\uD83E\uDDEA';
+    assert.deepEqual(finalIds.slice(249,251),[supplementary,bmp],'Android exact Unicode tie crosses both page boundaries');
+    assert.deepEqual(webRawIds.slice(249,251),[bmp,supplementary],'Pinned Web SDK exact Unicode tie crosses both page boundaries');
+    const expectedWebRaw = [...finalRawRecords];
+    [expectedWebRaw[249],expectedWebRaw[250]] = [expectedWebRaw[250],expectedWebRaw[249]];
+    assert.deepEqual(webHistory.raw,expectedWebRaw,'Only the known adjacent Unicode document-key tie order may differ; every exact timestamp must match');
+    const pair = new Set([bmp,supplementary]);
+    const canonicalIds = finalIds.filter(id => !pair.has(id));
+    assert.equal(canonicalIds.length,569);
+    assert.ok(canonicalIds.every(id => /^[\x00-\x7F]+$/.test(id)));
+    assert.deepEqual(webRawIds.filter(id => !pair.has(id)),canonicalIds,'Complete raw ASCII ID order agrees');
+    const knownWebUnicodeCursorDefect = [];
+    for(const [limit, paged] of [[50,webHistory.paged50],[250,webHistory.paged250]]) {
+        const webPagedSet = new Set(paged);
+        const observed = {
+            limit, rawCount:webRawIds.length, pagedCount:paged.length,
+            missing:webRawIds.filter(id => !webPagedSet.has(id)),
+            unexpected:paged.filter(id => !webRawIds.includes(id)),
+            duplicateIds:[...webPagedSet].filter(id => paged.filter(entry => entry === id).length > 1),
+            firstMismatch:webRawIds.findIndex((id,index) => id !== paged[index])
+        };
+        // Known-negative characterization of the *unchanged* pinned 9.23
+        // desktop SDK, reproduced at both actual cursor boundaries. The
+        // Android product must still pass its complete 571-record traversal.
+        // Do not treat arbitrary missing IDs, a duplicate, or a different
+        // ordering as acceptable; an SDK fix requires updating this oracle.
+        console.log('Pinned Web 9.23 synthetic Unicode cursor limitation', JSON.stringify(observed));
+        assert.deepEqual(observed,{
+            limit, rawCount:571, pagedCount:570, missing:[supplementary],
+            unexpected:[], duplicateIds:[], firstMismatch:250
+        },'Only the explicitly reproduced pinned Web Unicode cursor omission is characterized');
+        assert.deepEqual(paged,webRawIds.filter(id => id !== supplementary),'Every other paginated record must retain exact raw SDK order');
+        assert.deepEqual(paged.filter(id => !pair.has(id)),canonicalIds,'All 569 canonical ASCII records must survive in exact native order');
+        knownWebUnicodeCursorDefect.push(observed);
+    }
+    const byId = new Map(webHistory.raw.map(row => [row.id,row]));
+    for(const id of [bmp,supplementary]) {
+        assert.deepEqual(byId.get(id),{id,seconds:1600000063,nanoseconds:123456000},'Exact equal Unicode tie timestamp');
+    }
+    for(const [id,nanoseconds] of [['paging-d-nano-low',123457000],['paging-d-nano-high',123458000]]) {
+        assert.deepEqual(byId.get(id),{id,seconds:1600000000,nanoseconds},'Exact unequal sub-millisecond timestamp');
+    }
+    assert.ok(webRawIds.indexOf('paging-d-nano-high') < webRawIds.indexOf('paging-d-nano-low'));
+    // Raw synthetic proof retained for independent review of exact equality
+    // and the one known-negative Web omission; no UID/account metadata.
+    await fs.writeFile(path.join(evidence,'web-history-paging-oracle.json'),JSON.stringify({
+        pinnedWebSdk:'9.23.0', syntheticOwnerD:true, productionData:false,
+        sourceSha:process.env.SOURCE_SHA, rawRecords:webHistory.raw,
+        paged50:webHistory.paged50, paged250:webHistory.paged250,
+        knownUnicodeCursorDefect:knownWebUnicodeCursorDefect
+    },null,2)+'\n');
     const capacityContract = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-capacity-contract.json'), 'utf8'));
     assert.deepEqual(capacityContract, { actualSdk:true, isolatedSyntheticOwner:true, tasksBeforeCreate:199, tasksFull:200, fullCreateNoWrite:true, existingMutationsAtFull:true, taskOverflowAtLeast:201, taskWatchNoPartial:true, historyFull:500, historyOverflowAtLeast:501, historyWatchNoPartial:true, historyCutoffInclusive:true, taskFixturesCleaned:true, productionData:false });
     const calendarAgenda = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-calendar-contract.json'), 'utf8'));
@@ -273,8 +369,8 @@ try {
         status: 'passed', project, production: false, googleSignIn: false, physicalAndroid: false,
         androidRuntimeApi: 36, taskCount: roundtrip.records.length, nativeWebSdkRoundTrip: true, nativeHomeVisibleRows,
         nativeDatePickerCivil: true, nativeDatePickerDuePrecision: true, nativePersistedDateClear: true, nativeProvisionalDateRotation: true, nativeLocalThemes: nativeThemes.modes, nativeThemeRestored: nativeThemes.restored, nativeThemePrivateDiskPreference: true, nativeThemeRenderedBarContrast: true,
-        realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda, nativeCapacity: capacityContract,
-        historyReadOnly30DayWindow: true, historyConfirmedLiveUpdate: true, historyFixtureCount: roundtrip.recentFixtureIds.length,
+        realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda, nativeCapacity: capacityContract, nativeHistoryPaging: historyProof, historyCrossClientFullRawRecordsVerified:true, historyAndroidRawCursorOrderVerified:true, historyAndroidStableSyntheticRows:finalIds.length, historyWeb923UnicodeCursorKnownDefect:knownWebUnicodeCursorDefect, historyWebUnicodePaginatedCompleteness:false, historyCanonicalAsciiOrderVerified:true,
+        historyReadOnly30DayWindow: true, historyConfirmedLiveChange: true, historyExplicitRefresh: true, historyFixtureCount: roundtrip.recentFixtureIds.length,
         unicodeLiteralTaskSearch: true, historyForeignReadDenied: true,
         nativeWebSdkPendingOrder: true, orderFixtureCount: orderAfter.records.length, pendingOrderIds: expectedOrder,
         orderExistingFieldsPreserved: true, orderNoHistoryMutation: true,

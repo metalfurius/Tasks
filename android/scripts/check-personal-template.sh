@@ -160,7 +160,7 @@ PY
     echo "Expected synthetic $name launcher state not observed"; return 1
 }
 adb install "$work/absent-signed.apk"
-adb shell dumpsys package "$package" | grep 'versionCode=9 '
+adb shell dumpsys package "$package" | grep 'versionCode=10 '
 initial="$(first_install)"
 test -n "$initial"
 assert_state closed absent
@@ -175,26 +175,26 @@ test "$(first_install)" = "$initial"
 # Compile a separate synthetic version 8, never modify an APK manifest or the
 # copied, verified version-7 public artifact. No test behavior is in the runtime.
 gradle -p android --no-daemon :taskifyPersonal:assemblePersonalRelease \
-    -PtaskifyPersonalTemplate=true -PtaskifyPersonalTemplateUpgradeProbe=10
+    -PtaskifyPersonalTemplate=true -PtaskifyPersonalTemplateUpgradeProbe=11
 shopt -s nullglob
-v10=(android/taskifyPersonal/build/outputs/apk/personal/release/*-unsigned.apk)
-test "${#v10[@]}" -eq 1
-cp "${v10[0]}" "$work/v10-template.apk"
-"$tools/aapt2" dump badging "$work/v10-template.apk" | grep -E "^package: name='es.codeoverdose.taskify' versionCode='10'"
-v10sha="$(sha256sum "$work/v10-template.apk" | cut -d ' ' -f1)"
-python3 "$helper" inject --template "$work/v10-template.apk" --template-sha256 "$v10sha" \
-    --config "$work/matching.json" --out "$work/v10-unsigned.apk" >/dev/null
-sign "$work/v10-unsigned.apk" v10
-python3 "$helper" verify --template "$work/v10-template.apk" --template-sha256 "$v10sha" \
-    --config "$work/matching.json" --apk "$work/v10-aligned.apk" >/dev/null
-python3 "$helper" verify --template "$work/v10-template.apk" --template-sha256 "$v10sha" \
-    --config "$work/matching.json" --apk "$work/v10-signed.apk" --signed >/dev/null
-adb install -r "$work/v10-signed.apk"
-adb shell dumpsys package "$package" | grep 'versionCode=10 '
+v11=(android/taskifyPersonal/build/outputs/apk/personal/release/*-unsigned.apk)
+test "${#v11[@]}" -eq 1
+cp "${v11[0]}" "$work/v11-template.apk"
+"$tools/aapt2" dump badging "$work/v11-template.apk" | grep -E "^package: name='es.codeoverdose.taskify' versionCode='11'"
+v11sha="$(sha256sum "$work/v11-template.apk" | cut -d ' ' -f1)"
+python3 "$helper" inject --template "$work/v11-template.apk" --template-sha256 "$v11sha" \
+    --config "$work/matching.json" --out "$work/v11-unsigned.apk" >/dev/null
+sign "$work/v11-unsigned.apk" v11
+python3 "$helper" verify --template "$work/v11-template.apk" --template-sha256 "$v11sha" \
+    --config "$work/matching.json" --apk "$work/v11-aligned.apk" >/dev/null
+python3 "$helper" verify --template "$work/v11-template.apk" --template-sha256 "$v11sha" \
+    --config "$work/matching.json" --apk "$work/v11-signed.apk" --signed >/dev/null
+adb install -r "$work/v11-signed.apk"
+adb shell dumpsys package "$package" | grep 'versionCode=11 '
 test "$(first_install)" = "$initial"
 assert_state ready upgraded
 test "$(sha256sum "$template" | cut -d ' ' -f1)" = "$original_sha"
-printf '%s\n' '{"offline":true,"absentClosed":true,"malformedClosed":true,"wrongSignerClosed":true,"matchingReadyWithoutLogin":true,"signerMatched":true,"onlyV2V3":true,"entriesPreserved":true,"version9To10SameInstall":true,"preferencesNotExercised":true,"publicTemplateUnchanged":true}' \
+printf '%s\n' '{"offline":true,"absentClosed":true,"malformedClosed":true,"wrongSignerClosed":true,"matchingReadyWithoutLogin":true,"signerMatched":true,"onlyV2V3":true,"entriesPreserved":true,"version10To11SameInstall":true,"preferencesNotExercised":true,"publicTemplateUnchanged":true}' \
     > "$evidence/synthetic-personal-template-contract.json"
 adb shell am force-stop "$package"
 adb uninstall "$package"

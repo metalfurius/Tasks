@@ -133,6 +133,84 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         return ClientSubscription { registration.remove() }
     }
 
+    /** The token never leaves this process, and only this adapter can use it.
+     * A real SDK DocumentSnapshot cursor preserves the backend's document-key
+     * tie-break for equal timestamps without changing the query/index shape. */
+    private class SegmentCursor(
+        val adapter: FirebaseTaskAdapter,
+        val ticket: SessionTicket,
+        val window: HistoryWindow,
+        val snapshot: DocumentSnapshot,
+    ) : HistoryCursor
+
+    private fun segmentQuery(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int): com.google.firebase.firestore.Query {
+        checkSession(ticket)
+        require(limit in HISTORY_PAGE_SIZE..HISTORY_SEGMENT_MAX && limit % HISTORY_PAGE_SIZE == 0)
+        var query = db.collection("history")
+            .whereEqualTo("userId", ticket.uid)
+            .whereGreaterThanOrEqualTo("timestamp", FirebaseTaskProjection.timestamp(window.cutoff))
+            .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+        if (after != null) {
+            val cursor = after as? SegmentCursor ?: throw IllegalArgumentException("Unknown history cursor")
+            require(cursor.adapter === this && cursor.ticket == ticket && cursor.window == window) { "History cursor belongs to a different session or window" }
+            query = query.startAfter(cursor.snapshot)
+        }
+        return query.limit((limit + 1).toLong())
+    }
+
+    private fun projectSegment(documents: List<DocumentSnapshot>, ticket: SessionTicket, window: HistoryWindow, limit: Int): HistorySegment {
+        require(documents.size <= limit + 1)
+        // Validate the sentinel too; do not silently discard malformed or foreign
+        // records, and do not reorder or post-filter the SDK's raw ordered result.
+        val ids = HashSet<String>()
+        val lowerBound = FirebaseTaskProjection.timestamp(window.cutoff)
+        var previous: Timestamp? = null
+        val records = documents.map { doc ->
+            require(doc.exists() && doc.getString("userId") == ticket.uid && ids.add(doc.id))
+            val timestamp = doc.getTimestamp("timestamp") ?: error("Missing confirmed history timestamp")
+            require(timestamp >= lowerBound && (previous?.let { timestamp <= it } ?: true))
+            previous = timestamp
+            HistoryRecord(doc.id, ticket.uid, doc.getString("action") ?: error("Missing history action"),
+                doc.getString("taskText") ?: error("Missing history text"), TaskInstant(timestamp.seconds, timestamp.nanoseconds))
+        }
+        val more = records.size > limit
+        val displayed = records.take(limit)
+        // Anchor the last displayed raw row, never the invisible n+1 sentinel.
+        val next = if (more) SegmentCursor(this, ticket, window, documents[limit - 1]) else null
+        return HistorySegment(displayed, more, next)
+    }
+
+    override suspend fun readHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int): HistorySegment {
+        val query = segmentQuery(ticket, window, after, limit)
+        val receipt = writes.beginRead(ticket.uid)
+        val result = query.get(Source.SERVER).confirmed()
+        checkSession(ticket)
+        check(!result.metadata.isFromCache && !result.metadata.hasPendingWrites()) { "Unconfirmed history snapshot" }
+        writes.verifyRead(receipt)
+        val segment = projectSegment(result.documents, ticket, window, limit)
+        writes.verifyRead(receipt)
+        checkSession(ticket)
+        return segment
+    }
+
+    override fun watchHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int,
+        changed: (HistorySegment?, Exception?, Boolean) -> Unit): ClientSubscription {
+        val registration = segmentQuery(ticket, window, after, limit).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+            if (!acceptsSession(ticket)) return@addSnapshotListener
+            if (error != null) changed(null, error, false)
+            else if (snapshot != null) {
+                if (snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites()) changed(null, null, true)
+                else try {
+                    val segment = projectSegment(snapshot.documents, ticket, window, limit)
+                    if (acceptsSession(ticket)) changed(segment, null, false)
+                } catch (invalid: Exception) {
+                    if (acceptsSession(ticket)) changed(null, invalid, false)
+                }
+            }
+        }
+        return ClientSubscription { registration.remove() }
+    }
+
     private fun history(ticket: SessionTicket, action: String, text: String): Map<String, Any> = mapOf(
         "userId" to ticket.uid, "action" to action, "taskText" to text, "timestamp" to Timestamp.now(),
     )

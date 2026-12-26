@@ -56,7 +56,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(coreVm, /if \(!mutableState.value.canCreate\) return false/);
     assert.match(coreVm, /validateTasks\(ticket, tasks\)\s*(?:\/\/[^\n]*\n\s*)?(?:val savedAfterDeadline = )?repository.recover\(ticket\)/);
     assert.match(coreVm, /!pendingResult && feedbackKind == TaskFeedbackKind.CREATED && failure is CreateCapacityReached/);
-    assert.match(coreVm, /historyCutoff \?: TaskifyViews.cutoff\(\)/);
+    assert.match(coreVm, /historyCutoff \?: TaskifyViews.cutoff\(zone = zone\)/);
     const personalCapacity = await read('android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalCapacityJourneyTest.kt');
     assert.match(personalCapacity, /capacity-editor-overflow-contract.json/);
     assert.match(personalCapacity, /capacity-history-contract.json/);
@@ -67,6 +67,21 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(screen, /canAdd = enabled && state.canCreate/);
     assert.match(screen, /Modifier.size\(48.dp\).testTag\("cancel-editor"\)/);
     assert.match(screen, /historyLastConfirmedAt != null/);
+    assert.match(coreVm, /previous.segment.rows.size\) == previous.segment.rows/);
+    assert.match(coreVm, /result.rows.size > previous.segment.rows.size/);
+    assert.match(coreVm, /activeHistory !== target/);
+    assert.match(coreVm, /sameHistorySegment\(result, verified\)/);
+    assert.match(coreVm, /source.limit == HISTORY_SEGMENT_MAX/);
+    assert.match(coreVm, /historyWatchDeadline\?\.cancel\(\)/);
+    assert.match(coreVm, /historyListener\?\.close\(\)/);
+    assert.doesNotMatch(coreVm, /repository\.(listHistory|watchHistory)\(/);
+    assert.match(screen, /TaskifyViews.historySegment\(state.history,/);
+    assert.match(screen, /model.loadOlderHistory\(\)/);
+    assert.match(screen, /model.pauseHistory\(\)/);
+    const historyContract = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/HistoryPaging.kt');
+    assert.match(historyContract, /HISTORY_PAGE_SIZE = 50/);
+    assert.match(historyContract, /HISTORY_SEGMENT_MAX = 250/);
+
     assert.match(screen, /expectedDeleteEpoch == state.readInvalidationEpoch/);
     assert.match(screen, /model.delete\(selectedDelete.id, expectedDeleteEpoch\)/);
     assert.match(screen, /Scaffold\(/);
@@ -266,8 +281,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(personal, /!enableTemplate \|\| it.buildType != "release"/);
     assert.match(personal, /isDebuggable = false/);
     assert.match(personal, /signingConfig = null/);
-    assert.match(personal, /versionCode = if \(upgradeProbe == "10"\) 10 else 9/);
-    assert.match(personal, /upgradeProbe == "10" &&[\s\S]*?GITHUB_ACTIONS"\).orNull == "true"/);
+    assert.match(personal, /versionCode = if \(upgradeProbe == "11"\) 11 else 10/);
+    assert.match(personal, /upgradeProbe == "11" &&[\s\S]*?GITHUB_ACTIONS"\).orNull == "true"/);
     assert.match(personal, /withFlavor\("connection" to "fixture"\)\)[\s\S]*?if \(it.buildType != "debug"\) it.enable = false/);
     assert.match(personal, /implementation\(project\(":googleIdentity"\)\)/);
     assert.match(personal, /implementation\(project\(":firebaseClient"\)\)/);
@@ -395,6 +410,14 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(create, /if \(before.size == MAX_DEMO_TASKS\) throw CreateCapacityReached\(before\)/);
     assert.match(adapter, /documents.size > MAX_DEMO_TASKS\) throw ConfirmedCapacityExceeded\(CapacityKind.TASKS, documents.size\)/);
     assert.match(adapter, /documents.size > MAX_HISTORY_ITEMS\) throw ConfirmedCapacityExceeded\(CapacityKind.HISTORY, documents.size\)/);
+    assert.match(adapter, /cursor.adapter === this && cursor.ticket == ticket && cursor.window == window/);
+    assert.match(adapter, /query.startAfter\(cursor.snapshot\)/);
+    assert.match(adapter, /query.limit\(\(limit \+ 1\).toLong\(\)\)/);
+    assert.match(adapter, /documents\[limit - 1\]/);
+    const sdkHistoryPaging = await read('android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseHistoryPagingTest.kt');
+    assert.match(sdkHistoryPaging, /clients.session.login\("D"\)/);
+    assert.match(sdkHistoryPaging, /firebase-history-paging-contract.json/);
+
     assert.match(create, /db\.batch\(\)/);
     assert.doesNotMatch(create, /transaction\.get\(ref\)/);
     const historyQuery = adapter.split('private fun historyQuery(')[1]?.split('private fun history(ticket:')[0];
@@ -457,8 +480,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(templateProbe, /airplane-mode enable/);
     assert.match(templateProbe, /--v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true/);
     assert.match(templateProbe, /:taskifyPersonal:assemblePersonalRelease/);
-    assert.match(templateProbe, /-PtaskifyPersonalTemplateUpgradeProbe=10/);
-    assert.match(templateProbe, /adb install -r "\$work\/v10-signed.apk"/);
+    assert.match(templateProbe, /-PtaskifyPersonalTemplateUpgradeProbe=11/);
+    assert.match(templateProbe, /adb install -r "\$work\/v11-signed.apk"/);
     assert.match(templateProbe, /test "\$\(first_install\)" = "\$initial"/);
     assert.match(workflow, /:taskifyPersonal:tasks -PtaskifyPersonalEnable=true/);
     assert.match(personal, /androidx.work:work-runtime-ktx:2.12.0/);

@@ -18,14 +18,12 @@ current product or a migration destination. Read [the native contract](android/R
 for identity, uncertainty, signing, reminder and privacy limits. Desktop web remains available
 at [codeoverdose.es/Tasks](https://codeoverdose.es/Tasks/), with unchanged published assets.
 
-**The next release is a prerelease, not stable 1.0.** Android makes its existing capacity
-boundaries explicit instead of treating a full list as a generic error. A confirmed total
-of 200 tasks includes pending and completed items: new creates stop, while existing supported
-edits, completion/reopening and deliberate deletion remain available. Completion does not free
-a slot. Confirmed overflow reports only a known lower bound, never a fabricated total or
-partial current calendar/list. The last successful same-model owner projection remains
-historical read-only until a complete server retry. History has a distinct 500-record cap
-within its 30-day-at-open browsing window and preserves only that window's prior reading.
+**The next release is a prerelease, not stable 1.0.** History is now a bounded, read-only
+segmented feed rather than rejecting more than 500 recent entries. Each explicit load reads
+and verifies one current segment (50 to 250 ordered entries, one extra lookahead). At 250,
+“Mostrar tramo anterior” advances from the last displayed exact server cursor and replaces
+the retained segment; no cumulative full-history claim or hidden 500 stop. The independent
+200-total-task limit, safe create refusal and task read/write recovery remain unchanged.
 
 ### Gates toward a real 1.0
 
@@ -86,6 +84,7 @@ This is the single ordered roadmap and delivery queue, not a list of already-shi
 | AN-03 | Signing/upgrades and recovery | Stable private signing/upgrades delivered; same-process read continuity next; durable offline/cold recovery still separate design gate |
 | TF-04a / TF-04b | Native calendar and Kanban, compatible desktop task operations | Planned after native core and data/identity validation |
 | TF-04c | Actual EN/ES/FR localization across supported core clients | Planned |
+| TF-04d | Desktop History cutoff and imported Unicode document-key cursor integrity | Planned separate desktop compatibility slice; native paging is independent |
 | TF-03 | Per-account durable data, conflicts/replay/deletion and honest pending state | Native-first; separate retention/backend gates where applicable |
 | TF-05a / TF-05b | Collaboration and Android reminders/widgets | Design gates for access/backend/notification permissions |
 | TF-01b | Further mobile-web/PWA/offline-shell expansion | Frozen; preserve existing web identity and regression |
@@ -110,6 +109,14 @@ This is the first mobile installation UX slice, not a complete PWA or APK releas
 - **TF-04a Calendar:** define the due-date/time zone contract explicitly before showing dates. Add a real calendar view of the signed-in user's tasks, with actionable dates/day view, clear empty and unavailable states, and consistent links to add/edit/complete/reopen using the existing task services. Preserve dates and identity across navigation; test date boundaries, no-date tasks, filtering, touch/keyboard and desktop. Do not duplicate or expose records from another account.
 - **TF-04b Kanban:** implement real task columns and observable transitions (start with the existing pending/completed state; additional status/schema changes require a decision). Preserve task identity, order, existing history/update rules and failed-save rollback. Provide touch and keyboard-equivalent movement, avoid hidden destructive operations, and test coexistence with Home/Calendar, account change, and concurrent/realtime state.
 - **TF-04c Localization:** translate actual UI labels, validation, empty/progress/error states and in-page reminders in EN/ES/FR using a consistent locale preference. Preserve user-authored task/history text verbatim; do not interpret it as HTML or translate private text via an external service. Verify locale switching/reload, fallback behavior, date formatting, accessibility and destructive-confirmation semantics in all supported languages.
+
+- **TF-04d Desktop History integrity:** reconcile the existing desktop history pagination
+  cutoff with the same frozen civil-window semantics and investigate the pinned Web SDK 9.23
+  document-key comparator/cursor discrepancy at imported non-ASCII equal-timestamp boundaries.
+  It must traverse exact records without missing/duplicate entries, with a separately reviewed
+  desktop regression contract, including representative canonical auto-generated ASCII IDs and
+  synthetic imported Unicode ties. No desktop source, SDK upgrade, schema, index or rules change
+  is part of the native History delivery.
 
 ### TF-03 — durable, account-safe offline task experience
 
@@ -425,3 +432,50 @@ read-only history, exact retry and safe existing mutations. A/B cross-client evi
 unchanged; the local C audit stays append-only until emulator teardown. Web 41 assets, production
 schema/rules, permissions, storage, signing and cost policy are unchanged. Candidate versionCode
 9 / 0.9.3-capacity, synthetic upgrade 10; no physical-device or stable-1.0 claim.
+
+
+### AN-07a — Bounded native History segments (prerelease)
+
+History uses the existing owner equality, inclusive timestamp cutoff and descending timestamp
+query. The civil 30-day cutoff and display zone are frozen when the browsing view opens. The
+actual Firestore SDK result order (including its implicit descending document-name tie order)
+is preserved through rendering/search. Cursor tokens are opaque, process-only and bound to
+exact adapter, owner ticket, cutoff and browsing generation; they anchor the last delivered
+unfiltered raw document snapshot, never a filtered row or the invisible lookahead. There is
+no new explicit ordering field/index, date quantization, schema/rule change or production data.
+
+Explicit earlier loads reread the current segment at 50/100/150/200/250 plus one lookahead.
+Known old rows must be an exact prefix; a replacement is published only after its single
+confirmed no-pending-writes live query matches the candidate. The previous listener guards the
+in-flight read and is then retired before installing the next. Any active-segment content/order,
+identity or has-more change, failed/stale read or lifecycle pause invalidates its cursor and
+keeps at most its previous confirmed rows as historical. No automatic merge, silent retry or
+head replay. Deliberate refresh returns to the first segment of the exact same frozen cutoff;
+leave/reenter starts a new cutoff. At 250 the next explicit segment replaces the old one, with
+one listener, at most 250 rendered rows / 251 query docs, no unbounded stack or prefetch.
+
+Search is explicitly scoped to loaded rows of this segment and never alters the cursor. Other
+segments are not retained; out-of-segment/backdated changes require refresh, and independent
+page reads cannot provide a globally atomic current history. The terminal marker is the end
+of that confirmed reading, not a total count. A first unavailable read, locally unmatched
+search, historical empty and verified initial empty are distinct. Actual synthetic D SDK
+coverage demonstrates stable ordered traversal beyond 500, exact ties/cutoff, live head/middle/
+tail changes and offline/cache/owner cursor fences. Android must traverse all 571 synthetic
+records once, in its own exact raw SDK order, with both 50- and 250-row cursors. Both *raw*
+SDK queries contain the same 571 IDs and exact timestamps, differing only in the adjacent
+non-ASCII equal-timestamp imported-key pair across both cursor boundaries. The unchanged pinned
+Web SDK 9.23 demonstrably omits the supplementary-character key when paging at either size:
+570 unique records, no other omissions, duplicate or unexpected records, and all 569 ASCII
+records in exact Android order. The separate known-negative oracle must reproduce precisely this
+limitation, not assert complete Web Unicode paging. Android preserves the raw server SDK order
+and must not omit any record. Desktop cutoff consistency and Unicode cursor integrity are
+separate TF-04d backlog items; deployed Web bytes are untouched, not claimed fixed.
+The unlimited raw comparison query is only a synthetic emulator test oracle. Task capacity and all
+previous task recovery/security tests remain. The legacy direct 500-bound SDK probe is retained
+for regression evidence, not called by the personal product's new History path.
+
+No new infrastructure, permission, paid configuration or durable storage; page reads are
+bounded but free quota is not a guarantee of unlimited reads. The candidate is versionCode 10
+/ 0.9.4-history, with compiled synthetic same-signer upgrade 11. Actual UI/SDK tests and two
+independent exact reviews, green main and private signature remain required; no stable1.0 or
+physical Google/device claim.

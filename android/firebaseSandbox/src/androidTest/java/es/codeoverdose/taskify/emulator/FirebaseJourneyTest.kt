@@ -11,6 +11,7 @@ import android.view.KeyEvent
 import android.view.Choreographer
 import androidx.compose.ui.test.*
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -799,7 +800,7 @@ class FirebaseJourneyTest {
             val gate = SessionGate()
             val ticket = checkNotNull(gate.change(clients.session.current()))
             val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
-            val rows = adapter.listHistory(ticket, TaskifyViews.cutoff())
+            val rows = adapter.readHistorySegment(ticket, HistoryWindow(TaskifyViews.cutoff(), "sdk-small-history-proof"), null, HISTORY_PAGE_SIZE).rows
             assertTrue(rows.size >= 7)
             val fixtureRows = rows.filter { it.id.startsWith("view-history-a-") }
             assertEquals((7 downTo 1).map { "view-history-a-" + it }, fixtureRows.map { it.id })
@@ -817,22 +818,69 @@ class FirebaseJourneyTest {
             compose.onNodeWithText("Hístoria 🐙 <script>literal</script>").assertIsDisplayed()
             compose.onAllNodesWithText("Actividad privada B").assertCountEquals(0)
             type("search", "actividad vencida")
-            scroll(hasTestTag("history-empty"))
-            compose.onNodeWithTag("history-empty").assertIsDisplayed()
+            scroll(hasTestTag("history-segment-no-matches"))
+            compose.onNodeWithTag("history-segment-no-matches").assertIsDisplayed()
             click("clear-search")
-            // An out-of-band SDK write is observed through confirmed realtime history, without tab refresh.
+            // An out-of-band SDK write is detected, but the old segment remains historical
+            // until explicit refresh. Never merge a different query moment into the old page.
             clients.db.collection("history").document("history-live-proof").set(mapOf(
                 "userId" to ticket.uid, "action" to "Task edited", "taskText" to "Actualización en vivo",
                 "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
             )).confirmed()
+            waitVisible("history-changed")
+            compose.onAllNodesWithText("Actualización en vivo").assertCountEquals(0)
+            click("history-retry"); waitHistoryReady()
             type("search", "actualización en vivo")
-            compose.waitUntil(20000) {
-                try {
-                    scroll(hasTestTag("history-history-live-proof"))
-                    compose.onAllNodesWithText("Actualización en vivo").fetchSemanticsNodes().isNotEmpty()
-                } catch (_: AssertionError) { false }
+            // The legitimate IME Search action retains the query and dismisses
+            // the keyboard. A matching semantics node alone is not proof that
+            // its row is visible while the actual viewport is animating.
+            compose.onNodeWithTag("search").performImeAction()
+            fun fullyHiddenIme(): Boolean {
+                var hidden = false
+                scenario.onActivity { activity ->
+                    val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                    hidden = insets != null && !insets.isVisible(WindowInsetsCompat.Type.ime()) &&
+                        insets.getInsets(WindowInsetsCompat.Type.ime()).bottom == 0
+                }
+                return hidden
             }
-            compose.onNodeWithText("Actualización en vivo").assertIsDisplayed()
+            compose.waitUntil(20000) { fullyHiddenIme() }
+            assertEquals("actualización en vivo", compose.onNodeWithTag("search")
+                .fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            val liveRow = hasTestTag("history-history-live-proof")
+            fun displayedGeometry(): Pair<Rect, Rect>? {
+                if (!fullyHiddenIme()) return null
+                val viewport = compose.onNodeWithTag("firebase-list").fetchSemanticsNode().boundsInRoot
+                val row = compose.onNode(liveRow).assertIsDisplayed().fetchSemanticsNode()
+                val bounds = row.boundsInRoot
+                val dock = compose.onAllNodesWithTag("gravity-dock").fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+                compose.onNodeWithText("Actualización en vivo").assertIsDisplayed()
+                return if (bounds.height >= row.size.height - 1f && bounds.width >= row.size.width - 1f &&
+                    bounds.left >= viewport.left - 1f && bounds.right <= viewport.right + 1f &&
+                    bounds.top >= viewport.top - 1f && bounds.bottom <= viewport.bottom + 1f &&
+                    (dock == null || bounds.bottom <= dock.top || bounds.top >= dock.bottom)) viewport to bounds
+                else null
+            }
+            var settled: Pair<Rect, Rect>? = null
+            try {
+                compose.waitUntil(20000) {
+                    try {
+                        scroll(liveRow)
+                        compose.waitForIdle()
+                        val current = displayedGeometry()
+                        val stable = current != null && current == settled
+                        settled = current
+                        stable
+                    } catch (_: AssertionError) { settled = null; false }
+                }
+                compose.waitForIdle()
+                assertNotNull(settled)
+                assertEquals(settled, displayedGeometry())
+                compose.onNodeWithText("Actualización en vivo").assertIsDisplayed()
+            } catch (failure: Throwable) {
+                compose.onRoot(useUnmergedTree = true).printToLog("TaskifyLiveHistoryDisplayFailure")
+                throw failure
+            }
             click("clear-search")
             waitImeHidden(scenario)
             scroll(hasTestTag("history-view-history-a-7"))
@@ -859,8 +907,8 @@ class FirebaseJourneyTest {
             openSearch()
             assertEquals("", compose.onNodeWithTag("search").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             type("search", "hístoria")
-            scroll(hasTestTag("history-empty"))
-            compose.onNodeWithTag("history-empty").assertIsDisplayed()
+            scroll(hasTestTag("history-segment-no-matches"))
+            compose.onNodeWithTag("history-segment-no-matches").assertIsDisplayed()
             click("sign-out")
         }
     }
@@ -942,9 +990,23 @@ class FirebaseJourneyTest {
                 scroll(hasTestTag("history-stale"))
                 compose.onNodeWithTag("history-stale").assertIsDisplayed()
                 compose.onNodeWithTag("history-empty").assertDoesNotExist()
+                waitVisible("history-last-known-empty")
+                scroll(hasTestTag("history-last-confirmed"))
+                val historicalLabel = compose.onNodeWithTag("history-last-confirmed")
+                    .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
                 clients.db.enableNetwork().confirmed()
-                waitVisible("history-empty")
-                compose.onNodeWithTag("history-empty").assertIsDisplayed()
+                // Reconnection cannot silently make an invalidated cursor/current history fresh.
+                waitVisible("history-stale")
+                scroll(hasTestTag("history-last-confirmed"))
+                assertEquals(historicalLabel, compose.onNodeWithTag("history-last-confirmed")
+                    .fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text })
+                waitVisible("history-last-known-empty")
+                compose.onNodeWithTag("history-empty").assertDoesNotExist()
+                click("history-retry"); waitHistoryReady()
+                waitVisible("history-segment-no-matches")
+                compose.onNodeWithTag("history-segment-no-matches").assertIsDisplayed()
+                compose.onNodeWithTag("history-empty").assertDoesNotExist()
+                click("clear-search"); waitVisible("history-view-history-a-7")
             }
         } finally {
             clients.db.enableNetwork().confirmed()

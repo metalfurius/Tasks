@@ -10,6 +10,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.time.Instant
 import java.time.ZoneId
 import java.util.UUID
@@ -25,12 +26,13 @@ data class TaskifyUiState(
     val feedback: TaskFeedback? = null,
     val history: List<HistoryRecord> = emptyList(), val historyLoaded: Boolean = false,
     val historyLoading: Boolean = false, val historyError: Boolean = false, val historyStale: Boolean = false,
-    val historyCutoff: TaskInstant? = null, val historyLastConfirmedAt: Instant? = null,
-    val historyOverflowAtLeast: Int? = null,
+    val historyCutoff: TaskInstant? = null, val historyCutoffZone: String? = null, val historyLastConfirmedAt: Instant? = null,
+    val historySegment: Int = 1, val historyLimit: Int = HISTORY_PAGE_SIZE,
+    val historyHasMore: Boolean = false, val historyChanged: Boolean = false,
 ) {
     val taskCapacityFull: Boolean get() = uid != null && loaded && !loading && !saving && !tasksStale && tasks.size == MAX_DEMO_TASKS
     val canCreate: Boolean get() = uid != null && loaded && !loading && !saving && !tasksStale && tasks.size < MAX_DEMO_TASKS
-    val historyCapacityFull: Boolean get() = historyLoaded && !historyLoading && !historyError && !historyStale && history.size == MAX_HISTORY_ITEMS
+    val canLoadOlderHistory: Boolean get() = historyLoaded && !historyLoading && !historyError && !historyStale && !historyChanged && historyHasMore
 }
 
 internal data class FeedbackMarker(val lease: Long, val operationId: Long, val freshnessEpoch: Long)
@@ -57,7 +59,13 @@ class TaskifyViewModel(
     private var accountStatus = ClientAuthStatus()
     private var historyListener: ClientSubscription? = null
     private var historyJob: Job? = null
+    private var historyWatchDeadline: Job? = null
     private var historyEpoch = 0L
+    private data class ActiveHistory(
+        val ticket: SessionTicket, val window: HistoryWindow, val anchor: HistoryCursor?, val number: Int,
+        val limit: Int, val segment: HistorySegment, var published: Boolean = false,
+    )
+    private var activeHistory: ActiveHistory? = null
     private var loadingJob: Job? = null
     private var subscriptionEpoch = 0L
     private var operationEpoch = 0L
@@ -279,69 +287,139 @@ class TaskifyViewModel(
     }
     private fun endHistoryRequest() {
         historyEpoch += 1
-        historyJob?.cancel()
-        historyJob = null
-        historyListener?.close()
-        historyListener = null
+        historyJob?.cancel(); historyJob = null
+        historyWatchDeadline?.cancel(); historyWatchDeadline = null
+        activeHistory = null
+        historyListener?.close(); historyListener = null
     }
     private fun clearHistory() {
         endHistoryRequest()
         mutableState.value = mutableState.value.copy(history = emptyList(), historyLoaded = false,
-            historyLoading = false, historyError = false, historyStale = false, historyCutoff = null,
-            historyLastConfirmedAt = null, historyOverflowAtLeast = null)
+            historyLoading = false, historyError = false, historyStale = false, historyCutoff = null, historyCutoffZone = null,
+            historyLastConfirmedAt = null, historySegment = 1, historyLimit = HISTORY_PAGE_SIZE,
+            historyHasMore = false, historyChanged = false)
     }
     fun closeHistory() = clearHistory()
 
-    private fun historyConfirmed(ticket: SessionTicket, cutoff: TaskInstant, rows: List<HistoryRecord>): TaskifyUiState {
-        require(rows.all { it.userId == ticket.uid && (it.timestamp.seconds > cutoff.seconds ||
-            it.timestamp.seconds == cutoff.seconds && it.timestamp.nanoseconds >= cutoff.nanoseconds) })
-        require(rows.map { it.id }.toSet().size == rows.size)
-        if (rows.size > MAX_HISTORY_ITEMS) throw ConfirmedCapacityExceeded(CapacityKind.HISTORY, rows.size)
-        return mutableState.value.copy(history = rows.toList(), historyLoaded = true, historyLoading = false,
-            historyError = false, historyStale = false, historyLastConfirmedAt = confirmationTime(), historyOverflowAtLeast = null)
+    // Pause closes network monitors. Re-entering a retained composition cannot silently restart
+    // an old cursor or load pages in the background. A deliberate refresh starts at the head.
+    fun pauseHistory() {
+        if (mutableState.value.historyCutoff != null && (activeHistory != null || mutableState.value.historyLoading))
+            freezeHistory(changed = false, error = false)
     }
-    private fun historyUnavailable(failure: Exception?): TaskifyUiState {
+    fun enterHistory() { if (mutableState.value.historyCutoff == null) openHistory() }
+
+    private fun validateHistorySegment(ticket: SessionTicket, window: HistoryWindow, limit: Int, result: HistorySegment): HistorySegment {
+        require(validHistorySegmentLimit(limit) && result.rows.size <= limit)
+        require(result.rows.all { it.userId == ticket.uid && (it.timestamp.seconds > window.cutoff.seconds ||
+            it.timestamp.seconds == window.cutoff.seconds && it.timestamp.nanoseconds >= window.cutoff.nanoseconds) })
+        require(result.rows.map { it.id }.toSet().size == result.rows.size)
+        require(result.rows.zipWithNext().all { (first, second) ->
+            first.timestamp.seconds > second.timestamp.seconds || first.timestamp.seconds == second.timestamp.seconds &&
+                first.timestamp.nanoseconds >= second.timestamp.nanoseconds })
+        require(if (result.hasMore) result.rows.size == limit && result.next != null else result.next == null)
+        // The SDK's exact query order, including implicit document-key tie breaks, stays intact.
+        return result.copy(rows = result.rows.toList())
+    }
+    private fun sameHistorySegment(a: HistorySegment, b: HistorySegment): Boolean = a.rows == b.rows && a.hasMore == b.hasMore
+
+    private fun freezeHistory(changed: Boolean, error: Boolean) {
         val before = mutableState.value
-        val known = before.historyLastConfirmedAt != null
-        return before.copy(history = if (known) before.history else emptyList(), historyLoaded = false,
-            historyLoading = false, historyError = true, historyStale = known,
-            historyOverflowAtLeast = overflow(failure, CapacityKind.HISTORY))
+        endHistoryRequest() // invalidates reads/cursors and all late callbacks, not task recovery.
+        mutableState.value = before.copy(historyLoaded = false, historyLoading = false, historyError = error,
+            historyStale = before.historyLastConfirmedAt != null, historyHasMore = false,
+            historyChanged = changed || before.historyChanged)
     }
+
+    /** Deliberate refresh always restarts at the beginning of the SAME civil window. */
     fun openHistory() {
         val ticket = gate.current() ?: return
         val clients = backend ?: return
+        if (!gate.accepts(ticket, clients.session.current()) || mutableState.value.historyLoading || mutableState.value.saving) return
+        val before = mutableState.value
+        val zone = before.historyCutoffZone?.let(ZoneId::of) ?: ZoneId.systemDefault()
+        val cutoff = before.historyCutoff ?: TaskifyViews.cutoff(zone = zone)
+        endHistoryRequest()
+        mutableState.value = before.copy(historyCutoff = cutoff, historyCutoffZone = zone.id, historyLoaded = false,
+            historyStale = before.historyLastConfirmedAt != null, historyHasMore = false, historyChanged = false)
+        requestHistory(ticket, HistoryWindow(cutoff, UUID.randomUUID().toString()), null, 1, HISTORY_PAGE_SIZE, null)
+    }
+    fun loadOlderHistory() {
+        val source = activeHistory ?: return
+        if (!source.published || !mutableState.value.canLoadOlderHistory) return
+        val advance = source.limit == HISTORY_SEGMENT_MAX
+        val cursor = if (advance) source.segment.next ?: return else source.anchor
+        requestHistory(source.ticket, source.window, cursor, if (advance) source.number + 1 else source.number,
+            if (advance) HISTORY_PAGE_SIZE else source.limit + HISTORY_PAGE_SIZE, source)
+    }
+    private fun requestHistory(ticket: SessionTicket, window: HistoryWindow, anchor: HistoryCursor?, number: Int,
+        limit: Int, previous: ActiveHistory?) {
+        val clients = backend ?: return
         val repository = adapter ?: return
         if (!gate.accepts(ticket, clients.session.current()) || mutableState.value.historyLoading || mutableState.value.saving) return
-        // The selected history browsing window belongs to this exact accepted model/ticket.
-        // Retry keeps its original cutoff; leaving History, mutation or identity loss clears it.
-        val before = mutableState.value
-        val cutoff = before.historyCutoff ?: TaskifyViews.cutoff()
-        endHistoryRequest()
-        val request = historyEpoch
-        mutableState.value = before.copy(historyCutoff = cutoff, historyLoading = true, historyLoaded = false,
-            historyError = false, historyStale = before.historyLastConfirmedAt != null)
+        val request = ++historyEpoch
+        historyJob?.cancel()
+        mutableState.value = mutableState.value.copy(historyLoading = true, historyError = false)
         historyJob = viewModelScope.launch {
             try {
-                val rows = repository.listHistory(ticket, cutoff)
-                if (!gate.accepts(ticket, clients.session.current()) || request != historyEpoch) return@launch
-                mutableState.value = historyConfirmed(ticket, cutoff, rows)
-                historyListener = repository.watchHistory(ticket, cutoff) { rows, error, stale ->
-                    if (!gate.accepts(ticket, clients.session.current()) || request != historyEpoch) return@watchHistory
-                    mutableState.value = if (stale) {
-                        mutableState.value.copy(historyStale = true)
-                    } else if (error != null || rows == null) {
-                        historyUnavailable(error)
-                    } else try {
-                        historyConfirmed(ticket, cutoff, rows)
-                    } catch (failure: Exception) {
-                        historyUnavailable(failure)
+                val result = validateHistorySegment(ticket, window, limit, repository.readHistorySegment(ticket, window, anchor, limit))
+                if (!gate.accepts(ticket, clients.session.current()) || request != historyEpoch ||
+                    (previous != null && activeHistory !== previous)) return@launch
+                if (previous != null) {
+                    val compatible = if (number == previous.number) {
+                        // This expansion was authorized by a verified lookahead. If no older
+                        // row remains, the boundary changed even when the old prefix is equal.
+                        result.rows.size > previous.segment.rows.size &&
+                            result.rows.take(previous.segment.rows.size) == previous.segment.rows
+                    } else {
+                        // A previously verified lookahead existed. A vanished/duplicate older
+                        // segment is a change, not proof that the whole history is now empty.
+                        result.rows.isNotEmpty() && result.rows.none { next -> previous.segment.rows.any { it.id == next.id } }
+                    }
+                    if (!compatible) { freezeHistory(changed = true, error = false); return@launch }
+                }
+                // Keep exactly one live listener: the previous segment guarded the read above.
+                // Its replacement must independently confirm the exact candidate before publish.
+                activeHistory = null
+                historyListener?.close(); historyListener = null
+                historyWatchDeadline?.cancel(); historyWatchDeadline = null
+                val target = ActiveHistory(ticket, window, anchor, number, limit, result)
+                mutableState.value = mutableState.value.copy(historyLoaded = false, historyStale = mutableState.value.historyLastConfirmedAt != null)
+                activeHistory = target
+                val registration = repository.watchHistorySegment(ticket, window, anchor, limit) { observed, failure, stale ->
+                    if (!gate.accepts(ticket, clients.session.current()) || activeHistory !== target) return@watchHistorySegment
+                    if (stale) {
+                        // Initial cache/pending metadata is normal. Never publish it or dismiss the
+                        // deadline. Once published, loss of current confirmation retires the cursor.
+                        if (target.published) freezeHistory(changed = false, error = false)
+                        return@watchHistorySegment
+                    }
+                    if (failure != null || observed == null) { freezeHistory(changed = false, error = true); return@watchHistorySegment }
+                    val verified = try { validateHistorySegment(ticket, window, limit, observed) } catch (_: Exception) {
+                        freezeHistory(changed = false, error = true); return@watchHistorySegment
+                    }
+                    if (!sameHistorySegment(result, verified)) { freezeHistory(changed = true, error = false); return@watchHistorySegment }
+                    if (!target.published) {
+                        historyWatchDeadline?.cancel(); historyWatchDeadline = null
+                        target.published = true
+                        mutableState.value = mutableState.value.copy(history = result.rows, historyLoaded = true,
+                            historyLoading = false, historyError = false, historyStale = false, historyChanged = false,
+                            historyLastConfirmedAt = confirmationTime(), historySegment = number, historyLimit = limit,
+                            historyHasMore = result.hasMore)
+                    }
+                }
+                // Synthetic or SDK callbacks may run before the registration returns.
+                if (activeHistory !== target) registration.close() else {
+                    historyListener = registration
+                    if (!target.published) historyWatchDeadline = viewModelScope.launch {
+                        delay(20_000)
+                        if (activeHistory === target && !target.published) freezeHistory(changed = false, error = true)
                     }
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
-            catch (failure: Exception) {
-                if (gate.accepts(ticket, clients.session.current()) && request == historyEpoch) {
-                    mutableState.value = historyUnavailable(failure)
-                }
+            catch (_: Exception) {
+                if (gate.accepts(ticket, clients.session.current()) && request == historyEpoch)
+                    freezeHistory(changed = false, error = true)
             }
         }
     }

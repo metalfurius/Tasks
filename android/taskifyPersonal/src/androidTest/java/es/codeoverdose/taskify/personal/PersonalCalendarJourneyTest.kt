@@ -113,12 +113,23 @@ class PersonalCalendarJourneyTest {
             admit(ticket); current = changed; late = changed
             return ClientSubscription { if (current === changed) current = null }
         }
+        private val historyStamp = TaskInstant.now()
         override suspend fun listHistory(ticket: SessionTicket, cutoff: TaskInstant): List<HistoryRecord> {
             admit(ticket)
-            return listOf(HistoryRecord("fixture", identity.uid, "Task edited", "Historial sintético independiente", TaskInstant.now()))
+            return listOf(HistoryRecord("fixture", identity.uid, "Task edited", "Historial sintético independiente", historyStamp))
         }
         override fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit): ClientSubscription {
             admit(ticket); return ClientSubscription {}
+        }
+        private fun singleHistory(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int): HistorySegment {
+            admit(ticket); check(after == null && validHistorySegmentLimit(limit))
+            val rows = listOf(HistoryRecord("fixture", identity.uid, "Task edited", "Historial sintético independiente", historyStamp))
+            return HistorySegment(rows, false, null)
+        }
+        override suspend fun readHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int) = singleHistory(ticket, window, after, limit)
+        override fun watchHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int,
+            changed: (HistorySegment?, Exception?, Boolean) -> Unit): ClientSubscription {
+            changed(singleHistory(ticket, window, after, limit), null, false); return ClientSubscription {}
         }
         override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String {
             admit(ticket); writes++; kotlin.error("No create planned")

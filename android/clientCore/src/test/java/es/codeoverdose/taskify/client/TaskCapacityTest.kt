@@ -50,6 +50,23 @@ class TaskCapacityTest {
         override fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit): ClientSubscription {
             historyWatcher = changed; return ClientSubscription {}
         }
+        private data class TestCursor(val source: Any, val ticket: SessionTicket, val window: HistoryWindow, val index: Int) : HistoryCursor
+        private fun page(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int): HistorySegment {
+            require(validHistorySegmentLimit(limit)); val cursor = after as? TestCursor
+            if (after != null) require(cursor != null && cursor.source === this && cursor.ticket == ticket && cursor.window == window)
+            val start = cursor?.index ?: 0; val found = history.drop(start).take(limit + 1); val rows = found.take(limit)
+            return HistorySegment(rows, found.size > limit, if (found.size > limit) TestCursor(this, ticket, window, start + rows.size) else null)
+        }
+        override suspend fun readHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int): HistorySegment {
+            cutoffs += window.cutoff; historyFailure?.let { throw it }; return page(ticket, window, after, limit)
+        }
+        override fun watchHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int,
+            changed: (HistorySegment?, Exception?, Boolean) -> Unit): ClientSubscription {
+            val listener: (List<HistoryRecord>?, Exception?, Boolean) -> Unit = { _, error, stale ->
+                if (error != null || stale) changed(null, error, stale) else changed(page(ticket, window, after, limit), null, false)
+            }
+            historyWatcher = listener; listener(history, null, false); return ClientSubscription {}
+        }
         override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String {
             createCalls++; failCreate?.let { throw it }
             writes++; retained = true
@@ -139,33 +156,36 @@ class TaskCapacityTest {
         } finally { Dispatchers.resetMain() }
     }
 
-    @Test fun historyOverflowRetainsOnlyExactWindowAndNeverChangesTaskAdmission() = runTest {
+    @Test fun boundedHistoryRetainsExactWindowAcrossChangeRetryAndNeverChangesTaskAdmission() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {
             val session = Session(identity); val rows = Rows(identity, tasks(199)); val model = model(session, rows); runCurrent()
             val stamp = TaskInstant.now()
-            rows.history = List(500) { i -> HistoryRecord("history-$i", identity.uid, "Task created", "Synthetic history $i", stamp) }
+            rows.history = List(501) { i -> HistoryRecord("history-$i", identity.uid, "Task created", "Synthetic history $i", stamp) }
             model.openHistory(); runCurrent()
             val known = model.state.value.history; val cutoff = model.state.value.historyCutoff; val lastRead = model.state.value.historyLastConfirmedAt
-            assertTrue(model.state.value.historyCapacityFull); assertTrue(model.state.value.canCreate)
+            assertEquals(50, known.size); assertTrue(model.state.value.historyHasMore); assertTrue(model.state.value.canCreate)
             val oldWatch = rows.historyWatcher!!
-            oldWatch(null, ConfirmedCapacityExceeded(CapacityKind.HISTORY, 501), false)
-            assertEquals(501, model.state.value.historyOverflowAtLeast); assertEquals(known, model.state.value.history)
+            rows.history = listOf(HistoryRecord("new-head", identity.uid, "Task created", "New head", stamp)) + rows.history
+            oldWatch(rows.history, null, false)
+            assertTrue(model.state.value.historyChanged); assertEquals(known, model.state.value.history)
             assertEquals(lastRead, model.state.value.historyLastConfirmedAt); assertFalse(model.state.value.historyLoaded)
             assertTrue(model.state.value.historyStale); assertTrue(model.state.value.canCreate)
-            rows.historyFailure = ConfirmedCapacityExceeded(CapacityKind.HISTORY, 501)
+            model.loadOlderHistory(); runCurrent(); assertEquals(1, rows.cutoffs.size)
+            rows.historyFailure = IllegalStateException("Synthetic history unavailable")
             model.openHistory(); runCurrent(); assertEquals(cutoff, rows.cutoffs.last())
-            assertEquals(known, model.state.value.history); assertEquals(501, model.state.value.historyOverflowAtLeast)
+            assertEquals(known, model.state.value.history); assertTrue(model.state.value.historyError)
             rows.historyFailure = null; rows.history = emptyList(); model.openHistory(); runCurrent()
             assertEquals(cutoff, rows.cutoffs.last()); assertTrue(model.state.value.historyLoaded)
-            assertTrue(model.state.value.history.isEmpty()); assertNull(model.state.value.historyOverflowAtLeast)
+            assertTrue(model.state.value.history.isEmpty()); assertFalse(model.state.value.historyHasMore)
             model.closeHistory(); assertNull(model.state.value.historyCutoff); assertNull(model.state.value.historyLastConfirmedAt)
             oldWatch(known, null, false); assertTrue(model.state.value.history.isEmpty())
-            rows.historyFailure = ConfirmedCapacityExceeded(CapacityKind.HISTORY, 501)
+            rows.historyFailure = IllegalStateException("Synthetic first-read failure")
             model.openHistory(); runCurrent()
-            assertEquals(501, model.state.value.historyOverflowAtLeast); assertNull(model.state.value.historyLastConfirmedAt)
+            assertTrue(model.state.value.historyError); assertNull(model.state.value.historyLastConfirmedAt)
             assertFalse(model.state.value.historyStale); assertFalse(model.state.value.historyLoaded)
-            model.signOut(); assertNull(model.state.value.historyOverflowAtLeast)
+            model.signOut(); assertFalse(model.state.value.historyError)
         } finally { Dispatchers.resetMain() }
     }
+
 }

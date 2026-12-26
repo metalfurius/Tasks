@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-history-paging",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Replace the native History 500-record UI cutoff with explicit bounded 50-to-250-row segments, opaque exact server cursors and historical invalidation, with scoped search and fixed civil cutoff.",
+  "documents": ["README.md"],
+  "evidence": ["android/README.md", "android/clientCore/src/main/java/es/codeoverdose/taskify/client/HistoryPaging.kt", "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViewModel.kt", "android/clientCore/src/test/java/es/codeoverdose/taskify/client/HistoryPagingTest.kt", "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalHistoryPagingTest.kt", "android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseHistoryPagingTest.kt"]
+}
