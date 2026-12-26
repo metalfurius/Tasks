@@ -130,7 +130,7 @@ private fun TaskGlyph(glyph: Glyph, color: Color = MaterialTheme.colorScheme.onS
                 drawCircle(color, radius = w * 0.27f, center = Offset(w * 0.43f, w * 0.43f), style = Stroke(stroke))
                 drawLine(color, Offset(w * 0.63f, w * 0.63f), Offset(w * 0.83f, w * 0.83f), stroke, StrokeCap.Round)
             }
-            Glyph.MORE -> for (y in listOf(0.23f, 0.5f, 0.77f)) drawCircle(color, w * 0.075f, Offset(w * 0.5f, w * y))
+            Glyph.MORE -> for (y in listOf(0.23f, 0.5f, 0.77f)) drawCircle(color, w * 0.06f, Offset(w * 0.5f, w * y))
             Glyph.CLOSE -> {
                 drawLine(color, Offset(w * 0.25f, w * 0.25f), Offset(w * 0.75f, w * 0.75f), stroke, StrokeCap.Round)
                 drawLine(color, Offset(w * 0.75f, w * 0.25f), Offset(w * 0.25f, w * 0.75f), stroke, StrokeCap.Round)
@@ -354,9 +354,9 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         Text(buildAnnotatedString {
                             append("Task")
                             withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) { append("0s") }
-                        }, fontSize = if (expandedHeader) 28.sp else 34.sp,
-                            lineHeight = if (expandedHeader) 34.sp else 40.sp, letterSpacing = (-1.1).sp,
-                            fontWeight = FontWeight.ExtraBold, modifier = Modifier.testTag("app-header").semantics { heading() }, maxLines = 1)
+                        }, fontSize = if (expandedHeader) 28.sp else 32.sp,
+                            lineHeight = if (expandedHeader) 34.sp else 38.sp, letterSpacing = (-1.1).sp,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.testTag("app-header").semantics { heading() }, maxLines = 1)
                         Text(
                             when {
                                 profile == ClientProfile.PERSONAL_CONFIGURATION_INVALID -> stringResource(R.string.personal_invalid_badge)
@@ -368,7 +368,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                 else -> stringResource(R.string.account_badge, state.account ?: "?")
                             },
                             modifier = Modifier.testTag(if (state.uid != null) "account" else "profile-badge"),
-                            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall,
                             maxLines = if (expandedHeader) 3 else 1, overflow = TextOverflow.Ellipsis,
                         )
                       }
@@ -389,9 +389,9 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("toggle-search")
                                 .semantics { contentDescription = searchLabel },
                         ) {
-                            Box(Modifier.size(38.dp).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f), CircleShape)
-                                .border(0.7.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f), CircleShape), contentAlignment = Alignment.Center) {
-                                TaskGlyph(Glyph.SEARCH, if (search.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface)
+                            Box(Modifier.size(38.dp).background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f), CircleShape)
+                                .border(0.7.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.14f), CircleShape), contentAlignment = Alignment.Center) {
+                                TaskGlyph(Glyph.SEARCH, if (search.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         Box {
@@ -433,11 +433,13 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         bottomBar = {
             if (state.uid != null) Column {
                 // One distinct personality capsule; an actual ACK temporarily
-                // replaces workload copy, never inventing task progress.
+                // replaces workload copy, never inventing task progress. Compact/
+                // enlarged views reserve space for tasks, not idle decoration;
+                // the actual applied receipt remains visible at every size.
                 val displayedFeedback = visibleFeedback?.takeIf {
                     eligibleFeedback && it == feedback && it.lease == state.sessionLease
                 }
-                if (currentProjection && (displayedFeedback != null || (!showSearch && tab != "history"))) {
+                if (currentProjection && (displayedFeedback != null || (!expandedHeader && !showSearch && tab != "history"))) {
                     val pending = state.tasks.count { it.userId == state.uid && !it.completed }
                     Box(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         .then(if (displayedFeedback != null) Modifier.testTag("personality-feedback")
@@ -622,7 +624,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             val label = stringResource(if (task.completed) R.string.reopen_task else R.string.complete_task, task.text)
                             val heroInk = Color(theme.gravityPalette().onHero)
                             GravityCompletion(task.completed, label, enabled,
-                                color = if (featured) heroInk else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = if (featured) heroInk else Color(theme.gravityPalette().secondaryInk),
                                 checkedColor = if (featured) Color(theme.gravityPalette().heroStart) else MaterialTheme.colorScheme.surface,
                                 onChecked = { checked -> dismissIme(); retireShownFeedback(); performTaskAction { model.setCompleted(task.id, checked) } })
                             Box {
@@ -632,7 +634,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                     menuSearch = search; menuIndex = if (orderView) menuIds.indexOf(task.id) else -1; menuOpen = true
                                 }, enabled = enabled, modifier = Modifier.size(48.dp).testTag("task-menu-" + task.id)
                                     .semantics { contentDescription = menuLabel }) {
-                                    TaskGlyph(Glyph.MORE, (if (featured) heroInk else MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.6f))
+                                    TaskGlyph(Glyph.MORE, (if (featured) heroInk else Color(theme.gravityPalette().secondaryInk)).copy(alpha = if (enabled) 1f else 0.6f))
                                 }
                                 DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                     DropdownMenuItem(text = { Text(stringResource(R.string.edit)) }, onClick = { menuOpen = false; openEditor(task) },
@@ -677,7 +679,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             if (tab == "pending" && search.isBlank() && currentProjection && shown.size > 1) {
                                 TextButton(onClick = { dismissIme(); retireShownFeedback(); orderMode = !orderMode; scope.launch { listState.scrollToItem(0) } },
                                     modifier = Modifier.heightIn(min = 48.dp).testTag("order-mode")) {
-                                    Text(stringResource(if (orderMode) R.string.gravity_order_done else R.string.gravity_order))
+                                    Text(stringResource(if (orderMode) R.string.gravity_order_done else R.string.gravity_order),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Normal)
                                 }
                             }
                         }

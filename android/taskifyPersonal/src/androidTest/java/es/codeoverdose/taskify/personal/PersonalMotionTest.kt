@@ -5,6 +5,8 @@ import android.graphics.Bitmap
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.toPixelMap
@@ -132,12 +134,26 @@ class PersonalMotionTest {
     private fun backgroundPixel(tag: String, xFraction: Float = 0.125f, yFraction: Float = 0.5f): Int {
         val root = compose.onRoot()
         val origin = root.fetchSemanticsNode().boundsInRoot
-        val bounds = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        // Canvas child nodes can have no independently capturable RenderNode
-        // during a controlled frozen frame. Sample its exact real root pixels.
+        val isDockIcon = tag.startsWith("dock-icon-")
+        // A decorative icon is intentionally merged under its selectable tab.
+        // Assert the actual input target is displayed, then use exact unmerged
+        // stable layout bounds. Never infer visibility from hidden accessibility.
+        val bounds = if (isDockIcon) {
+            val parent = compose.onNodeWithTag(tag.removePrefix("dock-icon-"))
+                .assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+            val icon = compose.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().boundsInRoot
+            assertTrue("Decorative probe has positive bounds inside its visible tab",
+                icon.width > 0f && icon.height > 0f && icon.left >= parent.left - 1f &&
+                    icon.right <= parent.right + 1f && icon.top >= parent.top - 1f && icon.bottom <= parent.bottom + 1f)
+            icon
+        } else compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val image = root.captureToImage()
-        val x = (bounds.left - origin.left + bounds.width * xFraction).toInt().coerceIn(0, image.width - 1)
-        val y = (bounds.top - origin.top + bounds.height * yFraction).toInt().coerceIn(0, image.height - 1)
+        assertTrue("Actual icon region is fully inside the captured root",
+            bounds.left >= origin.left - 1f && bounds.top >= origin.top - 1f &&
+                bounds.right <= origin.left + image.width + 1f && bounds.bottom <= origin.top + image.height + 1f)
+        val x = (bounds.left - origin.left + bounds.width * xFraction).toInt()
+        val y = (bounds.top - origin.top + bounds.height * yFraction).toInt()
+        assertTrue(x in 0 until image.width && y in 0 until image.height)
         return image.toPixelMap()[x, y].toArgb()
     }
 
@@ -186,7 +202,7 @@ class PersonalMotionTest {
         compose.onNodeWithTag("pending").assertIsSelected()
         compose.onNodeWithTag("completed").assertIsNotSelected()
         assertEquals("Actual unchecked task border already uses contrasting new theme",
-            palette.onSurfaceVariant.toInt(), uncheckedOutline(palette.onSurfaceVariant.toInt()))
+            nextTheme.gravityPalette().secondaryInk.toInt(), uncheckedOutline(nextTheme.gravityPalette().secondaryInk.toInt()))
         capture(evidenceName)
     }
     private fun plusPixels(): Int {
@@ -225,6 +241,8 @@ class PersonalMotionTest {
             compose.onNodeWithTag("pending").assertIsSelected().assertIsDisplayed()
             compose.onNodeWithTag("history").assertIsNotSelected().assertIsDisplayed()
             val before = backgroundPixel("dock-icon-history", 0.5f, 0.5f)
+            assertEquals("Actual unselected icon is the current secondary ink",
+                originalTheme.gravityPalette().secondaryInk.toInt(), before)
             capture("selection-before")
             compose.mainClock.autoAdvance = false
             compose.onNodeWithTag("history").performSemanticsAction(SemanticsActions.OnClick)
@@ -237,6 +255,8 @@ class PersonalMotionTest {
             capture("selection-intermediate")
             compose.mainClock.advanceTimeBy(240)
             val settled = backgroundPixel("dock-icon-history", 0.5f, 0.5f)
+            assertEquals("Actual settled icon is the exact current selected ink",
+                originalTheme.gravityPalette().onDock.toInt(), settled)
             capture("selection-settled")
             assertNotEquals("Actual history tint changes", before, settled)
             assertNotEquals("Actual 1x intermediate frame differs from start", before, intermediate)
@@ -446,8 +466,15 @@ class PersonalMotionTest {
         compose.runOnIdle { model = makeModel(store, FixtureSession(owner), rows) }
         val restoration = StateRestorationTester(compose)
         try {
-            restoration.setContent { CompositionLocalProvider(LocalHapticFeedback provides recorder) { TaskifyApp(model) } }
+            restoration.setContent {
+                DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then
+                    DeviceConfigurationOverride.FontScale(1.5f)) {
+                    CompositionLocalProvider(LocalHapticFeedback provides recorder) { TaskifyApp(model) }
+                }
+            }
             ready()
+            // Idle decoration yields compact space, never a real applied ACK.
+            compose.onNodeWithTag("personality-workload", useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("toggle-search").performClick()
             compose.onNodeWithTag("search").performTextInput("movimiento")
             tapRow(false)

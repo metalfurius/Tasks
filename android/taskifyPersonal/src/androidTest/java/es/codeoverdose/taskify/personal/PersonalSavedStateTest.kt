@@ -126,8 +126,9 @@ class PersonalSavedStateTest {
             val noDue = compose.onNodeWithTag("gravity-focus-title", useUnmergedTree = true)
                 .assertTextEquals("Sin próximos vencimientos").assertIsDisplayed().fetchSemanticsNode()
             assertTrue("No-future status wraps rather than being visually shortened", noDue.boundsInRoot.height >= density * 42)
-            val personality = compose.onNodeWithTag("personality-workload", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
-            assertTrue("Dedicated personality capsule can wrap at enlarged text", personality.boundsInRoot.height >= density * 30)
+            // The idle quip is decorative and must not consume the fixed
+            // compact viewport. Actual applied ACK has its own tested exception.
+            compose.onNodeWithTag("personality-workload", useUnmergedTree = true).assertDoesNotExist()
             fun touchTarget(tag: String) {
                 val node = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
                 val bounds = node.boundsInRoot

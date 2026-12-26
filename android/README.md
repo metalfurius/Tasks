@@ -856,6 +856,13 @@ and [notification permission](https://developer.android.com/develop/ui/views/not
 
 ### AN-04c — Selected Gravity E composition
 
+The follow-up hierarchy refinement keeps the featured wave as the only strong focal
+surface. Timeline gradients/rims, decorative rail/dots, idle personality and dock are
+quieter; all enabled functional labels and controls retain explicit contrast checks,
+original touch bounds and the same canonical data projection. Compact/enlarged
+views omit the decorative idle quip to protect list space; actual confirmed ACK
+remains fixed, fully readable and dismissible, including while searching.
+
 The owner's selected concept is a silhouette/layout contract, not just a color
 scheme: deep violet static radial illumination; a layered cubic wave hero; linked
 lavender timeline dots; capsule rows with right circular semantic checkboxes and

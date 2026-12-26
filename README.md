@@ -269,6 +269,10 @@ Desktop behavior remains unchanged.
 
 ### AN-04c — Gravity E visual fidelity, not a recolored generic screen
 
+The owner-requested calm refinement reserves the strong luminous contrast for the hero.
+Timeline capsules, rail, utilities, personality and dock keep the E silhouette with
+subdued tonal gradients and regular text, not dimmed functional labels or smaller targets.
+
 This cut supersedes AN-04a's preview/three-slot layout. The selected E concept is
 implemented through native static layered violet gradients, an asymmetric wave
 hero, connected timeline capsules, circular completion controls, a split-color

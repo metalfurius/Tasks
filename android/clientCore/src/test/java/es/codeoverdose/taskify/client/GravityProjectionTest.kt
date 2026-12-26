@@ -86,13 +86,31 @@ class GravityProjectionTest {
                 assertTrue(theme.id + ": layered hero highlight", contrast(g.onHero, composite(bg, g.onHero, 0.06f)) >= 4.5)
             }
             assertTrue(theme.id + ": coral date chip", contrast(g.onDueChip, g.dueChip) >= 4.5)
-            for (bg in listOf(p.surface, g.rowEnd)) {
+            for (bg in listOf(g.rowStart, g.rowEnd)) {
                 assertTrue(theme.id + ": row title", contrast(p.onSurface, bg) >= 4.5)
-                assertTrue(theme.id + ": completion outline", contrast(p.onSurfaceVariant, bg) >= 3.0)
+                assertTrue(theme.id + ": completion outline", contrast(g.secondaryInk, bg) >= 3.0)
                 assertTrue(theme.id + ": date", contrast(p.due, bg) >= 4.5)
             }
-            for (bg in listOf(g.dockStart, g.dockEnd))
-                assertTrue(theme.id + ": dock text", contrast(g.onDock, bg) >= 4.5)
+            for (bg in listOf(g.dockStart, g.dockEnd)) {
+                assertTrue(theme.id + ": selected dock text", contrast(g.onDock, bg) >= 4.5)
+                assertTrue(theme.id + ": inactive dock text", contrast(g.secondaryInk, bg) >= 4.5)
+            }
+            for (bg in listOf(g.rowStart, g.rowEnd)) {
+                assertTrue(theme.id + ": quiet capsule copy", contrast(p.onSurfaceVariant, bg) >= 4.5)
+                assertTrue(theme.id + ": quiet capsule menu", contrast(g.secondaryInk, bg) >= 3.0)
+            }
+        }
+    }
+
+    @Test fun calmHierarchyRetainsHeroAsTheOnlyStrongDecorativeSurface() {
+        for (theme in TaskTheme.entries) {
+            val p = theme.palette; val g = theme.gravityPalette()
+            val calm = listOf(g.rowStart, g.rowEnd, g.dockStart, g.dockEnd)
+            val calmContrast = calm.maxOf { contrast(it, p.background) }
+            val heroContrast = listOf(g.heroStart, g.heroEnd).minOf { contrast(it, p.background) }
+            assertTrue(theme.id + ": luminous hero has the strongest surface contrast", heroContrast > calmContrast)
+            assertTrue(theme.id + ": decorative row gradient is restrained", contrast(g.rowStart, g.rowEnd) < 1.3)
+            assertTrue(theme.id + ": background glow is localized and restrained", contrast(g.glow, p.background) < 1.8)
         }
     }
 

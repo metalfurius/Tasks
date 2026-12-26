@@ -141,6 +141,10 @@ class PersonalGravityFidelityTest {
             ready()
             compose.onNodeWithTag("gravity-focus").assertIsDisplayed()
             compose.onNodeWithTag("gravity-focus-title", useUnmergedTree = true).assertTextEquals("Comprar café").assertIsDisplayed()
+            compose.onNodeWithTag("personality-workload", useUnmergedTree = true).assertDoesNotExist()
+            val firstRow = compose.onNodeWithTag("task-gravity-e-0").assertIsDisplayed().fetchSemanticsNode()
+            assertTrue("Compact viewport keeps at least one full ordinary task below the hero",
+                firstRow.boundsInRoot.height >= firstRow.size.height - 1f)
             fun target(interaction: SemanticsNodeInteraction) {
                 val bounds = interaction.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertTrue(bounds.width >= 48 * density - 1 && bounds.height >= 48 * density - 1)

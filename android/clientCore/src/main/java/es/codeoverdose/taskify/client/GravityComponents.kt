@@ -50,21 +50,23 @@ import es.codeoverdose.taskify.demo.TaskRecord
  * gradients. These tokens are native presentation, never task/account data. */
 data class GravityPalette(
     val backgroundEnd: Long, val glow: Long, val heroStart: Long, val heroEnd: Long,
-    val heroWave: Long, val onHero: Long, val rowEnd: Long, val dockStart: Long,
+    val heroWave: Long, val onHero: Long, val rowStart: Long, val rowEnd: Long, val secondaryInk: Long, val dockStart: Long,
     val dockEnd: Long, val onDock: Long, val dueChip: Long, val onDueChip: Long,
 )
 fun TaskTheme.gravityPalette(): GravityPalette = when (this) {
-    TaskTheme.DARK -> GravityPalette(0xFF1D1234, 0xFF4D337F, 0xFF6344AB, 0xFF7954C0,
-        0xFF4E327D, 0xFFFAF6FF, 0xFF38264F, 0xFF6745A4, 0xFF302046,
+    // Only the hero is luminous. Quiet tonal capsules and a darker dock retain
+    // E's silhouette without giving every decorative surface equal priority.
+    TaskTheme.DARK -> GravityPalette(0xFF1D1234, 0xFF34234E, 0xFF6344AB, 0xFF7954C0,
+        0xFF4E327D, 0xFFFAF6FF, 0xFF21162F, 0xFF2D2040, 0xFFA89CBF, 0xFF3B285A, 0xFF241832,
         0xFFFAF6FF, 0xFF56354D, 0xFFFFAD9E)
-    TaskTheme.MIDNIGHT -> GravityPalette(0xFF18112D, 0xFF36255D, 0xFF453178, 0xFF624293,
-        0xFF30204D, 0xFFFAF6FF, 0xFF251D3A, 0xFF49316D, 0xFF231934,
+    TaskTheme.MIDNIGHT -> GravityPalette(0xFF18112D, 0xFF251E3C, 0xFF453178, 0xFF624293,
+        0xFF30204D, 0xFFFAF6FF, 0xFF101526, 0xFF1C1A30, 0xFF9CAACC, 0xFF2B2443, 0xFF191525,
         0xFFFAF6FF, 0xFF503349, 0xFFFFB6A7)
-    TaskTheme.LIGHT -> GravityPalette(0xFFECE3FA, 0xFFD8C4F2, 0xFF6344AB, 0xFF7954C0,
-        0xFF4E327D, 0xFFFAF6FF, 0xFFE9DFF4, 0xFFE2D2F6, 0xFFF0E8FC,
+    TaskTheme.LIGHT -> GravityPalette(0xFFECE3FA, 0xFFE8DCF5, 0xFF6344AB, 0xFF7954C0,
+        0xFF4E327D, 0xFFFAF6FF, 0xFFF7F3FC, 0xFFF1EAF9, 0xFF6B627E, 0xFFEBE4F4, 0xFFF2EDF8,
         0xFF35244F, 0xFF56354D, 0xFFFFAD9E)
-    TaskTheme.SEPIA -> GravityPalette(0xFFF0E2EB, 0xFFE0C9DC, 0xFF654264, 0xFF795178,
-        0xFF51334E, 0xFFFFF8F4, 0xFFECDDE7, 0xFFE4CBDD, 0xFFF3E5EB,
+    TaskTheme.SEPIA -> GravityPalette(0xFFF0E2EB, 0xFFEEDCE7, 0xFF654264, 0xFF795178,
+        0xFF51334E, 0xFFFFF8F4, 0xFFFFF9F3, 0xFFF7EAF1, 0xFF735C69, 0xFFF0E1EA, 0xFFF5EBEF,
         0xFF442A43, 0xFF56354D, 0xFFFFB6A7)
 }
 
@@ -73,7 +75,7 @@ internal fun Modifier.gravityBackdrop(theme: TaskTheme): Modifier = drawBehind {
     val p = theme.gravityPalette()
     drawRect(Brush.verticalGradient(listOf(Color(theme.palette.background), Color(p.backgroundEnd))))
     drawRect(Brush.radialGradient(listOf(Color(p.glow), Color.Transparent),
-        center = Offset(size.width * 1.03f, size.height * 0.05f), radius = size.width * 0.83f))
+        center = Offset(size.width * 1.03f, size.height * 0.05f), radius = size.width * 0.68f))
 }
 
 private fun gravityHeroShape(topDepth: Float) = GenericShape { size, _ ->
@@ -192,24 +194,24 @@ internal fun GravityTaskPill(task: TaskRecord, date: String?, theme: TaskTheme, 
     enabled: Boolean, onEdit: () -> Unit, actions: @Composable () -> Unit) {
     val p = theme.gravityPalette()
     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), verticalAlignment = Alignment.CenterVertically) {
-        val rail = MaterialTheme.colorScheme.primary
+        val rail = Color(p.secondaryInk)
         Box(Modifier.width(20.dp).fillMaxHeight().testTag("gravity-timeline")) {
             Canvas(Modifier.fillMaxSize()) {
                 val x = size.width * 0.43f
-                drawLine(rail.copy(alpha = 0.6f), Offset(x, if (first) size.height / 2 else -2.5.dp.toPx()),
+                drawLine(rail.copy(alpha = 0.35f), Offset(x, if (first) size.height / 2 else -2.5.dp.toPx()),
                     Offset(x, if (last) size.height / 2 else size.height + 2.5.dp.toPx()), 1.dp.toPx())
-                drawCircle(rail, 4.dp.toPx(), Offset(x, size.height / 2))
+                drawCircle(rail.copy(alpha = 0.7f), 3.dp.toPx(), Offset(x, size.height / 2))
             }
         }
         Row(Modifier.weight(1f)
-            .background(Brush.horizontalGradient(listOf(Color(theme.palette.surface), Color(p.rowEnd))), shape = RoundedCornerShape(50))
-            .border(0.7.dp, Color(theme.palette.primary).copy(alpha = 0.12f), RoundedCornerShape(50))
+            .background(Brush.horizontalGradient(listOf(Color(p.rowStart), Color(p.rowEnd))), shape = RoundedCornerShape(50))
+            .border(0.5.dp, Color(theme.palette.primary).copy(alpha = 0.06f), RoundedCornerShape(50))
             .heightIn(min = 50.dp).padding(start = 16.dp, end = 1.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled,
                 role = Role.Button, onClickLabel = stringResource(R.string.edit), onClick = onEdit)
                 .padding(vertical = if (date == null) 10.dp else 5.dp), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                 Text(task.text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 21.sp),
-                    fontWeight = FontWeight.Medium, color = MaterialTheme.colorScheme.onSurface,
+                    fontWeight = FontWeight.Normal, color = MaterialTheme.colorScheme.onSurface,
                     maxLines = if (LocalDensity.current.fontScale >= 1.3f) 2 else 1, overflow = TextOverflow.Ellipsis,
                     textDecoration = if (task.completed) TextDecoration.LineThrough else null)
                 if (date != null) Text(date, color = if (task.completed) MaterialTheme.colorScheme.onSurfaceVariant else Color(theme.palette.due),
@@ -223,7 +225,7 @@ internal fun GravityTaskPill(task: TaskRecord, date: String?, theme: TaskTheme, 
 @Composable
 internal fun GravitySummary(title: String, theme: TaskTheme) {
     Surface(Modifier.fillMaxWidth().testTag("gravity-summary"), shape = RoundedCornerShape(22.dp),
-        color = Color(theme.palette.surface)) {
+        color = Color(theme.gravityPalette().rowStart)) {
         Text(title, Modifier.padding(horizontal = 18.dp, vertical = 14.dp).testTag("gravity-focus-title"),
             fontSize = 18.sp, lineHeight = 23.sp, fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurface)
@@ -234,10 +236,10 @@ internal fun GravitySummary(title: String, theme: TaskTheme) {
 internal fun GravityPersonality(text: String, theme: TaskTheme, receipt: TaskFeedback? = null, onDismiss: (() -> Unit)? = null) {
     val p = theme.gravityPalette()
     Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(50))
-        .background(Brush.horizontalGradient(listOf(Color(theme.palette.primaryContainer), Color(p.rowEnd))))
+        .background(Brush.horizontalGradient(listOf(Color(p.rowStart), Color(p.rowEnd))))
         .padding(horizontal = 14.dp, vertical = 10.dp).testTag("personality-workload"),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(9.dp)) {
-        if (receipt != null) GravityReceiptMark(receipt, Color(theme.palette.success)) else Canvas(Modifier.size(22.dp)) {
+        if (receipt != null) GravityReceiptMark(receipt, Color(theme.palette.success)) else Canvas(Modifier.size(16.dp)) {
             val w = size.width
             val star = Path().apply {
                 moveTo(w * 0.42f, 0f); quadraticTo(w * 0.45f, w * 0.36f, w * 0.8f, w * 0.44f)
@@ -245,12 +247,12 @@ internal fun GravityPersonality(text: String, theme: TaskTheme, receipt: TaskFee
                 quadraticTo(w * 0.37f, w * 0.48f, 0f, w * 0.44f)
                 quadraticTo(w * 0.36f, w * 0.37f, w * 0.42f, 0f); close()
             }
-            drawPath(star, Color(theme.palette.primary))
-            drawCircle(Color(theme.palette.primary), w * 0.055f, Offset(w * 0.89f, w * 0.12f))
+            drawPath(star, Color(p.secondaryInk))
+            drawCircle(Color(p.secondaryInk), w * 0.055f, Offset(w * 0.89f, w * 0.12f))
         }
-        if (receipt == null) Box(Modifier.width(1.dp).height(18.dp).background(MaterialTheme.colorScheme.primary.copy(alpha = 0.3f)))
-        Text(text, color = MaterialTheme.colorScheme.onSurface, fontSize = 13.sp, lineHeight = 18.sp,
-            fontWeight = FontWeight.Medium, fontStyle = if (receipt == null) FontStyle.Italic else FontStyle.Normal,
+        Text(text, color = if (receipt == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+            fontSize = 13.sp, lineHeight = 18.sp,
+            fontWeight = if (receipt == null) FontWeight.Normal else FontWeight.Medium, fontStyle = if (receipt == null) FontStyle.Italic else FontStyle.Normal,
             modifier = Modifier.weight(1f), maxLines = if (receipt == null) 3 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis)
         if (receipt != null && onDismiss != null) {
             val dismissLabel = stringResource(R.string.dismiss_feedback)
@@ -333,7 +335,7 @@ internal fun GravityDock(tab: String, theme: TaskTheme, canNavigate: Boolean, ca
                     shape = CircleShape, color = if (canAdd) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                     contentColor = if (canAdd) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant) {
                     Box(Modifier.fillMaxSize().background(if (canAdd)
-                        Brush.linearGradient(listOf(lerp(MaterialTheme.colorScheme.primary, Color.White, 0.16f), MaterialTheme.colorScheme.primary))
+                        Brush.linearGradient(listOf(lerp(MaterialTheme.colorScheme.primary, Color.White, 0.06f), MaterialTheme.colorScheme.primary))
                         else Brush.linearGradient(listOf(MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.surfaceVariant))),
                         contentAlignment = Alignment.Center) {
                         GravityDockIcon(DockIcon.ADD, if (canAdd) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -350,7 +352,7 @@ internal fun GravityDock(tab: String, theme: TaskTheme, canNavigate: Boolean, ca
 @Composable
 private fun DockTab(label: String, tag: String, icon: DockIcon, selected: Boolean, enabled: Boolean,
     modifier: Modifier, theme: TaskTheme, onClick: () -> Unit) {
-    val tint by GravityMotion.selection(if (selected) Color(theme.gravityPalette().onDock) else MaterialTheme.colorScheme.primary, "gravity-dock-background")
+    val tint by GravityMotion.selection(if (selected) Color(theme.gravityPalette().onDock) else Color(theme.gravityPalette().secondaryInk), "gravity-dock-background")
     val foreground = if (enabled) tint else MaterialTheme.colorScheme.outline
     val viewportWidth = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.width.toDp() }
     val compact = LocalDensity.current.fontScale >= 1.3f || viewportWidth < 360.dp
@@ -364,11 +366,15 @@ private fun DockTab(label: String, tag: String, icon: DockIcon, selected: Boolea
         .semantics { contentDescription = label }
         .padding(horizontal = 2.dp, vertical = 10.dp), verticalArrangement = Arrangement.Bottom,
         horizontalAlignment = Alignment.CenterHorizontally) {
-        GravityDockIcon(icon, foreground, Modifier.testTag("dock-icon-" + tag))
+        // Stable layout bounds for the decorative Canvas; accessibility belongs
+        // to this whole selectable tab, not to an independent icon action.
+        Box(Modifier.size(22.dp).testTag("dock-icon-" + tag), contentAlignment = Alignment.Center) {
+            GravityDockIcon(icon, foreground)
+        }
         Spacer(Modifier.height(4.dp))
         Text(visibleLabel, Modifier.clearAndSetSemantics {},
-            color = if (enabled) Color(theme.gravityPalette().onDock) else MaterialTheme.colorScheme.outline,
-            fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = if (enabled) Color(if (selected) theme.gravityPalette().onDock else theme.gravityPalette().secondaryInk) else MaterialTheme.colorScheme.outline,
+            fontSize = 11.5.sp, lineHeight = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1, softWrap = false, overflow = TextOverflow.Ellipsis)
     }
 }
