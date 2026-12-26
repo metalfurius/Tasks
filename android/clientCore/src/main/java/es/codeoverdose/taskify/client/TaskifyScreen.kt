@@ -7,6 +7,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -22,6 +24,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.unit.dp
@@ -179,6 +182,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
             item {
                 OutlinedTextField(search, { search = it }, label = { Text(stringResource(R.string.search)) },
                     modifier = Modifier.fillMaxWidth().testTag("search"), singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { dismissIme() }),
                     trailingIcon = {
                         if (search.isNotEmpty()) TextButton(onClick = { search = ""; dismissIme() }, modifier = Modifier.testTag("clear-search")) {
                             Text(stringResource(R.string.clear_search))

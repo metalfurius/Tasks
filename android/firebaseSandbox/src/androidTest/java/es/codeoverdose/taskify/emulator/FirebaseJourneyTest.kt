@@ -286,7 +286,7 @@ class FirebaseJourneyTest {
         clients.signOutAccepted()
         clients.session.login("A")
         try {
-            ActivityScenario.launch(EmulatorActivity::class.java).use {
+            ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
                 ready()
                 type("search", "no existe esta tarea")
                 waitVisible("empty")
@@ -315,11 +315,19 @@ class FirebaseJourneyTest {
                 clients.db.disableNetwork().confirmed()
                 waitVisible("history-stale")
                 type("search", "no existe esta actividad")
-                scroll(hasTestTag("history-retry"))
+                // The visible IME Search action keeps the query while making the stale status
+                // reachable in the compact history viewport.
+                compose.onNodeWithTag("search").performImeAction()
+                waitImeHidden(scenario)
+                scroll(hasTestTag("search"))
+                assertEquals("no existe esta actividad",
+                    compose.onNodeWithTag("search").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+                scroll(hasTestTag("history-stale"))
                 compose.onNodeWithTag("history-stale").assertIsDisplayed()
                 compose.onNodeWithTag("history-empty").assertDoesNotExist()
                 clients.db.enableNetwork().confirmed()
                 waitVisible("history-empty")
+                compose.onNodeWithTag("history-empty").assertIsDisplayed()
             }
         } finally {
             clients.db.enableNetwork().confirmed()

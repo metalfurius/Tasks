@@ -257,7 +257,9 @@ Android client without weakening its safety boundary. It is not another independ
   Synthetic JVM tests exercise cancellation/error, same-key stale request, wrong UID/key, lease
   claim/sign-out, old task/history callbacks, cache gating, retained write generations and confirmed
   CRUD via injected ports. Real emulator journeys exercise the
-  same extracted ViewModel and transport, not a parallel test-only state machine.
+  same extracted ViewModel and transport, not a parallel test-only state machine. The shared search
+  field's IME Search action dismisses the keyboard without clearing the query; the actual disconnected
+  history test verifies its stale message remains reachable and visible, with no false empty result.
 - `:taskify` proposes application ID `es.codeoverdose.taskify` (not a registered/final signing identity)
   and label **Taskify · Candidato**. It uses only `:clientCore` and the same UI, with explicit
   configuration-required entry; there is no Firebase/credentials dependency, network permission,
