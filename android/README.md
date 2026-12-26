@@ -826,7 +826,7 @@ WorkManager (2.12.0) provides a *minimum* best-effort delay; Doze, force-stop,
 OEM scheduling and clock changes may delay or suppress an alert. This is a
 generic historical check-in, so edits on the PC or remote account changes
 while Task0s is closed may not be known. It does not restart login or read
-Firebase. Reopen and sync for a fresh plan. The standard Activity Result permission contract pins compatible Fragment 1.9.0
+Firebase. Reopen and sync for a fresh plan. The standard Activity Result permission contract pins compatible Fragment 1.9.2
 (see Android runtime permission guidance) rather than suppressing old transitive
 Fragment lint. No FCM, exact alarm, foreground
 service, battery exemption, paid service or background production data access.
