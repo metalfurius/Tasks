@@ -1,35 +1,48 @@
 package es.codeoverdose.taskify.client
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
-import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import es.codeoverdose.taskify.demo.TaskRecord
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -38,7 +51,6 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun TaskifyApp(model: TaskifyViewModel) {
     MaterialTheme(colorScheme = darkColorScheme(
-        // Match the desktop Taskify dark palette, using a lighter accent for legible text.
         primary = Color(0xFFB5A4FF), onPrimary = Color(0xFF24144D),
         primaryContainer = Color(0xFF4B3885), onPrimaryContainer = Color(0xFFECE5FF),
         background = Color(0xFF141625), surface = Color(0xFF1E2139),
@@ -47,14 +59,41 @@ fun TaskifyApp(model: TaskifyViewModel) {
         error = Color(0xFFFFA4A4),
     )) {
         val state by model.state.collectAsStateWithLifecycle()
-        key(state.uid, state.sessionLease) { Surface(Modifier.fillMaxSize()) { TaskifyTasks(state, model) } }
+        key(state.uid, state.sessionLease) { TaskifyTasks(state, model) }
     }
 }
+
 private fun dateText(task: TaskRecord): String = task.dueDate?.let {
     Instant.ofEpochSecond(it.seconds, it.nanoseconds.toLong()).atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm"))
 } ?: ""
 
+private enum class Glyph { SEARCH, MORE, ADD, CLOSE }
+
+@Composable
+private fun TaskGlyph(glyph: Glyph, color: Color = MaterialTheme.colorScheme.onSurface) {
+    Canvas(Modifier.size(24.dp)) {
+        val w = size.width
+        val stroke = 2.dp.toPx()
+        when (glyph) {
+            Glyph.SEARCH -> {
+                drawCircle(color, radius = w * 0.27f, center = Offset(w * 0.43f, w * 0.43f), style = Stroke(stroke))
+                drawLine(color, Offset(w * 0.63f, w * 0.63f), Offset(w * 0.83f, w * 0.83f), stroke, StrokeCap.Round)
+            }
+            Glyph.MORE -> for (y in listOf(0.23f, 0.5f, 0.77f)) drawCircle(color, w * 0.075f, Offset(w * 0.5f, w * y))
+            Glyph.ADD -> {
+                drawLine(color, Offset(w * 0.2f, w * 0.5f), Offset(w * 0.8f, w * 0.5f), stroke, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.5f, w * 0.2f), Offset(w * 0.5f, w * 0.8f), stroke, StrokeCap.Round)
+            }
+            Glyph.CLOSE -> {
+                drawLine(color, Offset(w * 0.25f, w * 0.25f), Offset(w * 0.75f, w * 0.75f), stroke, StrokeCap.Round)
+                drawLine(color, Offset(w * 0.75f, w * 0.25f), Offset(w * 0.25f, w * 0.75f), stroke, StrokeCap.Round)
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
     val profile = model.profile
@@ -67,17 +106,42 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
     var date by rememberSaveable { mutableStateOf("") }
     var tab by rememberSaveable { mutableStateOf("pending") }
     var search by rememberSaveable { mutableStateOf("") }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var focusSearch by remember { mutableStateOf(false) }
+    var editorOpen by rememberSaveable { mutableStateOf(false) }
+    var submitted by rememberSaveable { mutableStateOf(false) }
+    var originalDate by rememberSaveable { mutableStateOf("") }
+    var originalText by rememberSaveable { mutableStateOf("") }
+    var editId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var accountMenu by remember { mutableStateOf(false) }
+    var consumedFormReset by rememberSaveable { mutableLongStateOf(0L) }
+    var consumedDeleteReset by rememberSaveable { mutableLongStateOf(0L) }
+    var consumedFeedback by rememberSaveable { mutableLongStateOf(0L) }
+    var visibleFeedback by remember { mutableStateOf<TaskFeedback?>(null) }
+
+    fun retireShownFeedback() {
+        val shown = visibleFeedback ?: model.state.value.feedback
+        visibleFeedback = null
+        if (shown != null && shown.operationId <= consumedFeedback) model.retireFeedback(shown.lease, shown.operationId)
+    }
+
+    fun closeEditor() {
+        dismissIme(); model.clearEditorValidation()
+        editorOpen = false; submitted = false; editId = null; draft = ""; date = ""; originalDate = ""; originalText = ""
+    }
+    fun openEditor(task: TaskRecord? = null) {
+        dismissIme(); model.clearEditorValidation(); retireShownFeedback()
+        editId = task?.id; draft = task?.text.orEmpty(); date = task?.let(::dateText).orEmpty()
+        originalDate = date; originalText = draft; submitted = false; editorOpen = true
+    }
+
     LaunchedEffect(state.uid, tab) {
         if (state.uid != null && tab == "history") model.openHistory() else model.closeHistory()
     }
-    var originalDate by rememberSaveable { mutableStateOf("") }
-    var editId by rememberSaveable { mutableStateOf<String?>(null) }
-    var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
-    var consumedFormReset by rememberSaveable { mutableLongStateOf(0L) }
-    var consumedDeleteReset by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(state.formReset) {
         if (consumedFormReset != state.formReset) {
-            draft = ""; date = ""; editId = null
+            closeEditor()
             consumedFormReset = state.formReset
         }
     }
@@ -87,235 +151,412 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
             consumedDeleteReset = state.deleteReset
         }
     }
-    // Do not accept fresh input while the current composition still owes a save acknowledgement.
     val acknowledged = consumedFormReset == state.formReset && consumedDeleteReset == state.deleteReset
     val enabled = state.loaded && !state.loading && !state.saving && !state.tasksStale && acknowledged
+    val feedback = state.feedback
+    val eligibleFeedback = !editorOpen && state.confirmed && !state.tasksStale && state.error == null && !state.saving
+    LaunchedEffect(feedback?.operationId, eligibleFeedback) {
+        if (!eligibleFeedback || feedback == null) {
+            // Do not retire an undisplayed ACK during transient stale metadata. A displayed,
+            // consumed receipt has already served its purpose and must not create later alerts.
+            retireShownFeedback()
+        } else if (feedback.lease == state.sessionLease) {
+            if (feedback.operationId > consumedFeedback) visibleFeedback = feedback
+            else if (visibleFeedback != feedback) model.retireFeedback(feedback.lease, feedback.operationId)
+        }
+    }
+    LaunchedEffect(state.error) {
+        if (state.error != null && state.error in setOf(R.string.operation_superseded, R.string.operation_unverified, R.string.order_changed_after, R.string.recovered_unknown)) {
+            listState.scrollToItem(0)
+        }
+    }
+
     val selectedDelete = state.tasks.singleOrNull { it.id == deleteId }
     if (selectedDelete != null) AlertDialog(
         onDismissRequest = { if (!state.saving) deleteId = null },
         title = { Text(stringResource(R.string.delete_title)) },
         text = { Text(stringResource(R.string.delete_detail)) },
         confirmButton = {
-            TextButton(
-                enabled = enabled,
-                onClick = { model.delete(selectedDelete.id) },
-                modifier = Modifier.testTag("confirm-delete"),
-            ) { Text(stringResource(R.string.delete)) }
+            TextButton(enabled = enabled, onClick = { model.delete(selectedDelete.id) }, modifier = Modifier.testTag("confirm-delete")) {
+                Text(stringResource(R.string.delete))
+            }
         },
         dismissButton = { TextButton(enabled = !state.saving, onClick = { deleteId = null }) { Text(stringResource(R.string.cancel)) } },
     )
-    Column(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background).safeDrawingPadding().imePadding()) {
-        Surface(color = MaterialTheme.colorScheme.surface, tonalElevation = 2.dp) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.title), style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold, modifier = Modifier.testTag("app-header").semantics { heading() })
-                    Text(stringResource(if (profile.configured) R.string.subtitle else R.string.candidate_subtitle), color = MaterialTheme.colorScheme.primary,
-                        style = MaterialTheme.typography.labelSmall)
-                }
-                if (state.uid != null) TextButton(onClick = { dismissIme(); model.signOut() }, modifier = Modifier.heightIn(min = 48.dp).testTag("sign-out")) {
-                    Text(stringResource(R.string.sign_out))
-                }
-            }
-        }
-        LazyColumn(
-            Modifier.weight(1f).fillMaxWidth().testTag("firebase-list"), state = listState,
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-        item {
-            Text(stringResource(if (profile.configured) R.string.disclaimer else R.string.candidate_disclaimer), style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        item {
-            if (!profile.configured) {
-                Card(Modifier.fillMaxWidth().testTag("configuration-required"), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(stringResource(R.string.candidate_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                        Text(stringResource(R.string.candidate_explanation), style = MaterialTheme.typography.bodyLarge)
-                        Text(stringResource(R.string.candidate_web_available), style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        containerColor = MaterialTheme.colorScheme.background,
+        topBar = {
+          Column {
+            TopAppBar(
+                title = {
+                    Column {
+                        Text(stringResource(R.string.title), style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.testTag("app-header").semantics { heading() })
+                        Text(
+                            if (!profile.configured) stringResource(R.string.candidate_subtitle) else if (state.uid == null) stringResource(R.string.subtitle)
+                            else stringResource(R.string.account_badge, state.account ?: "?"),
+                            modifier = Modifier.testTag(if (state.uid != null) "account" else "profile-badge"),
+                            color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        )
                     }
-                }
-            } else if (state.uid == null) {
-                Text(stringResource(R.string.signed_out), Modifier.testTag("signed-out"))
-                Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(stringResource(R.string.login_title), style = MaterialTheme.typography.titleLarge)
-                        for (account in listOf("A", "B")) Button(
-                            onClick = { model.login(account) }, enabled = !state.loading,
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("login-" + account),
-                        ) { Text(stringResource(if (account == "A") R.string.account_a else R.string.account_b)) }
-                    }
-                }
-            } else {
-                Text(stringResource(R.string.signed_in, state.account ?: "?"), Modifier.testTag("account"),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
-            }
-        }
-        item {
-            state.error?.let { error ->
-                Text(stringResource(error), Modifier.testTag("error").semantics { liveRegion = LiveRegionMode.Polite },
-                    color = MaterialTheme.colorScheme.error)
-                if (state.uid != null && !state.loaded) Button(onClick = model::reload, modifier = Modifier.testTag("retry")) {
-                    Text(stringResource(R.string.retry))
-                }
-            }
-            if (state.loading || state.saving) {
-                LinearProgressIndicator(Modifier.fillMaxWidth())
-                Text(stringResource(if (state.saving) R.string.saving else R.string.loading), Modifier.testTag("busy")
-                    .semantics { liveRegion = LiveRegionMode.Polite }, style = MaterialTheme.typography.bodySmall)
-            }
-            if (state.tasksStale) Text(stringResource(R.string.tasks_stale), Modifier.testTag("tasks-stale")
-                .semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            if (state.confirmed && !state.saving && !state.tasksStale) Text(stringResource(R.string.confirmed), Modifier.testTag("confirmed"))
-        }
-        if (state.uid != null) {
-            item {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    for ((name, label) in listOf("pending" to R.string.pending, "completed" to R.string.completed, "history" to R.string.history)) {
-                        FilterChip(tab == name, { dismissIme(); tab = name }, label = { Text(stringResource(label), style = MaterialTheme.typography.labelMedium) },
-                            enabled = !state.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(name))
-                    }
-                }
-            }
-            item {
-                OutlinedTextField(search, { search = it }, label = { Text(stringResource(R.string.search)) },
-                    modifier = Modifier.fillMaxWidth().testTag("search"), singleLine = true,
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { dismissIme() }),
-                    trailingIcon = {
-                        if (search.isNotEmpty()) TextButton(onClick = { search = ""; dismissIme() }, modifier = Modifier.testTag("clear-search")) {
-                            Text(stringResource(R.string.clear_search))
-                        }
-                    })
-            }
-            if (tab != "history") {
-              item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        draft, { if (it.length <= 500) draft = it }, label = { Text(stringResource(if (editId == null) R.string.draft_label else R.string.edit_label)) },
-                        modifier = Modifier.fillMaxWidth().testTag("draft"), enabled = enabled,
-                        isError = state.error == R.string.validation_error, minLines = 1, maxLines = 3,
-                    )
-                    OutlinedTextField(
-                        date, { if (it.length <= 16) date = it }, label = { Text(stringResource(R.string.date_label)) },
-                        modifier = Modifier.fillMaxWidth().testTag("date"), enabled = enabled, singleLine = true,
-                    )
-                    Button(
-                        onClick = {
-                            dismissIme()
-                            val id = editId
-                            if (id == null) model.create(draft, date) else model.edit(id, draft, date, originalDate)
-                        }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save"),
-                    ) { Text(stringResource(if (editId == null) R.string.add else R.string.save_edit)) }
-                    if (editId != null) TextButton(
-                        onClick = { dismissIme(); editId = null; draft = ""; date = "" }, enabled = !state.saving,
-                    ) { Text(stringResource(R.string.cancel_edit)) }
-                }
-            }
-            }
-            if (tab == "history") {
-                item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Text(stringResource(R.string.history_window), Modifier.weight(1f).semantics { heading() },
-                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        TextButton(onClick = model::openHistory, enabled = !state.historyLoading,
-                            modifier = Modifier.heightIn(min = 48.dp).testTag("history-retry")) {
-                            Text(stringResource(R.string.refresh))
-                        }
-                    }
-                    if (state.historyLoading) {
-                        LinearProgressIndicator(Modifier.fillMaxWidth())
-                        Text(stringResource(R.string.history_loading), Modifier.testTag("history-busy")
-                            .semantics { liveRegion = LiveRegionMode.Polite })
-                    }
-                    if (state.historyStale) Text(stringResource(R.string.history_stale), Modifier.testTag("history-stale")
-                        .semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (state.historyError) Text(stringResource(R.string.history_error), Modifier.testTag("history-error")
-                        .semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
-                }
-                val shownHistory = TaskifyViews.history(state.history, state.uid, TaskifyViews.cutoff(), search)
-                if (state.historyLoaded && !state.historyError) {
-                    if (shownHistory.isEmpty() && !state.historyStale) item {
-                        EmptyView(if (search.isBlank()) R.string.history_empty else R.string.no_matches, "history-empty")
-                    }
-                    items(shownHistory, key = { "history-" + it.id }) { row ->
-                        Card(Modifier.fillMaxWidth().testTag("history-" + row.id),
-                            shape = RoundedCornerShape(12.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(historyAction(row.action), color = MaterialTheme.colorScheme.primary,
-                                    style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                                Text(row.taskText, style = MaterialTheme.typography.bodyLarge)
-                                Text(formatInstant(row.timestamp), style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
-                }
-            } else {
-            val shown = TaskifyViews.tasks(state.tasks, state.uid, tab == "completed", search)
-            val orderView = tab == "pending" && search.isBlank() && state.loaded && !state.tasksStale
-            val displayedIds = shown.map { it.id }
-            if (state.loaded) item {
-                Text(pluralStringResource(if (state.tasksStale) R.plurals.stale_result_count else R.plurals.result_count, shown.size, shown.size), Modifier.testTag("result-count").semantics { heading() },
-                    style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                if (orderView && shown.size > 1) Text(stringResource(R.string.order_hint), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("order-hint"))
-                else if (tab == "pending" && search.isNotBlank() && !state.tasksStale) Text(stringResource(R.string.order_filter_hint),
-                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            if (state.loaded && !state.loading && !state.tasksStale && shown.isEmpty()) item {
-                EmptyView(if (search.isBlank()) R.string.empty else R.string.no_matches, "empty")
-            }
-            itemsIndexed(shown, key = { _, task -> task.id }) { index, task ->
-                Card(Modifier.fillMaxWidth().testTag("task-" + task.id), shape = RoundedCornerShape(12.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
-                    Column(Modifier.padding(horizontal = 10.dp, vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row {
-                            val label = stringResource(if (task.completed) R.string.reopen_task else R.string.complete_task, task.text)
-                            Checkbox(task.completed, { model.setCompleted(task.id, it) }, enabled = enabled,
-                                modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics {
-                                    contentDescription = label
-                                })
-                            Text(task.text, Modifier.weight(1f).padding(top = 12.dp),
-                                textDecoration = if (task.completed) TextDecoration.LineThrough else null)
-                        }
-                        if (task.dueDate != null) Text(stringResource(R.string.due_date, dateText(task)), style = MaterialTheme.typography.bodySmall)
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End,
-                            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            if (orderView) {
-                                val upLabel = stringResource(R.string.move_up, task.text)
-                                val downLabel = stringResource(R.string.move_down, task.text)
-                                IconButton(onClick = { dismissIme(); model.movePending(task.id, -1, state.tasks, displayedIds, search) },
-                                    enabled = enabled && index > 0, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag("move-up-" + task.id).semantics { contentDescription = upLabel }) {
-                                    Text("↑", style = MaterialTheme.typography.titleLarge,
-                                        color = if (enabled && index > 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f))
-                                }
-                                IconButton(onClick = { dismissIme(); model.movePending(task.id, 1, state.tasks, displayedIds, search) },
-                                    enabled = enabled && index < shown.lastIndex, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                                        .testTag("move-down-" + task.id).semantics { contentDescription = downLabel }) {
-                                    Text("↓", style = MaterialTheme.typography.titleLarge,
-                                        color = if (enabled && index < shown.lastIndex) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f))
-                                }
-                            }
-                            TextButton(onClick = { dismissIme();
-                                editId = task.id; draft = task.text; date = dateText(task); originalDate = date
-                                // Editor follows the five header/status/tab/search list items.
-                                scope.launch { listState.scrollToItem(5) }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                actions = {
+                    if (state.uid != null) {
+                        val searchLabel = stringResource(R.string.search)
+                        IconButton(
+                            onClick = {
+                                retireShownFeedback()
+                                if (search.isNotEmpty()) searchExpanded = true else searchExpanded = !searchExpanded
+                                if (!searchExpanded) dismissIme()
+                                else { focusSearch = true; scope.launch { listState.scrollToItem(0) } }
                             },
-                                enabled = enabled, modifier = Modifier.heightIn(min = 48.dp).testTag("edit-" + task.id)) { Text(stringResource(R.string.edit)) }
-                            TextButton(onClick = { deleteId = task.id }, enabled = enabled,
-                                modifier = Modifier.heightIn(min = 48.dp).testTag("delete-" + task.id)) { Text(stringResource(R.string.delete)) }
+                            modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("toggle-search")
+                                .semantics { contentDescription = searchLabel },
+                        ) { TaskGlyph(Glyph.SEARCH, if (search.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
+                        Box {
+                            val accountLabel = stringResource(R.string.account_menu)
+                            IconButton(onClick = { dismissIme(); retireShownFeedback(); accountMenu = true }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                .testTag("account-menu").semantics { contentDescription = accountLabel }) {
+                                Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(34.dp)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(state.account ?: "?", color = MaterialTheme.colorScheme.onPrimaryContainer, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                            DropdownMenu(expanded = accountMenu, onDismissRequest = { accountMenu = false }) {
+                                Text(stringResource(R.string.signed_in, state.account ?: "?"), Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                                    style = MaterialTheme.typography.labelMedium)
+                                Text(stringResource(R.string.account_local_only), Modifier.widthIn(max = 240.dp).padding(horizontal = 16.dp, vertical = 4.dp),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                DropdownMenuItem(text = { Text(stringResource(R.string.sign_out)) }, onClick = { accountMenu = false; model.signOut() },
+                                    modifier = Modifier.testTag("sign-out"))
+                            }
+                        }
+                    }
+                },
+            )
+            val displayedFeedback = visibleFeedback
+            if (eligibleFeedback && displayedFeedback != null && displayedFeedback == feedback && displayedFeedback.lease == state.sessionLease) {
+                // Only an applied eligible strip consumes the receipt, not an effect that merely
+                // scheduled a presentation before another stale/current-state transition.
+                SideEffect {
+                    if (consumedFeedback < displayedFeedback.operationId) consumedFeedback = displayedFeedback.operationId
+                }
+                Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).testTag("personality-feedback")
+                    .semantics { liveRegion = LiveRegionMode.Polite }, shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer) {
+                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(displayedFeedback.kind.message), Modifier.weight(1f).padding(vertical = 6.dp),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        val dismiss = stringResource(R.string.dismiss_feedback)
+                        IconButton(onClick = { retireShownFeedback() }, modifier = Modifier.semantics { contentDescription = dismiss }) {
+                            TaskGlyph(Glyph.CLOSE, MaterialTheme.colorScheme.onPrimaryContainer)
                         }
                     }
                 }
             }
+          }
+        },
+        floatingActionButton = {
+            if (state.uid != null && tab != "history") {
+                val addLabel = stringResource(R.string.draft_label)
+                if (enabled) FloatingActionButton(
+                    onClick = { if (tab == "completed") tab = "pending"; openEditor() }, shape = RoundedCornerShape(18.dp),
+                    containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary,
+                    modifier = Modifier.testTag("add-task").semantics { contentDescription = addLabel },
+                ) { TaskGlyph(Glyph.ADD, MaterialTheme.colorScheme.onPrimary) }
+                else Surface(
+                    onClick = {}, enabled = false, shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.size(56.dp).testTag("add-task").semantics { contentDescription = addLabel },
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                ) { Box(contentAlignment = Alignment.Center) { TaskGlyph(Glyph.ADD, MaterialTheme.colorScheme.onSurfaceVariant) } }
+            }
+        },
+     ) { inner ->
+        LazyColumn(
+            Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding().testTag("firebase-list"), state = listState,
+            contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            if (!profile.configured || state.uid == null) {
+                item {
+                    Text(stringResource(if (profile.configured) R.string.disclaimer else R.string.candidate_disclaimer),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                item {
+                    if (!profile.configured) {
+                        Card(Modifier.fillMaxWidth().testTag("configuration-required"), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                Text(stringResource(R.string.candidate_title), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                                Text(stringResource(R.string.candidate_explanation), style = MaterialTheme.typography.bodyLarge)
+                                Text(stringResource(R.string.candidate_web_available), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    } else {
+                        Text(stringResource(R.string.signed_out), Modifier.testTag("signed-out"))
+                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)) {
+                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text(stringResource(R.string.login_title), style = MaterialTheme.typography.titleLarge)
+                                for (account in listOf("A", "B")) Button(
+                                    onClick = { model.login(account) }, enabled = !state.loading,
+                                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("login-" + account),
+                                ) { Text(stringResource(if (account == "A") R.string.account_a else R.string.account_b)) }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (state.error != null || state.loading || state.saving || state.tasksStale || (state.confirmed && state.feedback == null)) item {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    state.error?.let { error ->
+                        Text(stringResource(error), Modifier.testTag("error").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
+                        if (state.uid != null && !state.loaded) TextButton(onClick = model::reload, modifier = Modifier.testTag("retry")) {
+                            Text(stringResource(R.string.retry))
+                        }
+                    }
+                    if (state.loading || state.saving) {
+                        LinearProgressIndicator(Modifier.fillMaxWidth())
+                        Text(stringResource(if (state.saving) R.string.saving else R.string.loading), Modifier.testTag("busy").semantics { liveRegion = LiveRegionMode.Polite },
+                            style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (state.tasksStale) Text(stringResource(R.string.tasks_stale), Modifier.testTag("tasks-stale").semantics { liveRegion = LiveRegionMode.Polite },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (state.confirmed && state.feedback == null && !state.saving && !state.tasksStale) Text(stringResource(R.string.confirmed), Modifier.testTag("confirmed"), style = MaterialTheme.typography.labelSmall)
+                }
+            }
+            if (state.uid != null) {
+                item {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        for ((name, label) in listOf("pending" to R.string.pending, "completed" to R.string.completed, "history" to R.string.history)) {
+                            FilterChip(selected = tab == name, onClick = { dismissIme(); retireShownFeedback(); tab = name; scope.launch { listState.scrollToItem(0) } },
+                                label = { Text(stringResource(label), style = MaterialTheme.typography.labelMedium, maxLines = 2) },
+                                enabled = !state.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(name))
+                        }
+                    }
+                }
+                if (searchExpanded || search.isNotEmpty()) item {
+                    val searchRequester = remember { FocusRequester() }
+                    LaunchedEffect(focusSearch) {
+                        if (focusSearch) {
+                            searchRequester.requestFocus()
+                            keyboard?.show()
+                            focusSearch = false
+                        }
+                    }
+                    OutlinedTextField(search, { search = it; retireShownFeedback() }, label = { Text(stringResource(R.string.search)) },
+                        modifier = Modifier.fillMaxWidth().focusRequester(searchRequester).testTag("search"), singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { dismissIme() }),
+                        trailingIcon = {
+                            if (search.isNotEmpty()) {
+                                val clear = stringResource(R.string.clear_search)
+                                IconButton(onClick = { search = ""; searchExpanded = false; focusSearch = false; retireShownFeedback(); dismissIme() },
+                                    modifier = Modifier.testTag("clear-search").semantics { contentDescription = clear }) { TaskGlyph(Glyph.CLOSE) }
+                            }
+                        })
+                }
+                if (tab == "history") {
+                    item {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(stringResource(R.string.history_window), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            TextButton(onClick = { retireShownFeedback(); model.openHistory() }, enabled = !state.historyLoading, modifier = Modifier.heightIn(min = 48.dp).testTag("history-retry")) {
+                                Text(stringResource(R.string.refresh))
+                            }
+                        }
+                        if (state.historyLoading) {
+                            LinearProgressIndicator(Modifier.fillMaxWidth())
+                            Text(stringResource(R.string.history_loading), Modifier.testTag("history-busy").semantics { liveRegion = LiveRegionMode.Polite })
+                        }
+                        if (state.historyStale) Text(stringResource(R.string.history_stale), Modifier.testTag("history-stale").semantics { liveRegion = LiveRegionMode.Polite },
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (state.historyError) Text(stringResource(R.string.history_error), Modifier.testTag("history-error").semantics { liveRegion = LiveRegionMode.Polite },
+                            color = MaterialTheme.colorScheme.error)
+                    }
+                    val shownHistory = TaskifyViews.history(state.history, state.uid, TaskifyViews.cutoff(), search)
+                    if (state.historyLoaded && !state.historyError) {
+                        if (shownHistory.isEmpty() && !state.historyStale) item { EmptyView(if (search.isBlank()) R.string.history_empty else R.string.no_matches, "history-empty") }
+                        items(shownHistory, key = { "history-" + it.id }) { row ->
+                            Surface(Modifier.fillMaxWidth().testTag("history-" + row.id), shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface) {
+                                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(historyAction(row.action), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                    Text(row.taskText, style = MaterialTheme.typography.bodyMedium)
+                                    Text(formatInstant(row.timestamp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    val shown = TaskifyViews.tasks(state.tasks, state.uid, tab == "completed", search)
+                    val orderView = tab == "pending" && search.isBlank() && state.loaded && !state.tasksStale
+                    val displayedIds = shown.map { it.id }
+                    if (state.loaded) item {
+                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(pluralStringResource(if (state.tasksStale) R.plurals.stale_result_count else R.plurals.result_count, shown.size, shown.size),
+                                Modifier.weight(1f).testTag("result-count").semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (orderView && shown.size > 1) Text(stringResource(R.string.order_hint), style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("order-hint"))
+                        }
+                        if (!state.tasksStale && !state.loading && !state.saving && state.error == null && tab == "pending" && search.isBlank()) {
+                            val pending = state.tasks.count { !it.completed }
+                            Text(stringResource(R.string.personality_welcome), color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium, modifier = Modifier.testTag("personality-welcome"))
+                            Text(stringResource(TaskPersonality.workload(pending)), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.testTag("personality-workload"))
+                        }
+                        if (tab == "pending" && search.isNotBlank() && !state.tasksStale) Text(stringResource(R.string.order_filter_hint),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (state.loaded && !state.loading && !state.tasksStale && shown.isEmpty()) item { EmptyView(if (search.isBlank()) R.string.empty else R.string.no_matches, "empty") }
+                    itemsIndexed(shown, key = { _, task -> task.id }) { index, task ->
+                        var menuOpen by remember { mutableStateOf(false) }
+                        // Snapshot the full visible order when the user opens its action menu.
+                        // The VM checks it again at execution even if a remote update arrives meanwhile.
+                        var menuOrder by remember { mutableStateOf<List<TaskRecord>>(emptyList()) }
+                        var menuIds by remember { mutableStateOf<List<String>>(emptyList()) }
+                        var menuSearch by remember { mutableStateOf("") }
+                        var menuIndex by remember { mutableIntStateOf(-1) }
+                        Surface(
+                            Modifier.fillMaxWidth().animateItem().testTag("task-" + task.id),
+                            shape = RoundedCornerShape(12.dp), color = MaterialTheme.colorScheme.surface,
+                        ) {
+                            Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                val label = stringResource(if (task.completed) R.string.reopen_task else R.string.complete_task, task.text)
+                                Checkbox(task.completed, { dismissIme(); retireShownFeedback(); model.setCompleted(task.id, it) }, enabled = enabled,
+                                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = label })
+                                val editAction = stringResource(R.string.edit)
+                                Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, onClickLabel = editAction, onClick = { openEditor(task) })
+                                    .padding(vertical = 8.dp, horizontal = 2.dp)) {
+                                    Text(task.text, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                        textDecoration = if (task.completed) TextDecoration.LineThrough else null)
+                                    if (task.dueDate != null) Text(dateText(task), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Box {
+                                    val menuLabel = stringResource(R.string.task_actions, task.text)
+                                    IconButton(
+                                        onClick = {
+                                            dismissIme(); retireShownFeedback(); menuOrder = state.tasks; menuIds = displayedIds; menuSearch = search; menuIndex = index; menuOpen = true
+                                        },
+                                        enabled = enabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("task-menu-" + task.id)
+                                            .semantics { contentDescription = menuLabel },
+                                    ) { TaskGlyph(Glyph.MORE, if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)) }
+                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                        DropdownMenuItem(text = { Text(stringResource(R.string.edit)) }, onClick = { menuOpen = false; openEditor(task) },
+                                            enabled = enabled, modifier = Modifier.testTag("edit-" + task.id))
+                                        if (orderView && menuSearch.isBlank()) {
+                                            val upLabel = stringResource(R.string.move_up, task.text)
+                                            val downLabel = stringResource(R.string.move_down, task.text)
+                                            DropdownMenuItem(text = { Text(stringResource(R.string.move_up_short)) },
+                                                onClick = { menuOpen = false; model.movePending(task.id, -1, menuOrder, menuIds, menuSearch) },
+                                                enabled = enabled && menuIndex > 0,
+                                                modifier = Modifier.testTag("move-up-" + task.id).semantics { contentDescription = upLabel })
+                                            DropdownMenuItem(text = { Text(stringResource(R.string.move_down_short)) },
+                                                onClick = { menuOpen = false; model.movePending(task.id, 1, menuOrder, menuIds, menuSearch) },
+                                                enabled = enabled && menuIndex in 0 until menuIds.lastIndex,
+                                                modifier = Modifier.testTag("move-down-" + task.id).semantics { contentDescription = downLabel })
+                                        }
+                                        DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
+                                            onClick = { menuOpen = false; deleteId = task.id }, enabled = enabled, modifier = Modifier.testTag("delete-" + task.id))
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
+    }
+
+    if (editorOpen && state.uid != null) {
+        // A pending or uncertain save must be reconciled before the sheet can be dismissed.
+        val blockDismiss = state.saving || (submitted && !state.loaded)
+        val dirty = draft != originalText || date != originalDate
+        TaskEditor(
+            editing = editId != null, draft = draft, date = date, enabled = enabled, blockDismiss = blockDismiss, dirty = dirty,
+            state = state, onDraft = { if (it.length <= 500) draft = it }, onDate = { if (it.length <= 16) date = it },
+            onDismiss = { if (!blockDismiss) closeEditor() }, onRetry = model::reload,
+            onSave = {
+                submitted = true
+                val id = editId
+                if (id == null) model.create(draft, date) else model.edit(id, draft, date, originalDate)
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TaskEditor(
+    editing: Boolean, draft: String, date: String, enabled: Boolean, blockDismiss: Boolean, dirty: Boolean, state: TaskifyUiState,
+    onDraft: (String) -> Unit, onDate: (String) -> Unit, onDismiss: () -> Unit, onRetry: () -> Unit, onSave: () -> Unit,
+) {
+    // A dirty draft can only be discarded through its explicit Cancel button, not the scrim or swipe.
+    val blocked by rememberUpdatedState(blockDismiss || dirty)
+    var explicitDismiss by remember { mutableStateOf(false) }
+    val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
+        confirmValueChange = { it != SheetValue.Hidden || explicitDismiss || !blocked })
+    ModalBottomSheet(onDismissRequest = { if (!blockDismiss && !dirty) onDismiss() }, sheetState = sheetState, sheetGesturesEnabled = !blockDismiss && !dirty,
+        containerColor = MaterialTheme.colorScheme.surface, shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)) {
+        val focus = LocalFocusManager.current
+        val keyboard = LocalSoftwareKeyboardController.current
+        val requester = remember { FocusRequester() }
+        val closeScope = rememberCoroutineScope()
+        fun hideKeyboard() { focus.clearFocus(); keyboard?.hide() }
+        LaunchedEffect(Unit) {
+            snapshotFlow { sheetState.currentValue }.first { it == SheetValue.Expanded }
+            if (enabled && !explicitDismiss) { requester.requestFocus(); keyboard?.show() }
+        }
+        val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp)
+            .testTag("editor-sheet"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().then(if (imeVisible) Modifier.testTag("editor-ime-visible") else Modifier),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(stringResource(if (editing) R.string.edit_label else R.string.draft_label), Modifier.weight(1f).semantics { heading() },
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                val cancel = stringResource(R.string.cancel)
+                IconButton(onClick = {
+                    if (!blockDismiss && !explicitDismiss) {
+                        explicitDismiss = true
+                        hideKeyboard()
+                        closeScope.launch {
+                            // Dismiss the actual modal/IME before returning control to the home.
+                            // Rotation during this animation retains the saved, unsent draft.
+                            sheetState.hide()
+                            hideKeyboard()
+                            onDismiss()
+                        }
+                    }
+                }, enabled = !blockDismiss && !explicitDismiss,
+                    modifier = Modifier.testTag("cancel-editor").semantics { contentDescription = cancel }) { TaskGlyph(Glyph.CLOSE) }
+            }
+            OutlinedTextField(draft, onDraft, label = { Text(stringResource(R.string.editor_task_label)) }, modifier = Modifier.fillMaxWidth().focusRequester(requester).testTag("draft"),
+                enabled = !blockDismiss && !explicitDismiss && !state.loading, isError = state.error == R.string.validation_error, minLines = 1, maxLines = 4)
+            OutlinedTextField(date, onDate, label = { Text(stringResource(R.string.date_label)) }, modifier = Modifier.fillMaxWidth().testTag("date"),
+                enabled = !blockDismiss && !explicitDismiss && !state.loading, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { hideKeyboard() }),
+                trailingIcon = {
+                    if (date.isNotBlank()) {
+                        val clear = stringResource(R.string.clear_date)
+                        IconButton(onClick = { onDate("") }, enabled = !blockDismiss && !explicitDismiss, modifier = Modifier.testTag("clear-date").semantics { contentDescription = clear }) {
+                            TaskGlyph(Glyph.CLOSE)
+                        }
+                    }
+                })
+            state.error?.let {
+                Text(stringResource(it), color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.testTag("editor-error").semantics { liveRegion = LiveRegionMode.Polite })
+                if (!state.loaded && !state.loading) TextButton(onClick = onRetry, modifier = Modifier.testTag("editor-retry")) { Text(stringResource(R.string.retry)) }
+            }
+            if (state.tasksStale) Text(stringResource(R.string.tasks_stale), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.testTag("editor-stale").semantics { liveRegion = LiveRegionMode.Polite })
+            if (state.saving || state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
+            Button(onClick = { hideKeyboard(); onSave() }, enabled = enabled && !explicitDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save")) {
+                Text(stringResource(if (editing) R.string.save_edit else R.string.add))
+            }
         }
     }
 }

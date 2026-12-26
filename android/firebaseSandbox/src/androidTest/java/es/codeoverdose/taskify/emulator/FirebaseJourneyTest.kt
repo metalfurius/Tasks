@@ -5,6 +5,7 @@ import es.codeoverdose.taskify.firebase.*
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.view.KeyEvent
 import androidx.compose.ui.test.*
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
@@ -43,18 +44,83 @@ class FirebaseJourneyTest {
         } catch (_: AssertionError) { false }
     }
     private fun ready() = compose.waitUntil(20000) {
-        // Login/reload is asynchronous; the form may not be composed yet.
+        // A confirmed save must have consumed the acknowledgement and closed its sheet.
+        compose.onAllNodesWithTag("editor-sheet").fetchSemanticsNodes().isEmpty() &&
+            compose.onAllNodes(hasTestTag("add-task") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+    }
+    private fun openTaskMenu(id: String) {
+        val tag = "task-menu-" + id
+        scroll(hasTestTag(tag))
+        // A semantic node may be visible yet sit behind the floating button. Verify actual
+        // unobstructed geometry and enabled state before a real pointer click.
+        compose.waitUntil(20000) {
+            try {
+                val menu = compose.onNodeWithTag(tag)
+                val node = menu.fetchSemanticsNode()
+                val rect = node.boundsInRoot
+                val fab = compose.onAllNodesWithTag("add-task").fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+                val covered = fab != null && rect.left < fab.right && rect.right > fab.left && rect.top < fab.bottom && rect.bottom > fab.top
+                if (covered) {
+                    compose.onNodeWithTag("firebase-list").performTouchInput {
+                        swipeUp(startY = height * 0.72f, endY = height * 0.42f)
+                    }
+                    false
+                } else {
+                    menu.assertIsDisplayed().assertIsEnabled()
+                    rect.height >= node.size.height - 1f && rect.width >= node.size.width - 1f
+                }
+            } catch (_: AssertionError) {
+                try { scroll(hasTestTag(tag)) } catch (_: AssertionError) { }
+                false
+            }
+        }
+        compose.waitForIdle()
+        compose.onNodeWithTag(tag).performTouchInput { click() }
         try {
-            scroll(hasTestTag("draft"))
-            compose.onAllNodes(hasTestTag("draft") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
-        } catch (_: AssertionError) { false }
+            waitFor(hasTestTag("edit-" + id))
+            compose.onNodeWithTag("edit-" + id).assertIsDisplayed()
+        } catch (failure: Throwable) {
+            runCatching { compose.onRoot(useUnmergedTree = true).printToLog("TaskifyMenuFailure") }
+            throw failure
+        }
+    }
+    private fun closeMenu() {
+        InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        compose.waitForIdle()
+    }
+    private fun openSearch() {
+        if (compose.onAllNodesWithTag("search").fetchSemanticsNodes().isEmpty()) {
+            compose.onNodeWithTag("toggle-search").performClick()
+            waitFor(hasTestTag("search"))
+        }
+        scroll(hasTestTag("search"))
     }
     private fun click(tag: String) {
-        if (tag != "sign-out") scroll(hasTestTag(tag))
+        when {
+            tag == "sign-out" -> {
+                compose.onNodeWithTag("account-menu").performClick()
+                waitFor(hasTestTag("sign-out"))
+            }
+            tag in setOf("add-task", "toggle-search", "account-menu", "confirm-delete") -> waitFor(hasTestTag(tag))
+            tag in setOf("save", "cancel-editor", "editor-retry") -> {
+                waitFor(hasTestTag(tag))
+                compose.onNodeWithTag(tag).performScrollTo()
+            }
+            listOf("edit-", "delete-", "move-up-", "move-down-").any { tag.startsWith(it) } -> {
+                val prefix = listOf("move-up-", "move-down-", "edit-", "delete-").first { tag.startsWith(it) }
+                if (compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) openTaskMenu(tag.removePrefix(prefix))
+            }
+            else -> scroll(hasTestTag(tag))
+        }
         compose.onNodeWithTag(tag).performClick()
     }
     private fun type(tag: String, text: String) {
-        scroll(hasTestTag(tag))
+        if (tag == "search") openSearch()
+        else if (tag == "draft" || tag == "date") {
+            if (compose.onAllNodesWithTag("editor-sheet").fetchSemanticsNodes().isEmpty()) click("add-task")
+            waitFor(hasTestTag(tag))
+            compose.onNodeWithTag(tag).performScrollTo()
+        } else scroll(hasTestTag(tag))
         compose.onNodeWithTag(tag).performTextClearance()
         compose.onNodeWithTag(tag).performTextInput(text)
     }
@@ -92,12 +158,27 @@ class FirebaseJourneyTest {
             click("save")
             compose.waitUntil(20000) { list().single { it.id == "fixture-2" }.getString("text") == "Tarea vencida editada sin perder precisión" }
             ready()
+            try {
+                waitFor(hasTestTag("personality-feedback"))
+                compose.onNodeWithText("Tarea actualizada. Ajustar expectativas es un arte.").assertIsDisplayed()
+            } catch (failure: Throwable) {
+                compose.onRoot(useUnmergedTree = true).printToLog("TaskifyFeedbackFailure")
+                throw failure
+            }
+            val feedbackEvidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+            val feedbackBitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+            File(feedbackEvidence, "firebase-native-feedback.png").outputStream().use { feedbackBitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            feedbackBitmap.recycle()
             assertEquals(overdue, list().single { it.id == "fixture-2" }.getTimestamp("dueDate"))
+            // A confirmed action appears once; recreating the current screen must not replay it.
+            scenario.recreate()
+            ready()
+            compose.onNodeWithTag("personality-feedback").assertDoesNotExist()
             // Validation, create with no date, confirmed server timestamp and shared schema.
             type("draft", "ab")
             click("save")
-            scroll(hasTestTag("error"))
-            compose.onNodeWithTag("error").assertIsDisplayed()
+            compose.onNodeWithTag("editor-error").performScrollTo().assertIsDisplayed()
+            assertEquals("ab", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             val title = "<b>Android Firebase sintético</b>"
             type("draft", title)
             assertEquals(title, compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
@@ -113,18 +194,39 @@ class FirebaseJourneyTest {
                 throw failure
             }
             ready()
+            compose.onNodeWithTag("editor-sheet").assertDoesNotExist()
+            click("add-task")
+            waitFor(hasTestTag("draft"))
             assertEquals("", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             type("draft", "Borrador nuevo sin enviar")
+            // The first Back hides the keyboard; a second hardware Back cannot discard a dirty sheet.
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            compose.waitUntil(20000) { compose.onAllNodesWithTag("editor-ime-visible").fetchSemanticsNodes().isEmpty() }
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            compose.waitForIdle()
+            compose.onNodeWithTag("editor-sheet").assertIsDisplayed()
+            assertEquals("Borrador nuevo sin enviar", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             scenario.recreate()
-            ready()
+            waitFor(hasTestTag("save") and isEnabled())
             assertEquals("Borrador nuevo sin enviar", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             type("draft", "")
+            click("cancel-editor")
+            ready()
+            waitImeHidden(scenario)
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             val created = list().single { it.getString("text") == title }
             assertNull(created.get("dueDate"))
             assertNotNull(created.getTimestamp("timestamp"))
             val originalTime = created.getTimestamp("timestamp")
             val id = created.id
-            click("edit-" + id)
+            // Both actions on the newly created row are usable: its real menu is unobstructed,
+            // and its large title target opens the same editor without going through that menu.
+            openTaskMenu(id)
+            compose.onNodeWithTag("delete-" + id).assertIsDisplayed()
+            closeMenu()
+            scroll(hasText(title))
+            compose.onNodeWithText(title).assertIsDisplayed().performTouchInput { click() }
+            waitFor(hasTestTag("draft"))
             type("draft", "Android editado y sincronizado")
             click("save")
             compose.waitUntil(20000) { list().single { it.id == id }.getString("text") == "Android editado y sincronizado" }
@@ -167,8 +269,20 @@ class FirebaseJourneyTest {
             waitFor(hasTestTag("signed-out"))
             click("login-A")
             ready()
-            scroll(hasText("Android round trip retained"))
-            compose.onNodeWithText("Android round trip retained").assertIsDisplayed()
+            type("search", "Android round trip retained")
+            compose.onNodeWithTag("search").performImeAction()
+            waitImeHidden(scenario)
+            assertEquals("Android round trip retained",
+                compose.onNodeWithTag("search").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            val retained = list().single { it.getString("text") == "Android round trip retained" }
+            assertEquals(clients.auth.currentUser?.uid, retained.getString("userId"))
+            val retainedTag = "task-" + retained.id
+            // The search query intentionally equals the title. Target its persisted task row,
+            // not the other matching editable-text node in the active search field.
+            scroll(hasTestTag(retainedTag))
+            compose.onNodeWithTag(retainedTag).assertIsDisplayed()
+            compose.onNode(hasText("Android round trip retained") and (hasTestTag(retainedTag) or hasAnyAncestor(hasTestTag(retainedTag))),
+                useUnmergedTree = true).assertIsDisplayed()
             val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
             fun capture(name: String) {
                 val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
@@ -176,12 +290,40 @@ class FirebaseJourneyTest {
                 bitmap.recycle()
             }
             capture("firebase-native-journey.png")
+            click("clear-search")
             compose.onNodeWithTag("firebase-list").performScrollToIndex(0)
             compose.waitForIdle()
             compose.onNodeWithTag("app-header").assertIsDisplayed()
             compose.onNodeWithTag("account").assertIsDisplayed()
+            compose.onNodeWithTag("personality-welcome").assertIsDisplayed()
+            compose.onNodeWithTag("personality-workload").assertIsDisplayed()
+            compose.onNodeWithTag("add-task").assertIsDisplayed()
+            val fabTop = compose.onNodeWithTag("add-task").fetchSemanticsNode().boundsInRoot.top
+            // Measure actual un-clipped regular task rows in the same API36 home viewport.
+            val fullyVisible = list().count { row ->
+                if (row.getBoolean("completed") != false) false else {
+                    val nodes = compose.onAllNodesWithTag("task-" + row.id).fetchSemanticsNodes()
+                    nodes.size == 1 && nodes.single().let { node ->
+                        val bounds = node.boundsInRoot
+                        bounds.height >= node.size.height - 1f && bounds.width >= node.size.width - 1f && bounds.bottom <= fabTop
+                    }
+                }
+            }
+            assertTrue("Home must display at least four complete task rows above the FAB; got " + fullyVisible, fullyVisible >= 4)
+            File(evidence, "firebase-native-home-density.json").writeText("{\"fullyVisibleRows\":" + fullyVisible + "}")
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             capture("firebase-native-entry.png")
+            click("add-task")
+            type("draft", "Editor nativo · borrador sin enviar")
+            waitFor(hasTestTag("editor-ime-visible"))
+            compose.onNodeWithTag("draft").assertIsFocused()
+            compose.waitForIdle()
+            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+            capture("firebase-native-editor.png")
+            click("cancel-editor")
+            ready()
+            waitImeHidden(scenario)
+            assertTrue(list().none { it.getString("text") == "Editor nativo · borrador sin enviar" })
         }
     }
     @Test fun searchAndThirtyDayHistoryAreOwnerScopedAndVisibleBeyondFive(): Unit = runBlocking {
@@ -272,7 +414,7 @@ class FirebaseJourneyTest {
             waitHistoryReady()
             scroll(hasTestTag("history-view-history-b"))
             compose.onNodeWithText("Actividad privada B").assertIsDisplayed()
-            scroll(hasTestTag("search"))
+            openSearch()
             assertEquals("", compose.onNodeWithTag("search").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             type("search", "hístoria")
             scroll(hasTestTag("history-empty"))
@@ -288,6 +430,21 @@ class FirebaseJourneyTest {
         try {
             ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
                 ready()
+                // Offline while editing: the draft and sheet survive stale data and rotation, but save is blocked.
+                type("draft", "Borrador sin conexión")
+                clients.db.disableNetwork().confirmed()
+                waitFor(hasTestTag("editor-stale"))
+                compose.onNodeWithTag("save").assertIsNotEnabled()
+                scenario.recreate()
+                waitFor(hasTestTag("editor-stale"))
+                assertEquals("Borrador sin conexión", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+                compose.onNodeWithTag("save").assertIsNotEnabled()
+                clients.db.enableNetwork().confirmed()
+                waitFor(hasTestTag("save") and isEnabled())
+                assertEquals("Borrador sin conexión", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+                click("cancel-editor")
+                ready()
+                assertTrue(list().none { it.getString("text") == "Borrador sin conexión" })
                 type("search", "no existe esta tarea")
                 waitVisible("empty")
                 clients.db.disableNetwork().confirmed()
@@ -295,8 +452,7 @@ class FirebaseJourneyTest {
                 scroll(hasTestTag("result-count"))
                 compose.onNodeWithTag("result-count").assertTextEquals("0 tareas en la última lectura")
                 compose.onNodeWithTag("empty").assertDoesNotExist()
-                scroll(hasTestTag("save"))
-                compose.onNodeWithTag("save").assertIsNotEnabled()
+                compose.onNodeWithTag("add-task").assertIsNotEnabled()
                 clients.db.enableNetwork().confirmed()
                 ready()
                 waitVisible("empty")
@@ -350,21 +506,27 @@ class FirebaseJourneyTest {
             val original = list().associateBy { it.id }
             val owner = checkNotNull(clients.auth.currentUser?.uid)
             val beforeHistory = clients.db.collection("history").whereEqualTo("userId", owner).get(Source.SERVER).confirmed().size()
-            scroll(hasTestTag("move-up-fixture-foreign"))
+            openTaskMenu("fixture-foreign")
             compose.onNodeWithTag("move-up-fixture-foreign").assertIsNotEnabled()
-            scroll(hasTestTag("move-down-reorder-b-3"))
+            closeMenu()
+            openTaskMenu("reorder-b-3")
             compose.onNodeWithTag("move-down-reorder-b-3").assertIsNotEnabled()
+            closeMenu()
             // Search and completed views never offer reorder on a partial/non-pending dataset.
             type("search", "sintético uno")
-            scroll(hasTestTag("task-reorder-b-1"))
+            openTaskMenu("reorder-b-1")
             compose.onNodeWithTag("move-up-reorder-b-1").assertDoesNotExist()
+            compose.onNodeWithTag("move-down-reorder-b-1").assertDoesNotExist()
+            closeMenu()
             click("clear-search")
             waitImeHidden(scenario)
             click("completed")
-            scroll(hasTestTag("task-reorder-b-done"))
+            openTaskMenu("reorder-b-done")
             compose.onNodeWithTag("move-up-reorder-b-done").assertDoesNotExist()
+            compose.onNodeWithTag("move-down-reorder-b-done").assertDoesNotExist()
+            closeMenu()
             click("pending")
-            scroll(hasTestTag("move-up-reorder-b-1"))
+            openTaskMenu("reorder-b-1")
             compose.onNode(hasTestTag("move-up-reorder-b-1") and hasContentDescription("Subir: Orden sintético uno")).assertIsEnabled()
             click("move-up-reorder-b-1")
             compose.waitUntil(20000) { pendingIds() == listOf("fixture-foreign", "reorder-b-1", "reorder-b-2", "reorder-b-3") }
@@ -386,8 +548,9 @@ class FirebaseJourneyTest {
             scenario.recreate()
             ready()
             assertEquals(finalOrder, pendingIds())
-            scroll(hasTestTag("task-reorder-b-1"))
+            openTaskMenu("reorder-b-1")
             compose.onNodeWithTag("move-up-reorder-b-1").assertIsNotEnabled()
+            closeMenu()
             compose.waitForIdle()
             waitImeHidden(scenario)
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
@@ -550,8 +713,7 @@ class FirebaseJourneyTest {
             ActivityScenario.launch(EmulatorActivity::class.java).use {
                 waitFor(hasTestTag("error"))
                 compose.onNodeWithTag("empty").assertDoesNotExist()
-                scroll(hasTestTag("save"))
-                compose.onNodeWithTag("save").assertIsNotEnabled()
+                compose.onNodeWithTag("add-task").assertIsNotEnabled()
                 clients.db.enableNetwork().confirmed()
                 click("retry")
                 ready()
@@ -636,6 +798,7 @@ class FirebaseJourneyTest {
                 waitVisible("error")
                 compose.onNodeWithText("Se ha leído el estado actual del servidor. No se puede verificar la intención de una operación de la sesión anterior.").assertIsDisplayed()
                 compose.onNodeWithTag("confirmed").assertDoesNotExist()
+                compose.onNodeWithTag("personality-feedback").assertDoesNotExist()
                 assertFalse(clients.writes.hasRecovery(uid))
             }
         } finally {

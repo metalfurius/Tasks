@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.File
@@ -48,7 +49,24 @@ class TaskifyJourneyTest {
             scrollTo(hasTestTag("add"))
             compose.onNodeWithTag("add").performClick()
             compose.waitUntil(10000) { DemoRepository(AtomicTaskStore(context.filesDir)).list().size == 1 }
-            scrollTo(hasText(title))
+            val createdTag = "task-" + DemoRepository(AtomicTaskStore(context.filesDir)).list().single().id
+            // A persisted record can precede the Compose acknowledgement clearing the draft.
+            // Require that actual acknowledgement before scrolling to the saved row, never a
+            // transient editable field with the same text.
+            compose.waitUntil(10000) {
+                try {
+                    scrollTo(hasTestTag("draft"))
+                    compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isEmpty()
+                } catch (_: AssertionError) { false }
+            }
+            compose.waitUntil(10000) {
+                try {
+                    scrollTo(hasTestTag(createdTag))
+                    compose.onAllNodesWithTag(createdTag).fetchSemanticsNodes().size == 1 &&
+                        compose.onAllNodesWithText(title).fetchSemanticsNodes().size == 1
+                } catch (_: AssertionError) { false }
+            }
+            compose.onNodeWithTag(createdTag).assertIsDisplayed()
             compose.onNodeWithText(title).assertIsDisplayed()
             scrollTo(hasContentDescription("Completar tarea: " + title))
             compose.onNodeWithContentDescription("Completar tarea: " + title).performClick()
