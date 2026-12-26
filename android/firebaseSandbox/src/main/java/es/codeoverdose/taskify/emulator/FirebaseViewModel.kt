@@ -36,7 +36,12 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
     private var subscriptionEpoch = 0L
     private var operationEpoch = 0L
     private var requestedEmail: String? = null
-    private var recovery: Pair<SessionTicket, () -> Unit>? = null
+    private data class MutationRecovery(
+        val ticket: SessionTicket,
+        val onSaved: () -> Unit,
+        val verifyAfter: ((List<TaskRecord>) -> Boolean)?,
+    )
+    private var recovery: MutationRecovery? = null
     init {
         try {
             val clients = EmulatorBackend.get(application)
@@ -163,8 +168,12 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
                 val tasks = repository.list(ticket)
                 if (gate.accepts(ticket, clients.auth.currentUser?.uid) && loading == operationEpoch) {
                     val savedAfterDeadline = repository.recover(ticket)
-                    mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, error = null, confirmed = savedAfterDeadline, tasksStale = false)
-                    if (savedAfterDeadline) recovery?.takeIf { it.first == ticket }?.second?.invoke()
+                    val prior = recovery?.takeIf { it.ticket == ticket }
+                    val currentPlanMatches = !savedAfterDeadline || prior?.verifyAfter?.invoke(tasks) != false
+                    mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false,
+                        error = if (currentPlanMatches) null else R.string.order_changed_after,
+                        confirmed = savedAfterDeadline && currentPlanMatches, tasksStale = false)
+                    if (savedAfterDeadline) prior?.onSaved?.invoke()
                     recovery = null
                     listener = repository.watch(ticket) { tasks, error, stale ->
                         if (!gate.accepts(ticket, clients.auth.currentUser?.uid) || watching != subscriptionEpoch || mutableState.value.saving) return@watch
@@ -173,7 +182,8 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
                         } else if (error != null || tasks == null) {
                             mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, error = R.string.load_error, confirmed = false, tasksStale = false)
                         } else {
-                            mutableState.value.copy(tasks = tasks, loaded = true, loading = false, error = null, tasksStale = false)
+                            mutableState.value.copy(tasks = tasks, loaded = true, loading = false,
+                                error = mutableState.value.error?.takeIf { it == R.string.order_changed_after }, tasksStale = false)
                         }
                     }
                 }
@@ -202,14 +212,33 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
             mutate({ ticket, repository -> repository.edit(ticket, id, text, due, changeDue) }, ::resetForm)
         } catch (_: Exception) { invalid() }
     }
-    fun setCompleted(id: String, completed: Boolean) = mutate({ ticket, repository -> repository.setCompleted(ticket, id, completed) })
-    fun delete(id: String) = mutate({ ticket, repository -> repository.delete(ticket, id) }) {
-        mutableState.value = mutableState.value.copy(deleteReset = mutableState.value.deleteReset + 1)
+    fun movePending(id: String, direction: Int, visibleRecords: List<TaskRecord>, visibleIds: List<String>, search: String) {
+        val before = mutableState.value
+        val owner = before.uid ?: return
+        if (!before.loaded || before.loading || before.saving || before.tasksStale) return
+        val plan = try {
+            // The user's click is bound to the displayed ordering, not a newer invisible snapshot.
+            val visible = OrderSnapshot.capture(visibleRecords, owner)
+            visible.verify(before.tasks)
+            PendingOrderPlan.move(visible, visibleIds, id, direction, search)
+        } catch (_: Exception) {
+            mutableState.value = mutableState.value.copy(error = R.string.order_conflict, confirmed = false)
+            return
+        }
+        mutate({ ticket, repository -> repository.reorder(ticket, plan) }, verifyAfter = plan::matchesApplied)
     }
+    fun setCompleted(id: String, completed: Boolean) = mutate({ ticket, repository -> repository.setCompleted(ticket, id, completed) })
+    fun delete(id: String) = mutate({ ticket, repository -> repository.delete(ticket, id) }, onSaved = {
+        mutableState.value = mutableState.value.copy(deleteReset = mutableState.value.deleteReset + 1)
+    })
     private fun invalid() {
         mutableState.value = mutableState.value.copy(error = R.string.validation_error, confirmed = false)
     }
-    private fun mutate(operation: suspend (SessionTicket, FirebaseTaskAdapter) -> Unit, onSaved: () -> Unit = {}) {
+    private fun mutate(
+        operation: suspend (SessionTicket, FirebaseTaskAdapter) -> Unit,
+        onSaved: () -> Unit = {},
+        verifyAfter: ((List<TaskRecord>) -> Boolean)? = null,
+    ) {
         val ticket = gate.current() ?: return
         val clients = backend ?: return
         val repository = adapter ?: return
@@ -226,19 +255,24 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
                 val tasks = repository.list(ticket)
                 if (gate.accepts(ticket, clients.auth.currentUser?.uid) && operationId == operationEpoch) {
                     repository.recover(ticket)
-                    mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, saving = false, error = null, confirmed = true, tasksStale = false)
+                    val currentPlanMatches = verifyAfter?.invoke(tasks) != false
+                    mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, saving = false,
+                        error = if (currentPlanMatches) null else R.string.order_changed_after,
+                        confirmed = currentPlanMatches, tasksStale = false)
                     onSaved()
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
                 if (gate.accepts(ticket, clients.auth.currentUser?.uid) && operationId == operationEpoch) {
-                    recovery = if (repository.hasRecovery(ticket)) ticket to onSaved else null
+                    val pendingResult = repository.hasRecovery(ticket)
+                    recovery = if (pendingResult) MutationRecovery(ticket, onSaved, verifyAfter) else null
                     // No retry/replay: a timed-out write may have committed. Explicit reload is required.
                     subscriptionEpoch += 1
                     listener?.remove()
                     listener = null
-                    mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, saving = false, error = R.string.save_error, confirmed = false, tasksStale = false)
+                    mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, saving = false, error = if (failure is OrderConflictException && !pendingResult) R.string.order_conflict else R.string.save_error,
+                        confirmed = false, tasksStale = false)
                 }
             }
         }
