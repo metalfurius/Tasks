@@ -123,3 +123,8 @@ Form/reset acknowledgements are monotonic ViewModel events consumed by the curre
 callbacks holding an obsolete remembered draft. The consumed event generation is itself saveable:
 rotation during an acknowledgement clears the correct draft, while rotation after a completed save
 does not erase a newly typed draft.
+
+Firebase Auth 25.0.0 carries Kotlin metadata 2.4. The build therefore explicitly pins the supported
+higher built-in Kotlin Gradle plugin and matching Compose compiler to 2.4.20, using AGP's documented
+buildscript upgrade mechanism (no kotlin-android plugin or metadata-version-check suppression).
+Both official Maven POMs were checked; hosted CI must validate the resulting toolchain.
