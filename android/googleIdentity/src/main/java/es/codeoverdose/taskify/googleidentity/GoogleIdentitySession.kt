@@ -7,16 +7,16 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
-import kotlin.coroutines.resumeWithException
 
 /**
  * One process-owned gateway per configured FirebaseAuth. A provider selection, raw SDK auth
@@ -37,11 +37,12 @@ class GoogleIdentitySession internal constructor(
     private var accepted: Accepted? = null
     private var attempt: Attempt? = null
     private var cleanupRunning = false
+    private var cleanupGeneration = 0L
     private var localSignOutRunning = false
 
     private data class Accepted(val identity: ClientIdentity, val raw: RawFirebaseIdentity)
     private class Attempt(val lease: Long) {
-        var chooser: Deferred<SelectedGoogleProof>? = null
+        var chooser: Deferred<Result<SelectedGoogleProof>>? = null
         var expectedSubject: String? = null
         var sdk: FirebaseGoogleAttempt? = null
         var callerFinished = false
@@ -51,6 +52,7 @@ class GoogleIdentitySession internal constructor(
 
     init {
         require(exchangeDeadlineMillis > 0)
+        checkNotNull(processScope.coroutineContext[Job]).invokeOnCompletion { processStopped() }
         // Process lifetime, not Activity lifetime. A pre-existing SDK user is deliberately
         // not accepted as a restored Google session in this slice.
         firebase.observe(::rawChanged)
@@ -58,9 +60,11 @@ class GoogleIdentitySession internal constructor(
     }
 
     private fun currentLocked(): ClientIdentity? {
+        if (!processScope.isActive) return null
         val established = accepted ?: return null
+        val raw = runCatching { firebase.rawIdentity() }.getOrNull()
         return established.identity.takeIf {
-            runCatching { firebase.rawIdentity() }.getOrNull() == established.raw
+            processScope.isActive && accepted === established && raw == established.raw
         }
     }
 
@@ -101,6 +105,7 @@ class GoogleIdentitySession internal constructor(
 
     private fun begin(key: String, caller: CoroutineContext): Attempt = synchronized(lock) {
         caller.ensureActive()
+        if (!processScope.isActive) fail(GoogleIdentityFailure.PROCESS_UNAVAILABLE)
         if (key != GOOGLE_LOGIN_KEY) fail(GoogleIdentityFailure.INVALID_REQUEST)
         if (attempt != null || cleanupRunning) fail(GoogleIdentityFailure.BUSY)
         if (mutableStatus.value.phase == GoogleIdentityPhase.CLEANUP_FAILED) {
@@ -117,6 +122,14 @@ class GoogleIdentitySession internal constructor(
             accepted = null
             startCleanupLocked(GoogleIdentityFailure.SESSION_MISMATCH)
             fail(GoogleIdentityFailure.SESSION_MISMATCH)
+        }
+        // A raw SDK observation can re-enter and start cleanup while the raw read
+        // is underway. Recheck admission after all foreign reads.
+        caller.ensureActive()
+        if (!processScope.isActive) fail(GoogleIdentityFailure.PROCESS_UNAVAILABLE)
+        if (attempt != null || cleanupRunning) fail(GoogleIdentityFailure.BUSY)
+        if (mutableStatus.value.phase == GoogleIdentityPhase.CLEANUP_FAILED) {
+            fail(mutableStatus.value.failure ?: GoogleIdentityFailure.CREDENTIAL_CLEAR_FAILED)
         }
         Attempt(++epoch).also {
             attempt = it
@@ -136,6 +149,7 @@ class GoogleIdentitySession internal constructor(
                 synchronized(lock) {
                     val raw = firebase.rawIdentity()
                     caller.ensureActive()
+                    if (!processScope.isActive) fail(GoogleIdentityFailure.PROCESS_UNAVAILABLE)
                     if (attempt !== owner || owner.invalidated || raw != null ||
                         owner.chooser?.isCompleted != true) {
                         fail(GoogleIdentityFailure.SESSION_MISMATCH)
@@ -145,6 +159,7 @@ class GoogleIdentitySession internal constructor(
                     owner.chooser = null
                     owner.expectedSubject = proof.subject
                     caller.ensureActive()
+                    if (!processScope.isActive) fail(GoogleIdentityFailure.PROCESS_UNAVAILABLE)
                     firebase.signIn(proof).also {
                         owner.sdk = it
                         if (!owner.invalidated) mutableStatus.value = GoogleIdentityStatus(GoogleIdentityPhase.EXCHANGING)
@@ -153,10 +168,15 @@ class GoogleIdentitySession internal constructor(
             }
             sdk.whenSettled { sdkSettled(owner, sdk) }
             val result = withTimeoutOrNull(exchangeDeadlineMillis) { sdk.awaitUser() }
-                ?: fail(GoogleIdentityFailure.AUTH_DEADLINE)
-            return acceptConfirmed(owner, sdk, result, caller)
+                ?: fail(if (processScope.isActive) GoogleIdentityFailure.AUTH_DEADLINE else GoogleIdentityFailure.PROCESS_UNAVAILABLE)
+            // The private SDK receipt has crossed its cancellable suspension to this
+            // caller. Commit synchronously now, never expose an accepted lease while
+            // that receipt is merely queued for delivery.
+            return acceptDelivered(owner, sdk, result, caller)
         } catch (cancelled: CancellationException) {
-            reject(owner, GoogleIdentityFailure.USER_CANCELLED)
+            val unavailable = !processScope.isActive && caller.isActive
+            reject(owner, if (unavailable) GoogleIdentityFailure.PROCESS_UNAVAILABLE else GoogleIdentityFailure.USER_CANCELLED)
+            if (unavailable) throw GoogleIdentityException(GoogleIdentityFailure.PROCESS_UNAVAILABLE)
             throw cancelled
         } catch (failure: GoogleIdentityException) {
             val actual = reject(owner, failure.failure)
@@ -176,19 +196,32 @@ class GoogleIdentitySession internal constructor(
             caller.ensureActive()
             if (attempt !== owner || owner.invalidated) fail(GoogleIdentityFailure.SESSION_MISMATCH)
             processScope.async(start = CoroutineStart.LAZY) {
-                synchronized(lock) {
-                    caller.ensureActive()
-                    if (attempt !== owner || owner.invalidated) fail(GoogleIdentityFailure.SESSION_MISMATCH)
+                try {
+                    val processCaller = currentCoroutineContext()
+                    synchronized(lock) {
+                        caller.ensureActive()
+                        processCaller.ensureActive()
+                        if (!processScope.isActive) fail(GoogleIdentityFailure.PROCESS_UNAVAILABLE)
+                        if (attempt !== owner || owner.invalidated) fail(GoogleIdentityFailure.SESSION_MISMATCH)
+                    }
+                    Result.success(credentials.choose())
+                } catch (cancelled: CancellationException) {
+                    // Actual cancellation of the process child is terminal. Ordinary
+                    // provider errors below are values, not uncaught process failures.
+                    throw cancelled
+                } catch (failure: GoogleIdentityException) {
+                    Result.failure(failure)
+                } catch (_: Exception) {
+                    Result.failure(GoogleIdentityException(GoogleIdentityFailure.PROVIDER_FAILURE))
                 }
-                credentials.choose()
             }.also { owner.chooser = it }
         }
         deferred.invokeOnCompletion { chooserSettled(owner, deferred) }
         deferred.start()
-        return deferred.await()
+        return deferred.await().getOrThrow()
     }
 
-    private fun chooserSettled(owner: Attempt, chooser: Deferred<SelectedGoogleProof>) {
+    private fun chooserSettled(owner: Attempt, chooser: Deferred<Result<SelectedGoogleProof>>) {
         synchronized(lock) {
             if (attempt !== owner || owner.chooser !== chooser || !chooser.isCompleted ||
                 !owner.callerFinished || !owner.invalidated || owner.sdk != null) return
@@ -201,50 +234,35 @@ class GoogleIdentitySession internal constructor(
         notifyObservers()
     }
 
-    private suspend fun acceptConfirmed(
+    /** Only a delivered private SDK result reaches this non-suspending commit point.
+     * current()/claim()/SIGNED_IN stay unavailable throughout the cancellable handoff. */
+    private fun acceptDelivered(
         owner: Attempt, sdk: FirebaseGoogleAttempt, result: RawFirebaseIdentity, caller: CoroutineContext,
-    ): ClientIdentity = suspendCancellableCoroutine { continuation ->
-        val identity = try {
-            synchronized(lock) {
-                caller.ensureActive()
-                val settled = sdk.isSettled
-                val raw = firebase.rawIdentity()
-                // Both SDK reads are external calls. Cancellation or an auth callback can
-                // occur during either read. Recheck AFTER the reads, immediately at the
-                // publication linearization point, not just before invoking the SDK.
-                caller.ensureActive()
-                if (attempt !== owner || owner.invalidated || owner.sdk !== sdk || !settled ||
-                    result.uid.isBlank() || result.googleSubject.isNullOrBlank() ||
-                    result.googleSubject != owner.expectedSubject || raw != result
-                ) fail(GoogleIdentityFailure.SESSION_MISMATCH)
-                if (!continuation.isActive) throw CancellationException("Login result no longer requested")
-                caller.ensureActive()
-                val confirmed = ClientIdentity(result.uid, GOOGLE_LOGIN_KEY, owner.lease)
-                accepted = Accepted(confirmed, result)
-                owner.callerFinished = true
-                attempt = null
-                mutableStatus.value = GoogleIdentityStatus(GoogleIdentityPhase.SIGNED_IN)
-                confirmed
-            }
-        } catch (failure: Exception) {
-            continuation.resumeWithException(failure)
-            return@suspendCancellableCoroutine
+    ): ClientIdentity {
+        val identity = synchronized(lock) {
+            caller.ensureActive()
+            val settled = sdk.isSettled
+            val raw = firebase.rawIdentity()
+            // Both SDK reads are external calls. Cancellation or an auth callback can
+            // occur during them, so recheck immediately after all reads.
+            caller.ensureActive()
+            if (!processScope.isActive) fail(GoogleIdentityFailure.PROCESS_UNAVAILABLE)
+            if (attempt !== owner || owner.invalidated || owner.sdk !== sdk || !settled ||
+                result.uid.isBlank() || result.googleSubject.isNullOrBlank() ||
+                result.googleSubject != owner.expectedSubject || raw != result
+            ) fail(GoogleIdentityFailure.SESSION_MISMATCH)
+            caller.ensureActive()
+            if (!processScope.isActive) fail(GoogleIdentityFailure.PROCESS_UNAVAILABLE)
+            val confirmed = ClientIdentity(result.uid, GOOGLE_LOGIN_KEY, owner.lease)
+            accepted = Accepted(confirmed, result)
+            owner.callerFinished = true
+            attempt = null
+            mutableStatus.value = GoogleIdentityStatus(GoogleIdentityPhase.SIGNED_IN)
+            confirmed
         }
-        // If a cancellation happens after publication but before the suspended login can
-        // deliver its result, revoke ONLY this undelivered lease. A newer claim/lease is
-        // never affected by this old continuation's cancellation.
-        continuation.resume(identity) { _, undelivered, _ -> revokeUndelivered(undelivered) }
+        // There is deliberately no suspension after the acceptance linearization point.
         notifyObservers()
-    }
-
-    private fun revokeUndelivered(identity: ClientIdentity) {
-        synchronized(lock) {
-            if (accepted?.identity != identity) return
-            accepted = null
-            epoch += 1
-            startCleanupLocked(GoogleIdentityFailure.USER_CANCELLED)
-        }
-        notifyObservers()
+        return identity
     }
 
     private fun invalidateLocked(owner: Attempt, reason: GoogleIdentityFailure) {
@@ -320,6 +338,25 @@ class GoogleIdentitySession internal constructor(
         notifyObservers()
     }
 
+    /** A process scope is not an Activity scope. If it nevertheless stops, no session or
+     * new chooser can be accepted. Outstanding SDK operations retain their exact slot;
+     * a dead cleanup generation is reported as failed rather than ready. */
+    private fun processStopped() {
+        synchronized(lock) {
+            accepted = null
+            val pending = attempt
+            if (pending != null) {
+                invalidateLocked(pending, GoogleIdentityFailure.PROCESS_UNAVAILABLE)
+            } else if (!cleanupRunning) {
+                clearLocalFirebaseLocked()
+                val localSignedOut = runCatching { firebase.rawIdentity() == null }.getOrDefault(false)
+                mutableStatus.value = GoogleIdentityStatus(GoogleIdentityPhase.CLEANUP_FAILED,
+                    if (localSignedOut) GoogleIdentityFailure.PROCESS_UNAVAILABLE
+                    else GoogleIdentityFailure.FIREBASE_SIGN_OUT_FAILED)
+            }
+        }
+    }
+
     /** Clear only this app's Firebase Auth state. Never claim Google account logout/revocation. */
     private fun clearLocalFirebaseLocked() {
         if (localSignOutRunning) return
@@ -341,31 +378,41 @@ class GoogleIdentitySession internal constructor(
             return
         }
         cleanupRunning = true
+        val generation = ++cleanupGeneration
         mutableStatus.value = GoogleIdentityStatus(GoogleIdentityPhase.CLEARING_CREDENTIAL_STATE, reason)
         clearLocalFirebaseLocked()
         // Process-owned clear, surviving Activity/ViewModel disposal. A new account cannot
         // begin until Credential Manager actually settles; a failure is explicitly retryable.
-        processScope.launch {
+        val cleanupJob = processScope.launch {
             val cleared = try {
                 credentials.clearCredentialState()
                 true
             } catch (cancelled: CancellationException) {
-                finishCleanup(false, reason)
+                finishCleanup(generation, false, reason)
                 throw cancelled
             } catch (_: Exception) {
                 false
             }
-            finishCleanup(cleared, reason)
+            finishCleanup(generation, cleared, reason)
+        }
+        // A cancelled process dispatcher can prevent the body from starting altogether.
+        // Do not leave an invented in-progress cleanup, and never let an old completion
+        // modify a newer cleanup generation.
+        cleanupJob.invokeOnCompletion { cause ->
+            if (cause != null) finishCleanup(generation, false, reason)
         }
     }
 
-    private fun finishCleanup(cleared: Boolean, reason: GoogleIdentityFailure?) {
+    private fun finishCleanup(generation: Long, cleared: Boolean, reason: GoogleIdentityFailure?) {
         synchronized(lock) {
+            if (!cleanupRunning || cleanupGeneration != generation) return
             cleanupRunning = false
             val localSignedOut = runCatching { firebase.rawIdentity() == null }.getOrDefault(false)
             mutableStatus.value = when {
                 !localSignedOut -> GoogleIdentityStatus(GoogleIdentityPhase.CLEANUP_FAILED,
                     GoogleIdentityFailure.FIREBASE_SIGN_OUT_FAILED)
+                !processScope.isActive -> GoogleIdentityStatus(GoogleIdentityPhase.CLEANUP_FAILED,
+                    GoogleIdentityFailure.PROCESS_UNAVAILABLE)
                 !cleared -> GoogleIdentityStatus(GoogleIdentityPhase.CLEANUP_FAILED,
                     GoogleIdentityFailure.CREDENTIAL_CLEAR_FAILED)
                 else -> GoogleIdentityStatus(GoogleIdentityPhase.READY, reason)
@@ -387,7 +434,7 @@ class GoogleIdentitySession internal constructor(
     /** Explicit retry of app-local Firebase/credential cleanup only; never opens sign-in UI. */
     fun retryCredentialCleanup(): Boolean {
         synchronized(lock) {
-            if (mutableStatus.value.phase != GoogleIdentityPhase.CLEANUP_FAILED ||
+            if (!processScope.isActive || mutableStatus.value.phase != GoogleIdentityPhase.CLEANUP_FAILED ||
                 accepted != null || attempt != null || cleanupRunning) return false
             startCleanupLocked(null)
         }

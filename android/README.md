@@ -454,19 +454,26 @@ or new authority is included.
   callbacks. Back/dismiss returns an actual provider terminal response. Until that response
   (or an already-submitted Firebase Task's terminal callback), the cancelled attempt retains its
   slot; its late proof is never exchanged and no new chooser or credential clear starts early.
+  Expected provider failures are typed deferred results, not uncaught failures of the process
+  scope.
   If a provider never settles, remain blocked rather than inventing a terminal result or
   force-closing a chooser; physical provider lifecycle/restart recovery remains a future gate.
   Lifecycle/explicit provider cancellation, failure, mismatch or a bounded SDK exchange deadline
   never publishes identity or automatically retries an exchange. Check caller cancellation again
-  after foreign SDK reads and use cancellable result delivery: a cancelled, undelivered accepted
-  receipt revokes exactly its own lease, never a newer claim. A stale terminal notification cannot
-  sign out a newer confirmed lease. Claim rotates the full lease;
+  after foreign SDK reads. Keep the verified SDK receipt private throughout its cancellable
+  delivery to the requesting coroutine; no accepted identity, claim or SIGNED_IN state exists
+  while that result is queued. After the active caller receives it, revalidate the exact owner,
+  UID/provider and cancellation and commit synchronously without another suspension. A stale
+  terminal notification cannot sign out a newer confirmed lease. Claim rotates the full lease;
   sign-out revokes only the exact current lease. An unaccepted raw user restored at process start
   fails closed and is cleaned up; durable trusted-session restoration is not implemented.
 - Local Firebase sign-out and Credential Manager's app-specific `clearCredentialState()` are
   distinct. The accepted session is fenced immediately, credential cleanup is process-owned,
   and a pending/failed clear or failed raw Firebase sign-out is a specific status that blocks
-  new sign-in until an explicit cleanup retry. Clearing this app's active credential state is
+  new sign-in until an explicit cleanup retry. A cancelled process scope is terminal for this
+  gateway: no new chooser or claim, exact cleanup-job generation completion records the failed
+  state even if its coroutine never entered the body, and a real process restart is needed.
+  Clearing this app's active credential state is
   **not** a claim to sign out of a Google account or revoke its granted permissions. Errors are
   safe categories, not copied provider exceptions; the future configured UI must render truthful
   cancellation, pending and retry states rather than the emulator's test-account wording.

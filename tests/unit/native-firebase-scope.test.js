@@ -98,7 +98,11 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(identitySession, /fun retryCredentialCleanup\(\): Boolean/);
     assert.match(identitySession, /processScope.async\(start = CoroutineStart.LAZY\)/);
     assert.match(identitySession, /owner.chooser !== chooser \|\| !chooser.isCompleted/);
-    assert.match(identitySession, /continuation.resume\(identity\) \{ _, undelivered, _ -> revokeUndelivered\(undelivered\) \}/);
+    assert.match(identitySession, /return acceptDelivered\(owner, sdk, result, caller\)/);
+    assert.match(identitySession, /private fun acceptDelivered\(/);
+    assert.match(identitySession, /cleanupGeneration != generation/);
+    assert.match(identitySession, /cleanupJob.invokeOnCompletion/);
+    assert.match(identitySession, /GoogleIdentityFailure.PROCESS_UNAVAILABLE/);
     const candidateManifest = await read('android/taskify/src/main/AndroidManifest.xml');
     assert.doesNotMatch(candidateManifest, /uses-permission|FirebaseInitProvider/);
     assert.match(candidateManifest, /android:allowBackup="false"/);

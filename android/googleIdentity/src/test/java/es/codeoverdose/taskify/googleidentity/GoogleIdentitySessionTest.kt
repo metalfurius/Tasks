@@ -4,16 +4,16 @@ import es.codeoverdose.taskify.client.ClientIdentity
 import es.codeoverdose.taskify.client.ClientSubscription
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestCoroutineScheduler
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -300,32 +300,115 @@ class GoogleIdentitySessionTest {
         subscription.close()
     }
 
-    @Test fun cancelledUndeliveredAcceptedReceiptRevokesOnlyThatLease(): Unit = runTest {
+    @Test fun queuedPrivateSdkReceiptCannotBeClaimedBeforeCallerDelivery(): Unit = runTest {
         val f = fixture()
-        lateinit var login: Job
-        var cancelledAtPublication = false
-        val statusObserver = backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) {
-            f.session.status.collect { status ->
-                if (status.phase == GoogleIdentityPhase.SIGNED_IN && !cancelledAtPublication) {
-                    cancelledAtPublication = true
-                    login.cancel()
-                }
-            }
-        }
-        login = launch { f.session.login(GOOGLE_LOGIN_KEY) }
+        val observed = mutableListOf<ClientIdentity?>()
+        val subscription = f.session.observe { observed.add(it) }
+        val login = launch { f.session.login(GOOGLE_LOGIN_KEY) }
         runCurrent()
         f.credentials.select(checkNotNull(userA.googleSubject))
         runCurrent()
         f.firebase.rawIdentityChanged(userA)
-        f.firebase.attempts.single().success(userA)
+        val oldSdk = f.firebase.attempts.single()
+        oldSdk.success(userA)
+        // The SDK deferred has completed but the waiting caller's continuation is still
+        // queued on the test dispatcher. No provisional accepted/writable lease exists.
+        assertTrue(oldSdk.isSettled)
+        assertEquals(GoogleIdentityPhase.EXCHANGING, f.phase())
+        assertNull(f.session.current())
+        assertNull(f.session.claim())
+        login.cancel()
         runCurrent()
         login.join()
-        assertTrue("Cancellation was triggered by the accepted publication before delivery", cancelledAtPublication)
+        assertTrue(observed.none { it != null })
         assertNull(f.session.current())
         assertNull(f.firebase.rawIdentity())
         assertEquals(GoogleIdentityPhase.READY, f.phase())
-        statusObserver.cancel()
-        assertEquals(userB.uid, accept(f, userB).uid)
+        val fresh = accept(f, userB)
+        oldSdk.replaySettlementCallback()
+        runCurrent()
+        assertEquals(fresh, f.session.current())
+        subscription.close()
+    }
+
+    @Test fun cancelledQueuedProcessChooserNeverLaunchesAndSettlesBeforeCleanup(): Unit = runTest {
+        // Deliberately freeze the independent process dispatcher while the caller queues
+        // its LAZY chooser; no account selection is permitted after caller cancellation.
+        val processScheduler = TestCoroutineScheduler()
+        val process = CoroutineScope(SupervisorJob() + StandardTestDispatcher(processScheduler))
+        try {
+            val f = Fixture(process)
+            val login = launch { f.session.login(GOOGLE_LOGIN_KEY) }
+            runCurrent()
+            assertEquals(GoogleIdentityPhase.CHOOSING_ACCOUNT, f.phase())
+            assertEquals(0, f.credentials.choices)
+            login.cancelAndJoin()
+            assertEquals(GoogleIdentityPhase.WAITING_FOR_PREVIOUS_ATTEMPT, f.phase())
+            assertEquals(GoogleIdentityFailure.BUSY, refusal(f.session))
+            assertEquals(0, f.credentials.clears)
+            processScheduler.runCurrent()
+            assertEquals(0, f.credentials.choices)
+            assertTrue(f.firebase.attempts.isEmpty())
+            assertEquals(1, f.credentials.clears)
+            assertEquals(GoogleIdentityPhase.READY, f.phase())
+        } finally {
+            process.cancel()
+            processScheduler.runCurrent()
+        }
+    }
+
+    @Test fun cancelledProcessBeforeCleanupBodyStartsCannotRemainClearingOrOpenAnotherChooser(): Unit = runTest {
+        val lifetime = SupervisorJob()
+        val process = CoroutineScope(lifetime + StandardTestDispatcher(testScheduler))
+        try {
+            val f = Fixture(process)
+            val accepted = accept(f, userA)
+            f.session.signOut(accepted)
+            assertNull(f.firebase.rawIdentity())
+            assertEquals(GoogleIdentityPhase.CLEARING_CREDENTIAL_STATE, f.phase())
+            // The cleanup launch is queued but has not called the credential provider.
+            assertEquals(0, f.credentials.clears)
+            lifetime.cancel()
+            runCurrent()
+            assertEquals(GoogleIdentityPhase.CLEANUP_FAILED, f.phase())
+            assertEquals(GoogleIdentityFailure.PROCESS_UNAVAILABLE, f.failure())
+            assertNull(f.session.current())
+            assertFalse(f.session.retryCredentialCleanup())
+            assertEquals(GoogleIdentityFailure.PROCESS_UNAVAILABLE, refusal(f.session))
+            assertEquals(1, f.credentials.choices)
+            assertEquals(0, f.credentials.clears)
+        } finally {
+            process.cancel()
+            runCurrent()
+        }
+    }
+
+    @Test fun deadProcessWhileSdkWaitsNeverPublishesLateSuccessfulIdentity(): Unit = runTest {
+        val lifetime = SupervisorJob()
+        val process = CoroutineScope(lifetime + StandardTestDispatcher(testScheduler))
+        try {
+            val f = Fixture(process)
+            val login = async { runCatching { f.session.login(GOOGLE_LOGIN_KEY) } }
+            runCurrent()
+            f.credentials.select(checkNotNull(userA.googleSubject))
+            runCurrent()
+            val sdk = f.firebase.attempts.single()
+            lifetime.cancel()
+            runCurrent()
+            assertNull(f.session.current())
+            assertEquals(GoogleIdentityFailure.PROCESS_UNAVAILABLE, refusal(f.session))
+            f.firebase.rawIdentityChanged(userA)
+            sdk.success(userA)
+            runCurrent()
+            assertEquals(GoogleIdentityFailure.PROCESS_UNAVAILABLE, failure(login.await()))
+            assertNull(f.session.current())
+            assertNull(f.firebase.rawIdentity())
+            assertEquals(GoogleIdentityPhase.CLEANUP_FAILED, f.phase())
+            assertEquals(GoogleIdentityFailure.PROCESS_UNAVAILABLE, f.failure())
+        } finally {
+            process.cancel()
+            runCurrent()
+        }
     }
 
     @Test fun unexpectedRawIdentityDuringChooserKeepsOriginalSlotUntilCallerReturns(): Unit = runTest {
