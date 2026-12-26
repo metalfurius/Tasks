@@ -316,7 +316,7 @@ jobs:
       - name: Build exact nondebuggable unconfigured unsigned personal template
         working-directory: android
         run: gradle --no-daemon --stacktrace :taskifyPersonal:lintPersonalRelease :taskifyPersonal:assemblePersonalRelease -PtaskifyPersonalTemplate=true
-      - name: Verify public unsigned template and preserve exact version-four artifact
+      - name: Verify public unsigned template and preserve exact version-five artifact
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           WORKFLOW_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -354,7 +354,7 @@ jobs:
             gradle -p android --no-daemon :taskifyPersonal:connectedFixtureDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || { mkdir -p android/taskifyPersonal/build/evidence; adb pull /sdcard/Android/data/es.codeoverdose.taskify.personalfixture/files/evidence/ android/taskifyPersonal/build/evidence/ || true; exit 1; }
             mkdir -p android/taskifyPersonal/build/evidence
             adb pull /sdcard/Android/data/es.codeoverdose.taskify.personalfixture/files/evidence/ android/taskifyPersonal/build/evidence/
-            for proof in gravity-motion-contract.json gravity-haptics-contract.json gravity-motion-selection-before.png gravity-motion-selection-intermediate.png gravity-motion-selection-settled.png gravity-motion-selection-zero-scale.png gravity-motion-theme-snap.png gravity-motion-theme-snap-reverse.png gravity-motion-pressed.png local-reminder-contract.json local-reminder-settings.png local-reminder-notification.png; do test -s "android/taskifyPersonal/build/evidence/evidence/$proof" || { echo "Missing synthetic proof: $proof"; exit 1; }; done
+            for proof in gravity-motion-contract.json gravity-haptics-contract.json gravity-motion-selection-before.png gravity-motion-selection-intermediate.png gravity-motion-selection-settled.png gravity-motion-selection-zero-scale.png gravity-motion-theme-snap.png gravity-motion-theme-snap-reverse.png gravity-motion-pressed.png local-reminder-contract.json local-reminder-settings.png local-reminder-notification.png gravity-e-native-dark.png gravity-e-native-light.png gravity-e-native-sepia.png gravity-e-native-midnight.png gravity-e-fidelity-contract.json gravity-e-320-font.png gravity-e-320-font-light.png gravity-e-320-font-sepia.png; do test -s "android/taskifyPersonal/build/evidence/evidence/$proof" || { echo "Missing synthetic proof: $proof"; exit 1; }; done
             # Real signed-out personal launcher with only offline synthetic configuration and
             # throwaway signer. No production metadata or credentials, no provider selection.
             bash android/scripts/check-personal-template.sh
@@ -363,7 +363,7 @@ jobs:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           WORKFLOW_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 android/scripts/candidate-provenance.py
-      - name: Upload unconfigured unsigned version-four template, never a configured or signed APK
+      - name: Upload unconfigured unsigned version-five template, never a configured or signed APK
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: task0s-personal-template-${{ github.event.pull_request.head.sha || github.sha }}

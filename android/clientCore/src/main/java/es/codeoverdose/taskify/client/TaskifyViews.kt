@@ -21,7 +21,19 @@ data class HistoryRecord(val id: String, val userId: String, val action: String,
  * never manual order, a filtered subset, a completed item or another owner's data. */
 data class GravityFocus(val next: TaskRecord?, val overdue: Int)
 
+/** The hero is the canonical task itself, not a duplicate preview. Ordering
+ * deliberately falls back to the complete canonical list; no subset may move. */
+data class GravityTaskLayout(val featured: TaskRecord?, val rows: List<TaskRecord>, val canonicalIds: List<String>)
+
 object TaskifyViews {
+    fun gravityLayout(records: List<TaskRecord>, owner: String, now: Instant, completed: Boolean,
+        search: String, ordering: Boolean, confirmed: Boolean): GravityTaskLayout {
+        val canonical = tasks(records, owner, completed, search)
+        val feature = if (confirmed && !completed && search.isBlank() && !ordering)
+            gravityFocus(records, owner, now).next?.takeIf { next -> canonical.any { it.id == next.id } } else null
+        return GravityTaskLayout(feature, canonical.filterNot { it.id == feature?.id }, canonical.map { it.id })
+    }
+
     fun gravityFocus(records: List<TaskRecord>, owner: String, now: Instant): GravityFocus {
         val dated = records.filter { it.userId == owner && !it.completed && it.dueDate != null }
         fun instant(record: TaskRecord): Instant = checkNotNull(record.dueDate).let {

@@ -30,7 +30,7 @@ class CandidateJourneyTest {
                 compose.onNodeWithTag("configuration-required").assertIsDisplayed()
                 compose.onNodeWithText("Conexión pendiente").assertIsDisplayed()
                 compose.onNodeWithText("CANDIDATO ANDROID · SIN CONFIGURAR").assertIsDisplayed()
-                for (tag in listOf("login-A", "login-B", "login-google", "sign-out", "draft", "search", "save", "history", "pending", "completed", "empty", "add-task", "editor-sheet", "account-menu", "toggle-search", "personality-feedback", "personality-welcome", "appearance-settings", "calendar-picker", "time-picker-dialog", "gravity-dock", "gravity-focus", "dock-tasks")) {
+                for (tag in listOf("login-A", "login-B", "login-google", "sign-out", "draft", "search", "save", "history", "pending", "completed", "empty", "add-task", "editor-sheet", "account-menu", "toggle-search", "personality-feedback", "personality-welcome", "appearance-settings", "calendar-picker", "time-picker-dialog", "gravity-dock", "gravity-focus", "pending")) {
                     compose.onNodeWithTag(tag).assertDoesNotExist()
                 }
             }

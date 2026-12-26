@@ -11,7 +11,7 @@ target="$directory/task0s-personal-template-unsigned.apk"
 cp "${apks[0]}" "$target"
 python3 android/scripts/personal-template.py verify-template --apk "$target" > "$directory/zip-boundary.json"
 "$tools/aapt2" dump badging "$target" > "$directory/badging.txt"
-grep -Eq "^package: name='es.codeoverdose.taskify' versionCode='4' versionName='0.7-reminders'" "$directory/badging.txt"
+grep -Eq "^package: name='es.codeoverdose.taskify' versionCode='5' versionName='0.8-gravity'" "$directory/badging.txt"
 grep -Fxq "application-label:'Task0s'" "$directory/badging.txt"
 grep -Fq "uses-permission: name='android.permission.INTERNET'" "$directory/badging.txt"
 grep -Fq "uses-permission: name='android.permission.POST_NOTIFICATIONS'" "$directory/badging.txt"
@@ -37,7 +37,7 @@ boundary = json.loads((folder / "zip-boundary.json").read_text())
 assert boundary["configurationPresent"] is False and boundary["signingBlockPresent"] is False
 result = {
     "sourceSha": os.environ["SOURCE_SHA"], "workflowRunUrl": os.environ["WORKFLOW_RUN_URL"],
-    "packageName": "es.codeoverdose.taskify", "versionCode": 4, "versionName": "0.7-reminders",
+    "packageName": "es.codeoverdose.taskify", "versionCode": 5, "versionName": "0.8-gravity",
     "unsigned": True, "configurationAbsent": True, "debuggable": False, "autoInitProviderAbsent": True,
     "apkSha256": boundary["apkSha256"], "entries": boundary["entries"]
 }
