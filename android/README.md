@@ -722,8 +722,57 @@ only after settled display frames, and the Home assertion requires no signed-out
 These are actual synthetic emulator/Compose proofs, not physical Pixel FPS or real
 Google login. AN-01 local demo and web-PC contracts remain preserved.
 
-The next public unconfigured template compiles versionCode 2, versionName 0.5-gravity,
+This historical Gravity visual release compiled versionCode 2, versionName 0.5-gravity (superseded by AN-04b below),
 with the synthetic same-signer update probe compiled as version 3; no manifest patch,
 no private data or signer in public CI. Actual signed APK delivery remains owner-private
 and must match the already established stable certificate and monotonic private release ledger.
 Gravity visual delivery is not automatic installation or physical Google consent proof.
+
+
+## AN-04b — Gravity motion and confirmed tactile acknowledgment
+
+The native design keeps one dock and immediate task state. Gravity's additional motion is
+bounded: 170 ms decorative same-palette selected-surface tint for the dock and Pending/Completed
+filters (new palettes snap directly, including the M3 header and checkbox, and control outlines remain opaque), 120 ms inner plus/save-label pressure response, a single 180 ms focus-arrow or
+applied receipt accent, and 180 ms canonical row placement with no incoming/outgoing
+content fade. The material editor and IME use their existing native sheet transition.
+No transition retains an outgoing owner, hides an error or waits before changing an
+enabled control, submitting a task or selecting a destination. No loops, artificial
+delays, particles, blur or delayed state mutations. Compose's motion duration scale
+honors Android's animation setting, including zero (decorative animations finish on the
+next frame). Regular density and touch bounds remain unchanged; larger text wraps the
+no-future message, welcome and due/overdue detail rather than clipping key status.
+
+Appearance now includes the optional per-device **Respuesta táctil** preference.
+It defaults to allowing standard Android touch feedback and respects the Android
+touch-feedback setting. The opt-out is a private boolean beside the theme, not account
+data or a remote setting. No vibration permission, waveform, direct vibrator or
+override of system preferences. An explicit foreground task mutation arms only its
+accepted process lease/operation. The existing exact-current, actually applied
+personality receipt consumes its operation ID first; a standard Confirm haptic is then
+requested only when the matching arm remains foreground, allowed and still verified
+against the current gateway lease and model. A private receipt freshness epoch and
+preference revision invalidate the arm even when stale→fresh or opt-out→opt-in
+notifications are conflated into one UI frame; the actual current preference is
+read again at emission. No feedback on a tap/optimistic update,
+remote read, stale/error/mismatch, uncertain recovery, wrong owner, background or
+recreated/composition-disposed arm. Toggling the preference cannot replay a consumed
+receipt. A missing device motor or platform feedback failure never changes task state.
+
+The actual synthetic personal client exercises the Compose duration scale at controlled
+1x and 0x, records real before/intermediate/settled/zero-scale selection frames and an
+inner glyph press with unchanged interactive bounds, and verifies immediate selection, full contrast in actual header/filter/dock/checkbox
+frames during both light/dark switch directions and no task mutations. A standard LocalHapticFeedback recorder (not a fake app success
+or physical vibration measurement) requires one normal confirmed current receipt,
+silent opt-out (including same-frame preference change), no recreation replay, contradicting readback,
+stale receipt including same-frame stale→fresh, pause/resume or lost owner,
+and a privately persisted preference. All existing API36 Firebase and Web SDK,
+permission, identity, editor, density, 320dp/large text, release-template and desktop
+isolation gates remain. These are emulator/UI-frame and action-request proofs, not
+physical Pixel frame-rate or vibration measurements. Actual personal Google consent
+and production use are separate from these synthetic tests.
+
+The reviewed personal template now compiles versionCode 3, versionName 0.6-motion;
+public CI's separately compiled synthetic same-signer upgrade is version 4. Both
+prior versions remain reserved; private releases must remain monotonic. No actual
+metadata, stable signing material or configured APK enters public CI.

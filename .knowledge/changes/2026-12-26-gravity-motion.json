@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-gravity-motion",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Give Task0s Gravity restrained system-scaled native motion and an optional local tactile confirmation restricted to the exact applied foreground lease/operation; improve enlarged-text disclosure and compile next monotonic private template v3.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/GravityMotion.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/GravityComponents.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyScreen.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViewModel.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyTheme.kt",
+    "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalMotionTest.kt",
+    "android/taskifyPersonal/build.gradle.kts",
+    "android/scripts/check-personal-template.sh"
+  ]
+}

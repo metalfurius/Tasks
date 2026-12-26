@@ -1,13 +1,18 @@
 package es.codeoverdose.taskify.client
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -24,10 +29,13 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.pluralStringResource
@@ -61,16 +69,44 @@ import java.time.format.DateTimeFormatter
 fun TaskifyApp(model: TaskifyViewModel, onThemeMode: (Boolean) -> Unit = {}) {
     val context = LocalContext.current.applicationContext
     var themeId by rememberSaveable { mutableStateOf(TaskThemePreferences.read(context).id) }
+    // The durable per-device opt-out is authoritative, not a restored Compose
+    // boolean from an earlier window. Refresh from it on resume and changes.
+    var touchFeedback by remember(context) { mutableStateOf(TaskThemePreferences.touchFeedback(context)) }
+    val touchRevision = remember(context) { mutableLongStateOf(0L) }
+    val appLifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(context, appLifecycle) {
+        val unsubscribe = runCatching {
+            TaskThemePreferences.observeTouchFeedback(context) { allowed ->
+                touchFeedback = allowed
+                // Even an off→on pair before a frame invalidates an earlier arm.
+                touchRevision.longValue++
+            }
+        }.getOrElse { touchFeedback = false; touchRevision.longValue++; {} }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val allowed = TaskThemePreferences.touchFeedback(context)
+                if (allowed != touchFeedback) { touchFeedback = allowed; touchRevision.longValue++ }
+            }
+        }
+        appLifecycle.addObserver(observer)
+        onDispose { appLifecycle.removeObserver(observer); unsubscribe() }
+    }
     val theme = TaskTheme.fromId(themeId)
     val scheme = remember(theme) { theme.colorScheme() }
     SideEffect { onThemeMode(theme.dark) }
     MaterialTheme(colorScheme = scheme) {
         val state by model.state.collectAsStateWithLifecycle()
         key(model.saveableSessionNamespace, state.uid, state.sessionLease) {
-            TaskifyTasks(state, model, theme) { selection ->
-                themeId = selection.id
-                TaskThemePreferences.write(context, selection)
-            }
+            TaskifyTasks(state, model, theme, touchFeedback, touchRevision,
+                onTouchFeedback = { allowed ->
+                    touchRevision.longValue++
+                    touchFeedback = allowed
+                    TaskThemePreferences.writeTouchFeedback(context, allowed)
+                },
+                onTheme = { selection ->
+                    themeId = selection.id
+                    TaskThemePreferences.write(context, selection)
+                })
         }
     }
 }
@@ -99,15 +135,44 @@ private fun TaskGlyph(glyph: Glyph, color: Color = MaterialTheme.colorScheme.onS
     }
 }
 
+private data class ArmedFeedback(val marker: FeedbackMarker, val preferenceRevision: Long)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: TaskTheme, onTheme: (TaskTheme) -> Unit) {
+private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: TaskTheme,
+    touchFeedback: Boolean, touchRevision: LongState, onTouchFeedback: (Boolean) -> Unit, onTheme: (TaskTheme) -> Unit) {
     val profile = model.profile
     val taskCopy = profile.taskCopy()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val haptic = LocalHapticFeedback.current
+    val preferenceContext = LocalContext.current.applicationContext
+    fun touchAllowed() = touchFeedback && TaskThemePreferences.touchFeedback(preferenceContext)
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    // Only a deliberate operation accepted in this foreground composition can arm
+    // a tactile receipt. Never save the arm across rotation/process/account changes.
+    var hapticArm by remember { mutableStateOf<ArmedFeedback?>(null) }
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) hapticArm = null
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    fun performTaskAction(action: () -> Unit) {
+        hapticArm = null
+        val preferenceRevision = touchRevision.longValue
+        val canArm = touchAllowed() && lifecycle.currentState == Lifecycle.State.RESUMED
+        val before = if (canArm) runCatching { model.feedbackMarker() }.getOrNull() else null
+        action()
+        if (canArm && touchAllowed() && lifecycle.currentState == Lifecycle.State.RESUMED &&
+            touchRevision.longValue == preferenceRevision) {
+            val after = runCatching { model.feedbackMarker() }.getOrNull()
+            if (after != null && after != before) hapticArm = ArmedFeedback(after, preferenceRevision)
+        }
+    }
     fun dismissIme() { focus.clearFocus(); keyboard?.hide() }
     var draft by rememberSaveable { mutableStateOf("") }
     var date by rememberSaveable { mutableStateOf("") }
@@ -141,6 +206,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         editorOpen = false; submitted = false; editId = null; draft = ""; date = ""; originalDate = ""; originalText = ""
     }
     fun openEditor(task: TaskRecord? = null) {
+        hapticArm = null
         dismissIme(); model.clearEditorValidation(); retireShownFeedback()
         editorZoneId = ZoneId.systemDefault().id
         editId = task?.id; draft = task?.text.orEmpty(); date = task?.let { dateText(it, ZoneId.of(editorZoneId)) }.orEmpty()
@@ -148,6 +214,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     }
 
     fun selectTab(next: String) {
+        hapticArm = null
         dismissIme(); retireShownFeedback()
         if (next != "history") lastTaskTab = next
         tab = next
@@ -179,7 +246,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     // or an item outside the full pending list. Search/history own their own space.
     val currentProjection = state.uid != null && enabled && state.error == null
     val showFocus = currentProjection && tab == "pending" && !showSearch
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val focusEntrance = GravityMotion.accent(state.uid to state.sessionLease, visible = showFocus)
     var focusTick by remember { mutableLongStateOf(0L) }
     val previewNow = remember(focusTick, showFocus, state.tasks) { Instant.now() }
     val gravityFocus = if (showFocus) TaskifyViews.gravityFocus(state.tasks, checkNotNull(state.uid), previewNow) else null
@@ -240,6 +307,9 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
             else if (visibleFeedback != feedback) model.retireFeedback(feedback.lease, feedback.operationId)
         }
     }
+    LaunchedEffect(state.tasksStale, state.error, touchFeedback) {
+        if (state.tasksStale || state.error != null || !touchFeedback) hapticArm = null
+    }
     LaunchedEffect(state.error) {
         if (state.error != null && state.error in setOf(R.string.operation_superseded, R.string.operation_unverified, R.string.order_changed_after, R.string.recovered_unknown)) {
             listState.scrollToItem(0)
@@ -252,14 +322,16 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         title = { Text(stringResource(taskCopy.deleteTitle)) },
         text = { Text(stringResource(taskCopy.deleteDetail)) },
         confirmButton = {
-            TextButton(enabled = enabled, onClick = { model.delete(selectedDelete.id) }, modifier = Modifier.testTag("confirm-delete")) {
+            TextButton(enabled = enabled, onClick = { performTaskAction { model.delete(selectedDelete.id) } }, modifier = Modifier.testTag("confirm-delete")) {
                 Text(stringResource(R.string.delete))
             }
         },
         dismissButton = { TextButton(enabled = !state.saving, onClick = { deleteId = null }) { Text(stringResource(R.string.cancel)) } },
     )
 
-    if (themeDialog && state.uid != null) TaskThemeDialog(theme, onSelect = { choice -> onTheme(choice); themeDialog = false }, onClose = { themeDialog = false })
+    if (themeDialog && state.uid != null) TaskThemeDialog(theme, touchFeedback,
+        onTouchFeedback = { allowed -> if (!allowed) hapticArm = null; onTouchFeedback(allowed) },
+        onSelect = { choice -> onTheme(choice); themeDialog = false }, onClose = { themeDialog = false })
 
     // Keep the profile disclosure readable when the header is narrow or text is enlarged.
     val fontScale = LocalDensity.current.fontScale
@@ -270,8 +342,11 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         modifier = Modifier.fillMaxSize().testTag("visual-theme-" + theme.id),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-          Column {
+          // M3 TopAppBar otherwise tweens its container when the palette changes,
+          // briefly placing new-theme text on the previous theme's background.
+          Column(Modifier.background(MaterialTheme.colorScheme.background)) {
             TopAppBar(
+                modifier = Modifier.testTag("gravity-header-region"),
                 expandedHeight = maxOf(64.dp, ((if (expandedHeader) 82 else 58) * fontScale).dp),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -296,12 +371,13 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                       }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
                 actions = {
                     if (state.uid != null) {
                         val searchLabel = stringResource(R.string.search)
                         IconButton(
                             onClick = {
+                                hapticArm = null
                                 retireShownFeedback()
                                 if (search.isNotEmpty()) searchExpanded = true else searchExpanded = !searchExpanded
                                 if (!searchExpanded) dismissIme()
@@ -312,7 +388,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         ) { TaskGlyph(Glyph.SEARCH, if (search.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
                         Box {
                             val accountLabel = stringResource(R.string.account_menu)
-                            IconButton(onClick = { dismissIme(); retireShownFeedback(); accountMenu = true }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            IconButton(onClick = { hapticArm = null; dismissIme(); retireShownFeedback(); accountMenu = true }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 .testTag("account-menu").semantics { contentDescription = accountLabel }) {
                                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(34.dp)) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -346,12 +422,27 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                 // Only an applied eligible strip consumes the receipt, not an effect that merely
                 // scheduled a presentation before another stale/current-state transition.
                 SideEffect {
-                    if (consumedFeedback < displayedFeedback.operationId) consumedFeedback = displayedFeedback.operationId
+                    if (consumedFeedback < displayedFeedback.operationId) {
+                        // Consume first, even when opted out, backgrounded or the
+                        // lease/receipt changed before this frame. Never replay on return.
+                        consumedFeedback = displayedFeedback.operationId
+                        val armed = hapticArm
+                        hapticArm = null
+                        if (touchAllowed() && lifecycle.currentState == Lifecycle.State.RESUMED &&
+                            armed != null && armed.preferenceRevision == touchRevision.longValue &&
+                            runCatching { model.currentFeedback(displayedFeedback, armed.marker) }.getOrDefault(false)) {
+                            // Standard action feedback follows Android's touch setting.
+                            // A missing motor or platform error is not a task error.
+                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.Confirm) }
+                        }
+                    }
                 }
                 Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).testTag("personality-feedback")
                     .semantics { liveRegion = LiveRegionMode.Polite }, shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.primaryContainer) {
-                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        GravityReceiptMark(displayedFeedback, Color(theme.palette.success))
                         Text(stringResource(displayedFeedback.kind.message), Modifier.weight(1f).padding(vertical = 6.dp),
                             style = MaterialTheme.typography.bodyMedium, color = Color(theme.palette.success))
                         val dismiss = stringResource(R.string.dismiss_feedback)
@@ -460,7 +551,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                 gravityFocus?.let { projection ->
                     item(key = "gravity-focus-card") {
                         GravityFocusCard(projection, projection.next?.let { TaskDatePolicy.summarize(dateText(it)) },
-                            state.tasks.count { it.userId == state.uid && !it.completed }, theme,
+                            state.tasks.count { it.userId == state.uid && !it.completed }, theme, focusEntrance,
                             onOpen = { id ->
                                 val current = model.state.value
                                 if (current.uid == state.uid && current.sessionLease == state.sessionLease &&
@@ -472,12 +563,10 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                     }
                 }
                 if (tab != "history") item(key = "task-filter") {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         for ((name, label) in listOf("pending" to R.string.pending, "completed" to R.string.completed)) {
-                            FilterChip(selected = tab == name, onClick = { selectTab(name) },
-                                label = { Text(stringResource(label), style = MaterialTheme.typography.labelMedium, maxLines = 2) },
-                                enabled = !state.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(name),
-                                shape = RoundedCornerShape(16.dp))
+                            GravityFilter(stringResource(label), tag = name, selected = tab == name,
+                                enabled = !state.saving, modifier = Modifier.weight(1f), onClick = { selectTab(name) })
                         }
                     }
                 }
@@ -546,7 +635,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         if (gravityFocus != null) {
                             Text(stringResource(R.string.personality_welcome), color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("personality-welcome"),
-                                maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                maxLines = if (fontScale >= 1.3f) 2 else 1, overflow = TextOverflow.Ellipsis)
                         }
                         if (tab == "pending" && search.isNotBlank() && !state.tasksStale) Text(stringResource(R.string.order_filter_hint),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -561,7 +650,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         var menuSearch by remember { mutableStateOf("") }
                         var menuIndex by remember { mutableIntStateOf(-1) }
                         Surface(
-                            Modifier.fillMaxWidth().animateItem().testTag("task-" + task.id),
+                            Modifier.fillMaxWidth().animateItem(fadeInSpec = null, fadeOutSpec = null,
+                                placementSpec = tween(GravityMotion.ACCENT_MS, easing = FastOutSlowInEasing)).testTag("task-" + task.id),
                             shape = RoundedCornerShape(
                                 topStart = if (index == 0) 16.dp else 5.dp, topEnd = if (index == 0) 16.dp else 5.dp,
                                 bottomStart = if (index == shown.lastIndex) 16.dp else 5.dp,
@@ -570,8 +660,12 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         ) {
                             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 val label = stringResource(if (task.completed) R.string.reopen_task else R.string.complete_task, task.text)
-                                Checkbox(task.completed, { dismissIme(); retireShownFeedback(); model.setCompleted(task.id, it) }, enabled = enabled,
-                                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = label })
+                                // Reset only M3's visual color animation on a palette
+                                // switch, not the task, checked state, row/menu or action.
+                                key(theme.id) {
+                                    Checkbox(task.completed, { dismissIme(); retireShownFeedback(); performTaskAction { model.setCompleted(task.id, it) } }, enabled = enabled,
+                                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = label })
+                                }
                                 val editAction = stringResource(R.string.edit)
                                 Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, onClickLabel = editAction, onClick = { openEditor(task) })
                                     .padding(vertical = 4.dp, horizontal = 2.dp)) {
@@ -598,11 +692,11 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                             val upLabel = stringResource(R.string.move_up, task.text)
                                             val downLabel = stringResource(R.string.move_down, task.text)
                                             DropdownMenuItem(text = { Text(stringResource(R.string.move_up_short)) },
-                                                onClick = { menuOpen = false; model.movePending(task.id, -1, menuOrder, menuIds, menuSearch) },
+                                                onClick = { menuOpen = false; performTaskAction { model.movePending(task.id, -1, menuOrder, menuIds, menuSearch) } },
                                                 enabled = enabled && menuIndex > 0,
                                                 modifier = Modifier.testTag("move-up-" + task.id).semantics { contentDescription = upLabel })
                                             DropdownMenuItem(text = { Text(stringResource(R.string.move_down_short)) },
-                                                onClick = { menuOpen = false; model.movePending(task.id, 1, menuOrder, menuIds, menuSearch) },
+                                                onClick = { menuOpen = false; performTaskAction { model.movePending(task.id, 1, menuOrder, menuIds, menuSearch) } },
                                                 enabled = enabled && menuIndex in 0 until menuIds.lastIndex,
                                                 modifier = Modifier.testTag("move-down-" + task.id).semantics { contentDescription = downLabel })
                                         }
@@ -629,7 +723,9 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
             onSave = {
                 submitted = true
                 val id = editId
-                if (id == null) model.create(draft, date, ZoneId.of(editorZoneId)) else model.edit(id, draft, date, originalDate, ZoneId.of(editorZoneId))
+                performTaskAction {
+                    if (id == null) model.create(draft, date, ZoneId.of(editorZoneId)) else model.edit(id, draft, date, originalDate, ZoneId.of(editorZoneId))
+                }
             },
         )
     }
@@ -695,8 +791,12 @@ private fun TaskEditor(
             if (state.tasksStale) Text(stringResource(R.string.tasks_stale), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("editor-stale").semantics { liveRegion = LiveRegionMode.Polite })
             if (state.saving || state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Button(onClick = { hideKeyboard(); onSave() }, enabled = enabled && !explicitDismiss && pickerStage == null, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save")) {
-                Text(stringResource(if (editing) R.string.save_edit else R.string.add))
+            val saveSource = remember { MutableInteractionSource() }
+            val saveScale = GravityMotion.pressed(saveSource, contraction = 0.97f)
+            Button(onClick = { hideKeyboard(); onSave() }, enabled = enabled && !explicitDismiss && pickerStage == null,
+                interactionSource = saveSource, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save")) {
+                Text(stringResource(if (editing) R.string.save_edit else R.string.add),
+                    Modifier.graphicsLayer { scaleX = saveScale.value; scaleY = saveScale.value })
             }
         }
     }

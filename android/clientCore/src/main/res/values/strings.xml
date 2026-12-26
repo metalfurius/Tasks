@@ -99,6 +99,9 @@
     <string name="date_nonexistent">Esa hora local no existe por el cambio de horario. Elige otra.</string>
     <string name="date_ambiguous">Esa hora local se repite por el cambio de horario. Elige otra.</string>
     <string name="appearance">Apariencia</string>
+    <string name="touch_feedback">Respuesta táctil</string>
+    <string name="touch_feedback_detail">Confirmaciones de tareas. Respeta el ajuste táctil de Android.</string>
+    <string name="motion_system">El movimiento sigue la escala de animación del sistema.</string>
     <string name="appearance_local">Se guarda solo en este dispositivo.</string>
     <string name="theme_light">Claro</string>
     <string name="theme_dark">Oscuro</string>

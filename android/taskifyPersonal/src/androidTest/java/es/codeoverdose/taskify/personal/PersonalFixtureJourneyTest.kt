@@ -8,17 +8,22 @@ import android.view.Choreographer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import androidx.compose.ui.test.*
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.FirebaseApp
 import es.codeoverdose.taskify.client.ClientAuthIssue
+import es.codeoverdose.taskify.client.TaskThemePreferences
 import java.io.File
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
 
+@OptIn(ExperimentalTestApi::class)
 class PersonalFixtureJourneyTest {
     @get:Rule val compose = createEmptyComposeRule()
 
@@ -41,7 +46,7 @@ class PersonalFixtureJourneyTest {
         compose.waitUntil(20_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty() }
     }
 
-    private fun capture(context: Context, name: String) {
+    private fun capture(context: Context, name: String, requireHome: Boolean = false) {
         compose.waitForIdle()
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         instrumentation.waitForIdleSync()
@@ -54,7 +59,17 @@ class PersonalFixtureJourneyTest {
         assertTrue("Rendered fixture frame did not settle", framed.await(5, TimeUnit.SECONDS))
         instrumentation.waitForIdleSync()
         val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
-        val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+        // The node capture is the actual current app surface, not a possibly older
+        // window-buffer screenshot during the transition from rejected to accepted fixture.
+        val image = compose.onRoot().captureToImage()
+        if (requireHome) {
+            val add = compose.onNodeWithTag("add-task").assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot
+            val sampleX = (add.left + add.width / 4f).toInt()
+            val sampleY = (add.top + add.height / 2f).toInt()
+            assertEquals("Actual Home capture contains the selected enabled dock button",
+                TaskThemePreferences.read(context).palette.primary.toInt(), image.toPixelMap()[sampleX, sampleY].toArgb())
+        }
+        val bitmap = image.asAndroidBitmap()
         File(evidence, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
         bitmap.recycle()
     }
@@ -103,7 +118,7 @@ class PersonalFixtureJourneyTest {
             compose.onNodeWithTag("gravity-dock").assertIsDisplayed()
             compose.onNodeWithTag("gravity-focus").assertIsDisplayed()
             compose.onNodeWithTag("app-header").assertTextEquals("Task0s").assertIsDisplayed()
-            capture(context, "personal-fixture-home.png")
+            capture(context, "personal-fixture-home.png", requireHome = true)
             compose.onNodeWithTag("add-task").performClick()
             ready("draft")
             compose.onNodeWithTag("draft").performTextInput("Nueva tarea personal sintética")

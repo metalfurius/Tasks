@@ -7,9 +7,9 @@ plugins {
 // No private file, build property, environment variable or secret can configure it.
 val enableTemplate = providers.gradleProperty("taskifyPersonalTemplate").orNull == "true"
 val upgradeProbe = providers.gradleProperty("taskifyPersonalTemplateUpgradeProbe").orNull
-check(upgradeProbe == null || (enableTemplate && upgradeProbe == "3" &&
+check(upgradeProbe == null || (enableTemplate && upgradeProbe == "4" &&
     providers.environmentVariable("GITHUB_ACTIONS").orNull == "true")) {
-    "Only the public synthetic upgrade probe may compile version 3"
+    "Only the public synthetic upgrade probe may compile version 4"
 }
 check(!providers.gradleProperty("taskifyPersonalEnable").isPresent &&
     !providers.gradleProperty("taskifyPersonalConfigFile").isPresent) {
@@ -30,8 +30,8 @@ android {
         applicationId = "es.codeoverdose.taskify"
         minSdk = 26
         targetSdk = 37
-        versionCode = if (upgradeProbe == "3") 3 else 2
-        versionName = "0.5-gravity"
+        versionCode = if (upgradeProbe == "4") 4 else 3
+        versionName = "0.6-motion"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     flavorDimensions += "connection"

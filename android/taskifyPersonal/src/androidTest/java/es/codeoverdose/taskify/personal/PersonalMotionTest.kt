@@ -1,0 +1,420 @@
+package es.codeoverdose.taskify.personal
+
+import android.content.Context
+import android.graphics.Bitmap
+import androidx.activity.ComponentActivity
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.MotionDurationScale
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.toPixelMap
+import androidx.compose.ui.hapticfeedback.HapticFeedback
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.test.core.app.ApplicationProvider
+import es.codeoverdose.taskify.client.*
+import es.codeoverdose.taskify.demo.TaskInstant
+import es.codeoverdose.taskify.demo.TaskRecord
+import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+
+/** Actual projected client UI on API36. Controlled Compose clock and an injected
+ * standard haptic recorder distinguish UI intent from physical hardware vibration. */
+@OptIn(ExperimentalTestApi::class)
+class PersonalMotionTest {
+    private class TestScale(override var scaleFactor: Float = 1f) : MotionDurationScale
+    private val scale = TestScale()
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>(effectContext = scale)
+    private val context: Context get() = ApplicationProvider.getApplicationContext()
+    private val owner = ClientIdentity("synthetic-motion-owner", PERSONAL_GOOGLE_KEY, 1)
+    private val title = "Tarea sintética de movimiento"
+    private var originalTouch = true
+    private var originalTheme = TaskTheme.DARK
+
+    @Before fun resetFixturePreference() {
+        originalTouch = TaskThemePreferences.touchFeedback(context)
+        originalTheme = TaskThemePreferences.read(context)
+        TaskThemePreferences.writeTouchFeedback(context, true)
+    }
+    @After fun restoreFixturePreference() {
+        TaskThemePreferences.writeTouchFeedback(context, originalTouch)
+        TaskThemePreferences.write(context, originalTheme)
+        compose.mainClock.autoAdvance = true
+    }
+
+    private class FixtureSession(initial: ClientIdentity) : ClientSession {
+        private var identity: ClientIdentity? = initial
+        private val observers = mutableListOf<(ClientIdentity?) -> Unit>()
+        override fun current() = identity
+        override fun claim() = identity
+        override fun observe(changed: (ClientIdentity?) -> Unit): ClientSubscription {
+            observers.add(changed); changed(identity)
+            return ClientSubscription { observers.remove(changed) }
+        }
+        override suspend fun login(key: String): ClientIdentity = error("Only a synthetic established lease")
+        override fun signOut(expected: ClientIdentity) {
+            if (identity == expected) loseOwner()
+        }
+        fun loseOwner() { identity = null; observers.toList().forEach { it(null) } }
+        override fun authStatus() = ClientAuthStatus(if (identity == null) ClientAuthPhase.READY else ClientAuthPhase.SIGNED_IN)
+    }
+
+    private class FixtureRows(owner: String, title: String) : ClientTaskRepository {
+        private var row = TaskRecord("motion-row", title, false, owner, 1.0, TaskInstant(1, 0), null)
+        @Volatile var writes = 0
+            private set
+        private var pending = CompletableDeferred<Boolean>()
+        private var taskObserver: ((List<TaskRecord>?, Exception?, Boolean) -> Unit)? = null
+        fun stale() { checkNotNull(taskObserver)(null, null, true) }
+        fun fresh() { checkNotNull(taskObserver)(listOf(row), null, false) }
+        fun prepare() { pending = CompletableDeferred() }
+        fun settle(applied: Boolean) { check(pending.complete(applied)) }
+        override fun hasRecovery(ticket: SessionTicket) = false
+        override fun recover(ticket: SessionTicket) = false
+        override suspend fun list(ticket: SessionTicket) = listOf(row)
+        override fun watch(ticket: SessionTicket, changed: (List<TaskRecord>?, Exception?, Boolean) -> Unit): ClientSubscription {
+            taskObserver = changed
+            return ClientSubscription { if (taskObserver === changed) taskObserver = null }
+        }
+        override suspend fun listHistory(ticket: SessionTicket, cutoff: TaskInstant) = emptyList<HistoryRecord>()
+        override fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit) = ClientSubscription {}
+        override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String = error("No create in motion fixture")
+        override suspend fun edit(ticket: SessionTicket, id: String, text: String, due: TaskInstant?, changeDue: Boolean) { error("No edit") }
+        override suspend fun setCompleted(ticket: SessionTicket, id: String, completed: Boolean) {
+            check(id == row.id && ticket.uid == row.userId)
+            writes++
+            if (pending.await()) row = row.copy(completed = completed)
+        }
+        override suspend fun reorder(ticket: SessionTicket, plan: PendingOrderPlan) { error("No reorder") }
+        override suspend fun delete(ticket: SessionTicket, id: String) { error("No delete") }
+    }
+
+    private class Recorder : HapticFeedback {
+        val confirms = AtomicInteger()
+        override fun performHapticFeedback(hapticFeedbackType: HapticFeedbackType) {
+            if (hapticFeedbackType == HapticFeedbackType.Confirm) confirms.incrementAndGet()
+        }
+    }
+
+    private fun makeModel(store: ViewModelStore, session: FixtureSession, rows: FixtureRows): TaskifyViewModel =
+        ViewModelProvider.create(store, viewModelFactory {
+            initializer {
+                TaskifyViewModel(ClientProfile.PERSONAL_FIXTURE, existingBackendFactory = { ClientBackend(session, rows) }) {
+                    error("No cold connection")
+                }
+            }
+        })[TaskifyViewModel::class]
+
+    private fun ready() = compose.waitUntil(20000) {
+        compose.onAllNodes(hasTestTag("add-task") and isEnabled()).fetchSemanticsNodes().isNotEmpty() &&
+            compose.onAllNodesWithTag("editor-sheet").fetchSemanticsNodes().isEmpty()
+    }
+    private fun capture(name: String) {
+        val folder = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        File(folder, "gravity-motion-" + name + ".png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+    private fun backgroundPixel(tag: String, xFraction: Float = 0.125f, yFraction: Float = 0.5f): Int {
+        val image = compose.onNodeWithTag(tag).captureToImage()
+        return image.toPixelMap()[(image.width * xFraction).toInt(), (image.height * yFraction).toInt()].toArgb()
+    }
+
+    private fun uncheckedOutline(surface: Int): Int {
+        val image = compose.onNodeWithContentDescription("Completar: " + title).captureToImage()
+        val pixels = image.toPixelMap()
+        val histogram = mutableMapOf<Int, Int>()
+        for (y in image.height / 6 until image.height * 5 / 6)
+            for (x in image.width / 6 until image.width * 5 / 6) {
+            val pixel = pixels[x, y].toArgb()
+            if (pixel != surface) histogram[pixel] = (histogram[pixel] ?: 0) + 1
+        }
+        val dominant = checkNotNull(histogram.maxByOrNull { it.value })
+        assertTrue("Actual unchecked border contains solid rendered pixels", dominant.value > 20)
+        return dominant.key
+    }
+
+    private fun switchThemeAtFrame(nextTheme: TaskTheme, evidenceName: String) {
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithTag("account-menu").performClick()
+        compose.onNodeWithTag("appearance-settings").performClick()
+        val themeOption = compose.onNodeWithTag("theme-" + nextTheme.id).performScrollTo()
+        compose.mainClock.autoAdvance = false
+        themeOption.performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithTag("visual-theme-" + nextTheme.id).assertExists()
+        val palette = nextTheme.palette
+        assertEquals("Header text must have new palette background immediately",
+            palette.background.toInt(), backgroundPixel("gravity-header-region", 0.5f, 0.15f))
+        assertEquals("New theme foreground has new dock background immediately",
+            palette.primaryContainer.toInt(), backgroundPixel("dock-tasks"))
+        assertEquals("New theme filter uses new palette immediately",
+            palette.primaryContainer.toInt(), backgroundPixel("pending", 0.875f))
+        assertEquals("Actual unchecked task border already uses contrasting new theme",
+            palette.onSurfaceVariant.toInt(), uncheckedOutline(palette.surface.toInt()))
+        capture(evidenceName)
+    }
+    private fun plusPixels(): Int {
+        val image = compose.onNodeWithTag("add-task").captureToImage()
+        val pixels = image.toPixelMap()
+        val palette = TaskThemePreferences.read(context).palette
+        val ink = palette.onPrimary.toInt()
+        val surface = palette.primary.toInt()
+        fun distance(a: Int, b: Int): Int = listOf(16, 8, 0).sumOf { shift ->
+            val difference = (a shr shift and 255) - (b shr shift and 255)
+            difference * difference
+        }
+        var count = 0
+        // Only the glyph's central region, classifying pixels by nearer color.
+        // The real press ripple may tint both colors; it cannot count as glyph scale.
+        for (y in image.height / 4 until image.height * 3 / 4)
+            for (x in image.width / 4 until image.width * 3 / 4) {
+                val pixel = pixels[x, y].toArgb()
+                if (distance(pixel, ink) < distance(pixel, surface)) count++
+            }
+        return count
+    }
+
+    @Test fun decorativeSelectionAndPressUseActualFramesAndZeroScaleSnapsWithoutDelayedTruth() {
+        val store = ViewModelStore()
+        lateinit var model: TaskifyViewModel
+        val rows = FixtureRows(owner.uid, title)
+        compose.runOnIdle { model = makeModel(store, FixtureSession(owner), rows) }
+        try {
+            compose.setContent { TaskifyApp(model) }
+            ready()
+            compose.onNodeWithTag("dock-tasks").assertIsSelected().assertIsDisplayed()
+            compose.onNodeWithTag("history").assertIsNotSelected().assertIsDisplayed()
+            val before = backgroundPixel("history")
+            capture("selection-before")
+            compose.mainClock.autoAdvance = false
+            compose.onNodeWithTag("history").performSemanticsAction(SemanticsActions.OnClick)
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithTag("history").assertIsSelected()
+            compose.onNodeWithTag("pending").assertDoesNotExist()
+            compose.mainClock.advanceTimeBy(64)
+            val intermediate = backgroundPixel("history")
+            capture("selection-intermediate")
+            compose.mainClock.advanceTimeBy(240)
+            val settled = backgroundPixel("history")
+            capture("selection-settled")
+            assertNotEquals("Actual history tint changes", before, settled)
+            assertNotEquals("Actual 1x intermediate frame differs from start", before, intermediate)
+            assertNotEquals("Actual 1x intermediate frame differs from end", settled, intermediate)
+            scale.scaleFactor = 0f
+            compose.onNodeWithTag("dock-tasks").performSemanticsAction(SemanticsActions.OnClick)
+            // First frame recomposes; subsequent frame is zero-duration end.
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeByFrame()
+            compose.mainClock.advanceTimeByFrame()
+            compose.onNodeWithTag("dock-tasks").assertIsSelected()
+            compose.onNodeWithTag("pending").assertExists()
+            val reduced = backgroundPixel("history")
+            capture("selection-zero-scale")
+            assertEquals("Zero-scale decorative tint already reached target", before, reduced)
+            compose.mainClock.advanceTimeBy(240)
+            assertEquals(reduced, backgroundPixel("history"))
+            scale.scaleFactor = 1f
+            // Check rendered first-frame palette contrast in both directions
+            // while duration scale is normal, including M3 header/checkbox.
+            switchThemeAtFrame(if (originalTheme.dark) TaskTheme.LIGHT else TaskTheme.DARK, "theme-snap")
+            switchThemeAtFrame(originalTheme, "theme-snap-reverse")
+            val add = compose.onNodeWithTag("add-task")
+            val bounds = add.fetchSemanticsNode().boundsInRoot
+            val normalInk = plusPixels()
+            assertTrue("Rendered centered plus glyph exists", normalInk > 20)
+            add.performTouchInput { down(center) }
+            compose.mainClock.advanceTimeBy(160)
+            val pressedInk = plusPixels()
+            assertEquals("Press keeps actual touch bounds", bounds, add.fetchSemanticsNode().boundsInRoot)
+            assertTrue("Only inner plus contracts on the actual pressed frame", pressedInk in 1 until normalInk)
+            capture("pressed")
+            add.performTouchInput { cancel() }
+            compose.mainClock.advanceTimeBy(240)
+            assertEquals(bounds, add.fetchSemanticsNode().boundsInRoot)
+            assertTrue(kotlin.math.abs(normalInk - plusPixels()) <= maxOf(4, normalInk / 20))
+            compose.onNodeWithTag("editor-sheet").assertDoesNotExist()
+            assertEquals(0, rows.writes)
+            File(File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }, "gravity-motion-contract.json").writeText(
+                "{\"actualIntermediateColor\":true,\"zeroScaleSnaps\":true,\"themeContrastSnaps\":true,\"headerAndCheckboxSnapBothDirections\":true,\"immediateSelection\":true,\"pressInnerGlyphOnly\":true,\"beforeArgb\":\""+before.toUInt().toString(16)+"\",\"intermediateArgb\":\""+intermediate.toUInt().toString(16)+"\",\"settledArgb\":\""+settled.toUInt().toString(16)+"\",\"normalInk\":"+normalInk+",\"pressedInk\":"+pressedInk+",\"writes\":0}")
+        } finally {
+            compose.mainClock.autoAdvance = true
+            compose.runOnIdle { store.clear() }
+        }
+    }
+
+    private fun tapRow(completed: Boolean) {
+        val description = (if (completed) "Volver a pendiente: " else "Completar: ") + title
+        compose.onNodeWithTag("firebase-list").performScrollToNode(hasContentDescription(description))
+        compose.onNodeWithContentDescription(description).assertIsDisplayed().assertIsEnabled().performClick()
+    }
+
+    private fun changeTouch(enabled: Boolean) {
+        compose.onNodeWithTag("account-menu").performClick()
+        compose.onNodeWithTag("appearance-settings").assertIsDisplayed().performClick()
+        val toggle = compose.onNodeWithTag("touch-feedback").performScrollTo()
+        if (enabled) toggle.assertIsOff() else toggle.assertIsOn()
+        toggle.performClick()
+        if (enabled) toggle.assertIsOn() else toggle.assertIsOff()
+        compose.onNodeWithTag("appearance-close").performClick()
+        val preferences = File(context.applicationInfo.dataDir, "shared_prefs/taskify_visual_v1.xml")
+        compose.waitUntil(20000) { runCatching { preferences.readText().contains("name=\"touch_feedback\" value=\"" + enabled + "\"") }.getOrDefault(false) }
+        assertEquals(enabled, TaskThemePreferences.touchFeedback(context))
+    }
+
+    @Test fun onlyAppliedForegroundReceiptConfirmsOnceAndOptOutOrStaleOwnerNeverReplays() {
+        val store = ViewModelStore()
+        val session = FixtureSession(owner)
+        val rows = FixtureRows(owner.uid, title)
+        val recorder = Recorder()
+        lateinit var model: TaskifyViewModel
+        compose.runOnIdle { model = makeModel(store, session, rows) }
+        val restoration = StateRestorationTester(compose)
+        try {
+            restoration.setContent {
+                CompositionLocalProvider(LocalHapticFeedback provides recorder) { TaskifyApp(model) }
+            }
+            ready()
+            tapRow(false)
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 1 }
+            assertEquals(0, recorder.confirms.get())
+            assertNull(model.state.value.feedback)
+            compose.runOnIdle { rows.settle(true) }
+            compose.waitUntil(20000) { recorder.confirms.get() == 1 && !model.state.value.saving }
+            compose.onNodeWithTag("personality-feedback").assertIsDisplayed()
+            restoration.emulateSavedInstanceStateRestore()
+            ready()
+            assertEquals(1, recorder.confirms.get())
+            compose.onNodeWithTag("personality-feedback").assertDoesNotExist()
+
+            // App-private opt-out is real, does not change the actual task operation,
+            // and turning it on again cannot replay the previous acknowledgment.
+            changeTouch(false)
+            changeTouch(true)
+            compose.onNodeWithTag("completed").performClick()
+            compose.runOnIdle { rows.prepare() }
+            tapRow(true)
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 2 }
+            // Another UI can persist an opt-out after the operation was armed.
+            // The actual preference is authoritative at emission, not stale composition.
+            compose.runOnUiThread { TaskThemePreferences.writeTouchFeedback(context, false); rows.settle(true) }
+            ready()
+            compose.onNodeWithTag("personality-feedback").assertIsDisplayed()
+            assertEquals(1, recorder.confirms.get())
+            changeTouch(true)
+            assertEquals(1, recorder.confirms.get())
+
+            // An off→on pair before a frame also invalidates the earlier tactile arm,
+            // despite the authoritative preference being on again at emission.
+            compose.onNodeWithTag("pending").performClick()
+            compose.runOnIdle { rows.prepare() }
+            tapRow(false)
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 3 }
+            compose.mainClock.autoAdvance = false
+            compose.runOnUiThread {
+                TaskThemePreferences.writeTouchFeedback(context, false)
+                TaskThemePreferences.writeTouchFeedback(context, true)
+                rows.settle(true)
+            }
+            compose.mainClock.autoAdvance = true
+            ready()
+            assertTrue(model.state.value.tasks.single().completed)
+            assertTrue(TaskThemePreferences.touchFeedback(context))
+            assertEquals(1, recorder.confirms.get())
+
+            // A known SDK-like completion with a contradicting read-back gets no success.
+            compose.onNodeWithTag("completed").performClick()
+            compose.runOnIdle { rows.prepare() }
+            tapRow(true)
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 4 }
+            compose.runOnIdle { rows.settle(false) }
+            ready()
+            assertNotNull(model.state.value.error)
+            assertFalse(model.state.value.confirmed)
+            compose.onNodeWithTag("personality-feedback").assertDoesNotExist()
+            assertEquals(1, recorder.confirms.get())
+
+            // An acknowledged write whose receipt became stale before the first applied
+            // frame cannot buzz. A later fresh read may display the current receipt silently.
+            compose.runOnIdle { rows.prepare() }
+            tapRow(true)
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 5 }
+            compose.mainClock.autoAdvance = false
+            compose.runOnUiThread { rows.settle(true) }
+            compose.waitUntil(20000) { !model.state.value.saving && model.state.value.feedback != null }
+            compose.runOnUiThread { rows.stale() }
+            compose.mainClock.advanceTimeBy(100)
+            compose.onNodeWithTag("personality-feedback").assertDoesNotExist()
+            compose.onNodeWithTag("add-task").assertIsNotEnabled()
+            compose.runOnUiThread { rows.fresh() }
+            compose.mainClock.autoAdvance = true
+            ready()
+            assertFalse(model.state.value.tasks.single().completed)
+            assertEquals(1, recorder.confirms.get())
+
+            // A stale→fresh pair can be conflated into a single StateFlow render.
+            // The VM's exact tactile freshness fence, not a visual effect, must disarm it.
+            compose.onNodeWithTag("pending").performClick()
+            compose.runOnIdle { rows.prepare() }
+            tapRow(false)
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 6 }
+            compose.mainClock.autoAdvance = false
+            compose.runOnUiThread { rows.settle(true) }
+            compose.waitUntil(20000) { !model.state.value.saving && model.state.value.feedback != null }
+            compose.runOnUiThread { rows.stale(); rows.fresh() }
+            compose.mainClock.autoAdvance = true
+            ready()
+            assertTrue(model.state.value.tasks.single().completed)
+            assertTrue(model.state.value.confirmed)
+            assertEquals(1, recorder.confirms.get())
+
+            // A real Activity pause while an otherwise successful action is unresolved
+            // disarms touch feedback. Resuming may show current data, not a replay buzz.
+            compose.onNodeWithTag("completed").performClick()
+            compose.runOnIdle { rows.prepare() }
+            tapRow(true)
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 7 }
+            compose.activityRule.scenario.moveToState(Lifecycle.State.STARTED)
+            compose.runOnUiThread { rows.settle(true) }
+            compose.waitUntil(20000) { !model.state.value.saving && model.state.value.feedback != null }
+            assertEquals(1, recorder.confirms.get())
+            compose.activityRule.scenario.moveToState(Lifecycle.State.RESUMED)
+            ready()
+            assertFalse(model.state.value.tasks.single().completed)
+            assertEquals(1, recorder.confirms.get())
+
+            // A newer/absent accepted owner invalidates the old pending receipt.
+            compose.onNodeWithTag("pending").performClick()
+            compose.runOnIdle { rows.prepare() }
+            tapRow(false)
+            compose.waitUntil(20000) { model.state.value.saving && rows.writes == 8 }
+            compose.runOnIdle { session.loseOwner(); rows.settle(true) }
+            compose.waitUntil(20000) { compose.onAllNodesWithTag("signed-out").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("personality-feedback").assertDoesNotExist()
+            compose.onNodeWithTag("gravity-dock").assertDoesNotExist()
+            assertEquals(1, recorder.confirms.get())
+            File(File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }, "gravity-haptics-contract.json").writeText(
+                "{\"normalConfirmedRequests\":1,\"noReplayRestore\":true,\"optOutPersists\":true,\"conflatedOptOutSilent\":true,\"mismatchSilent\":true,\"staleSilent\":true,\"conflatedStaleSilent\":true,\"pauseSilent\":true,\"ownerSwitchSilent\":true,\"physicalMotorTested\":false}")
+        } finally {
+            compose.mainClock.autoAdvance = true
+            compose.runOnIdle { store.clear() }
+        }
+    }
+}
