@@ -1047,7 +1047,11 @@ can change independently and require explicit refresh. No atomic current whole-w
 
 History search shows only the actual loaded segment; no-match is not global and More remains
 reachable. Pure traversal/race/cutoff/owner tests, actual 320dp/150% segment controls and synthetic
-SDK D >500 boundary/cursor/listener tests compare stable traversal with pinned Web SDK. A/B/C
+SDK D >500 boundary/cursor/listener tests compare each SDK's own raw and paged order and
+complete equal ID sets, with exact timestamp nanos and a non-ASCII imported document-key tie
+across the actual 50/250-row cursor. The known adjacent Unicode tie ordering differs between
+Android and pinned Web SDK; ASCII tie ordering agrees. No local sorting, no deployed Web
+change, and the unlimited comparison query is only a synthetic emulator test oracle. A/B/C
 legacy SDK contracts, 200 task capacity/create admission/WriteFence and prior UI evidence remain.
 No writes, retention changes, production data, paid services, new privileges or Web changes.
 Candidate10 (0.9.4-history), actual synthetic upgrade11; independent exact proof and private signing

@@ -40,15 +40,15 @@ class FirebaseHistoryPagingTest {
                 assertFalse(it.metadata.hasPendingWrites())
             }.documents
 
-    private suspend fun traverse(repo: ClientTaskRepository, ticket: SessionTicket): List<String> {
+    private suspend fun traverse(repo: ClientTaskRepository, ticket: SessionTicket, limit: Int = HISTORY_SEGMENT_MAX): List<String> {
         val rows = mutableListOf<String>()
         var after: HistoryCursor? = null
         do {
-            val segment = repo.readHistorySegment(ticket, window, after, HISTORY_SEGMENT_MAX)
-            assertTrue(segment.rows.size <= HISTORY_SEGMENT_MAX)
+            val segment = repo.readHistorySegment(ticket, window, after, limit)
+            assertTrue(segment.rows.size <= limit)
             assertTrue(segment.rows.all { it.userId == ticket.uid })
             assertEquals(segment.hasMore, segment.next != null)
-            if (segment.hasMore) assertEquals(HISTORY_SEGMENT_MAX, segment.rows.size)
+            if (segment.hasMore) assertEquals(limit, segment.rows.size)
             rows += segment.rows.map { it.id }
             after = segment.next
         } while (after != null)
@@ -217,11 +217,11 @@ class FirebaseHistoryPagingTest {
 
             // The real SDK supplies tie order even for doc IDs whose UTF-16
             // and UTF-8 order differ. Do not impose a local string comparator.
-            val bmp = "paging-d-\uE000"
-            val supplementary = "paging-d-\uD83E\uDDEA"
+            val bmp = "paging-d-0316\uE000"
+            val supplementary = "paging-d-0316\uD83E\uDDEA"
             val lowNanos = "paging-d-nano-low"
             val highNanos = "paging-d-nano-high"
-            val tieTime = timestamp(315)
+            val tieTime = timestamp(316)
             val lowTime = Timestamp(cutoff.seconds, cutoff.nanoseconds + 1000)
             val highTime = Timestamp(cutoff.seconds, cutoff.nanoseconds + 2000)
             db.batch().apply {
@@ -234,6 +234,10 @@ class FirebaseHistoryPagingTest {
             val finalRaw = raw(db, uid)
             assertEquals(571, finalIds.size)
             assertEquals(finalRaw.map { it.id }, finalIds)
+            // The two Unicode keys must actually straddle cursor boundaries of both 50 and 250 rows,
+            // not just appear in the same unlimited raw result.
+            assertEquals(setOf(249, 250), setOf(finalIds.indexOf(bmp), finalIds.indexOf(supplementary)))
+            assertEquals(finalIds, traverse(repo, ticket, HISTORY_PAGE_SIZE))
             val finalById = finalRaw.associateBy { it.id }
             assertEquals(tieTime, finalById.getValue(bmp).getTimestamp("timestamp"))
             assertEquals(tieTime, finalById.getValue(supplementary).getTimestamp("timestamp"))
@@ -274,7 +278,8 @@ class FirebaseHistoryPagingTest {
             .put("boundaryCounts", JSONArray(boundaries))
             .put("progressiveLimits", JSONArray(listOf(50, 100, 150, 200, 250)))
             .put("rawSdkOrder", true).put("tiesAndInclusiveCutoff", true)
-            .put("unicodeTieOrderVerified", true).put("subMillisecondNanosOrderVerified", true)
+            .put("unicodeTieOrderVerified", true).put("unicodeCursorBoundaryVerified", true)
+            .put("subMillisecondNanosOrderVerified", true)
             .put("wrongCursorRejected", true).put("headMiddleTailLive", true)
             .put("cachePendingNotConfirmed", true).put("offlineServerReadRejected", true)
             .put("foreignReadDenied", true).put("readQueriesNoWrites", true)

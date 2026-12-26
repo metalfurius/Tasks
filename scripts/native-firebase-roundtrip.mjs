@@ -164,32 +164,82 @@ try {
     assert.deepEqual(readContinuity, { realSdkCommit: true, actualServerReadFailedOffline: true, priorProjectionRetained: true, readOnlyUntilServer: true, noReplay: true, oneCreateOneHistory: true, explicitRecovery: true, durableOffline: false });
     const historyPaging = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-history-paging-contract.json'), 'utf8'));
     const { finalIds, ...historyProof } = historyPaging;
-    assert.deepEqual(historyProof, { actualSdk:true, isolatedSyntheticOwner:true, boundaryCounts:[0,1,49,50,51,100,101,500,501,563], progressiveLimits:[50,100,150,200,250], rawSdkOrder:true, tiesAndInclusiveCutoff:true, unicodeTieOrderVerified:true, subMillisecondNanosOrderVerified:true, wrongCursorRejected:true, headMiddleTailLive:true, cachePendingNotConfirmed:true, offlineServerReadRejected:true, foreignReadDenied:true, readQueriesNoWrites:true, beforeCutoffRetained:true, productionData:false });
+    assert.deepEqual(historyProof, { actualSdk:true, isolatedSyntheticOwner:true, boundaryCounts:[0,1,49,50,51,100,101,500,501,563], progressiveLimits:[50,100,150,200,250], rawSdkOrder:true, tiesAndInclusiveCutoff:true, unicodeTieOrderVerified:true, unicodeCursorBoundaryVerified:true, subMillisecondNanosOrderVerified:true, wrongCursorRejected:true, headMiddleTailLive:true, cachePendingNotConfirmed:true, offlineServerReadRejected:true, foreignReadDenied:true, readQueriesNoWrites:true, beforeCutoffRetained:true, productionData:false });
     assert.equal(finalIds.length, 571); assert.equal(new Set(finalIds).size, 571);
     // Independently traverse the exact same fixed owner/cutoff with the pinned Web SDK.
     // Only the synthetic local D owner is used; deployed PC runtime remains unchanged.
-    const webHistoryIds = await page.evaluate(async () => {
+    const webHistory = await page.evaluate(async () => {
         const { auth, db, authSdk, storeSdk, password } = window.testClient;
         const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-d@example.invalid', password);
         const owner = user.user.uid;
         const base = storeSdk.query(storeSdk.collection(db, 'history'), storeSdk.where('userId','==',owner),
             storeSdk.where('timestamp','>=',new storeSdk.Timestamp(1600000000,123456000)), storeSdk.orderBy('timestamp','desc'));
-        const ids = []; let after = null;
+        const checkedRows = snapshot => {
+            if(snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) throw Error('Unconfirmed Web history');
+            return snapshot.docs.map(doc => {
+                const data = doc.data();
+                if(data.userId !== owner || !(data.timestamp instanceof storeSdk.Timestamp)) throw Error('Invalid or foreign Web history');
+                return {id:doc.id, seconds:data.timestamp.seconds, nanoseconds:data.timestamp.nanoseconds};
+            });
+        };
         try {
-            for (let i=0;i<20;i++) {
-                const q = after === null ? storeSdk.query(base,storeSdk.limit(51)) : storeSdk.query(base,storeSdk.startAfter(after),storeSdk.limit(51));
-                const snapshot = await storeSdk.getDocsFromServer(q);
-                if(snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) throw Error('Unconfirmed Web history');
-                const shown = snapshot.docs.slice(0,50);
-                if(shown.some(doc => doc.data().userId !== owner)) throw Error('Foreign Web history');
-                ids.push(...shown.map(doc => doc.id));
-                if(snapshot.size<=50) return ids;
-                after=shown[shown.length-1];
-            }
-            throw Error('Synthetic Web paging exceeded expected bound');
+            // Unlimited query is a test-only oracle over owner D in the local
+            // emulator, never a production query or pagination implementation.
+            const raw = checkedRows(await storeSdk.getDocsFromServer(base));
+            const traverse = async limit => {
+                const ids = []; let after = null;
+                for (let i=0;i<20;i++) {
+                    const q = after === null ? storeSdk.query(base,storeSdk.limit(limit+1)) :
+                        storeSdk.query(base,storeSdk.startAfter(after),storeSdk.limit(limit+1));
+                    const snapshot = await storeSdk.getDocsFromServer(q);
+                    const shown = checkedRows(snapshot).slice(0,limit);
+                    ids.push(...shown.map(row => row.id));
+                    if(snapshot.size<=limit) return ids;
+                    after=snapshot.docs[shown.length-1];
+                }
+                throw Error('Synthetic Web paging exceeded expected bound');
+            };
+            return { paged50:await traverse(50), paged250:await traverse(250), raw };
         } finally { await authSdk.signOut(auth); }
     });
-    assert.deepEqual(webHistoryIds, finalIds, 'Exact Android/Web SDK cursor ordering and complete stable synthetic traversal');
+    const webRawIds = webHistory.raw.map(row => row.id);
+    assert.equal(webRawIds.length,571); assert.equal(new Set(webRawIds).size,571);
+    for(const [limit, paged] of [[50,webHistory.paged50],[250,webHistory.paged250]]) {
+        const webPagedSet = new Set(paged);
+        if(paged.length !== webRawIds.length || paged.some((id,index) => id !== webRawIds[index])) {
+            // Diagnostic over synthetic D only: preserve the exact boundary
+            // loss, duplication or order mismatch before strict assertions.
+            console.error('Synthetic Web cursor discrepancy', JSON.stringify({
+                limit, rawCount:webRawIds.length, pagedCount:paged.length,
+                missing:webRawIds.filter(id => !webPagedSet.has(id)),
+                unexpected:paged.filter(id => !webRawIds.includes(id)),
+                duplicateIds:[...webPagedSet].filter(id => paged.filter(entry => entry === id).length > 1),
+                firstMismatch:webRawIds.findIndex((id,index) => id !== paged[index]),
+                rawBoundary:webRawIds.slice(246,254), pagedBoundary:paged.slice(246,254)
+            }));
+        }
+    }
+    for(const paged of [webHistory.paged50,webHistory.paged250]) {
+        assert.equal(paged.length,571,'Pinned Web SDK paging must not skip a document at the Unicode cursor boundary');
+        assert.equal(new Set(paged).size,571,'Pinned Web SDK paging must not duplicate a document');
+        assert.deepEqual(paged,webRawIds,'Pinned Web SDK cursor traversal must equal its own raw query exactly');
+    }
+    assert.deepEqual(new Set(webRawIds),new Set(finalIds),'Android and Web SDK must observe the same complete ID set');
+    const bmp = 'paging-d-0316\uE000';
+    const supplementary = 'paging-d-0316\uD83E\uDDEA';
+    assert.deepEqual(finalIds.slice(249,251),[supplementary,bmp],'Android exact Unicode tie crosses page boundary');
+    assert.deepEqual(webRawIds.slice(249,251),[bmp,supplementary],'Pinned Web SDK exact Unicode tie crosses page boundary');
+    const expectedWebIds = [...finalIds];
+    [expectedWebIds[249],expectedWebIds[250]] = [expectedWebIds[250],expectedWebIds[249]];
+    assert.deepEqual(webRawIds,expectedWebIds,'Only the known adjacent Unicode document-key tie order may differ');
+    const byId = new Map(webHistory.raw.map(row => [row.id,row]));
+    for(const id of [bmp,supplementary]) {
+        assert.deepEqual(byId.get(id),{id,seconds:1600000063,nanoseconds:123456000},'Exact equal Unicode tie timestamp');
+    }
+    for(const [id,nanoseconds] of [['paging-d-nano-low',123457000],['paging-d-nano-high',123458000]]) {
+        assert.deepEqual(byId.get(id),{id,seconds:1600000000,nanoseconds},'Exact unequal sub-millisecond timestamp');
+    }
+    assert.ok(webRawIds.indexOf('paging-d-nano-high') < webRawIds.indexOf('paging-d-nano-low'));
     const capacityContract = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-capacity-contract.json'), 'utf8'));
     assert.deepEqual(capacityContract, { actualSdk:true, isolatedSyntheticOwner:true, tasksBeforeCreate:199, tasksFull:200, fullCreateNoWrite:true, existingMutationsAtFull:true, taskOverflowAtLeast:201, taskWatchNoPartial:true, historyFull:500, historyOverflowAtLeast:501, historyWatchNoPartial:true, historyCutoffInclusive:true, taskFixturesCleaned:true, productionData:false });
     const calendarAgenda = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-calendar-contract.json'), 'utf8'));
@@ -301,7 +351,7 @@ try {
         status: 'passed', project, production: false, googleSignIn: false, physicalAndroid: false,
         androidRuntimeApi: 36, taskCount: roundtrip.records.length, nativeWebSdkRoundTrip: true, nativeHomeVisibleRows,
         nativeDatePickerCivil: true, nativeDatePickerDuePrecision: true, nativePersistedDateClear: true, nativeProvisionalDateRotation: true, nativeLocalThemes: nativeThemes.modes, nativeThemeRestored: nativeThemes.restored, nativeThemePrivateDiskPreference: true, nativeThemeRenderedBarContrast: true,
-        realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda, nativeCapacity: capacityContract, nativeHistoryPaging: historyProof, historyExactWebSdkOrder: true, historyStableSyntheticRows: finalIds.length,
+        realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda, nativeCapacity: capacityContract, nativeHistoryPaging: historyProof, historyEquivalentCrossClientIdSet:true, historyOwnSdkCursorOrderVerified:true, historyUnicodeTiedIdOrderingDiffers:true, historyUnicodeCursorBoundaryVerified:true, historyAsciiTieOrderVerified:true, historyStableSyntheticRows: finalIds.length,
         historyReadOnly30DayWindow: true, historyConfirmedLiveChange: true, historyExplicitRefresh: true, historyFixtureCount: roundtrip.recentFixtureIds.length,
         unicodeLiteralTaskSearch: true, historyForeignReadDenied: true,
         nativeWebSdkPendingOrder: true, orderFixtureCount: orderAfter.records.length, pendingOrderIds: expectedOrder,

@@ -2,8 +2,9 @@ package es.codeoverdose.taskify.demo
 
 import android.content.Context
 import android.graphics.Bitmap
-import android.view.KeyEvent
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.geometry.Rect
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -29,32 +30,60 @@ class TaskifyJourneyTest {
     private fun scrollTo(matcher: SemanticsMatcher) {
         compose.onNodeWithTag("task-list").performScrollToNode(matcher)
     }
-    private fun hideImeIfVisible(scenario: ActivityScenario<MainActivity>) {
-        var visible = false
+    private fun imeHidden(scenario: ActivityScenario<MainActivity>): Boolean {
+        var hidden = false
         scenario.onActivity { activity ->
-            visible = ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+            hidden = insets != null && !insets.isVisible(WindowInsetsCompat.Type.ime()) &&
+                insets.getInsets(WindowInsetsCompat.Type.ime()).bottom == 0
         }
-        if (visible) InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        return hidden
+    }
+    private fun hideImeIfVisible(scenario: ActivityScenario<MainActivity>) {
+        // Clear actual window/Compose text focus, rather than relying on a Back
+        // press sampled during an IME transition. Only the test owns this focus.
+        scrollTo(hasTestTag("draft"))
+        scenario.onActivity { activity ->
+            val decor = activity.window.decorView
+            activity.currentFocus?.clearFocus()
+            decor.isFocusableInTouchMode = true
+            decor.requestFocus()
+            WindowCompat.getInsetsController(activity.window, decor).hide(WindowInsetsCompat.Type.ime())
+        }
         compose.waitUntil(10000) {
-            var hidden = false
-            scenario.onActivity { activity ->
-                hidden = ViewCompat.getRootWindowInsets(activity.window.decorView)?.isVisible(WindowInsetsCompat.Type.ime()) == false
-            }
-            hidden
+            imeHidden(scenario) && compose.onAllNodes(hasTestTag("draft") and isFocused()).fetchSemanticsNodes().isEmpty()
         }
     }
 
-    private fun tapPersistedCheckbox(label: String) {
+    private fun tapPersistedCheckbox(scenario: ActivityScenario<MainActivity>, label: String) {
+        hideImeIfVisible(scenario)
         val matcher = hasContentDescription(label)
+        fun geometry(): Pair<Rect, Rect>? {
+            if (!imeHidden(scenario) || compose.onAllNodes(hasTestTag("draft") and isFocused()).fetchSemanticsNodes().isNotEmpty()) return null
+            val viewport = compose.onNodeWithTag("task-list").fetchSemanticsNode().boundsInRoot
+            val node = compose.onNodeWithContentDescription(label).assertIsDisplayed().assertIsEnabled().fetchSemanticsNode()
+            val bounds = node.boundsInRoot
+            return if (bounds.height >= node.size.height - 1f && bounds.width >= node.size.width - 1f &&
+                bounds.left >= viewport.left - 1f && bounds.right <= viewport.right + 1f &&
+                bounds.top >= viewport.top - 1f && bounds.bottom <= viewport.bottom + 1f) viewport to bounds else null
+        }
+        var settled: Pair<Rect, Rect>? = null
         compose.waitUntil(10000) {
             try {
                 scrollTo(matcher)
-                val node = compose.onNodeWithContentDescription(label).assertIsDisplayed().assertIsEnabled().fetchSemanticsNode()
-                node.boundsInRoot.height >= node.size.height - 1f && node.boundsInRoot.width >= node.size.width - 1f
-            } catch (_: AssertionError) { false }
+                compose.waitForIdle()
+                val current = geometry()
+                val stable = current != null && current == settled
+                settled = current
+                stable
+            } catch (_: AssertionError) { settled = null; false }
         }
+        // Re-prove the exact real, full target inside the settled viewport at the
+        // point of physical input. Never fall back to a semantic click or a retry.
         compose.waitForIdle()
-        compose.onNodeWithContentDescription(label).performTouchInput { click() }
+        assertNotNull(settled)
+        assertEquals(settled, geometry())
+        compose.onNodeWithContentDescription(label).performTouchInput { click(center) }
     }
 
     @Test fun actualEntryCreatesCompletesReopensAndSurvivesRecreation() {
@@ -101,8 +130,7 @@ class TaskifyJourneyTest {
             compose.onNodeWithText(title).assertIsDisplayed()
             // The create field can still own the soft keyboard after its ACK. Hide the
             // actual IME and wait for a fully laid-out enabled checkbox before the pointer tap.
-            hideImeIfVisible(scenario)
-            tapPersistedCheckbox("Completar tarea: " + title)
+            tapPersistedCheckbox(scenario, "Completar tarea: " + title)
             try {
                 compose.waitUntil(10000) { DemoRepository(AtomicTaskStore(context.filesDir)).list().single().completed }
             } catch (failure: Throwable) {
@@ -113,7 +141,7 @@ class TaskifyJourneyTest {
             compose.onNodeWithTag("completed").performClick()
             scrollTo(hasText(title))
             compose.onNodeWithText(title).assertIsDisplayed()
-            tapPersistedCheckbox("Volver a pendiente: " + title)
+            tapPersistedCheckbox(scenario, "Volver a pendiente: " + title)
             try {
                 compose.waitUntil(10000) { !DemoRepository(AtomicTaskStore(context.filesDir)).list().single().completed }
             } catch (failure: Throwable) {

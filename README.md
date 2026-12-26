@@ -451,9 +451,13 @@ page reads cannot provide a globally atomic current history. The terminal marker
 of that confirmed reading, not a total count. A first unavailable read, locally unmatched
 search, historical empty and verified initial empty are distinct. Actual synthetic D SDK
 coverage demonstrates stable ordered traversal beyond 500, exact ties/cutoff, live head/middle/
-tail changes, offline/cache/owner cursor fences and pinned Web SDK agreement. Existing PC web
-has its own historic pagination cutoff inconsistency; deployed Web bytes are untouched, and
-cross-client evidence uses the same explicitly bounded query contract. Task capacity and all
+tail changes and offline/cache/owner cursor fences. Pinned Web SDK and Android SDK compare
+each against its own raw synthetic query, including the same Unicode-key tie astride a real
+50/250-row cursor boundary, complete equal ID sets, exact nanoseconds and matching ASCII-key order.
+A known adjacent non-ASCII imported-document-key tie can have different SDK-specific order;
+the product intentionally preserves server SDK order rather than re-sorting keys locally.
+Existing PC web has its own historic pagination cutoff inconsistency; deployed Web bytes are
+untouched. The unlimited comparison query is only a synthetic emulator test oracle. Task capacity and all
 previous task recovery/security tests remain. The legacy direct 500-bound SDK probe is retained
 for regression evidence, not called by the personal product's new History path.
 
