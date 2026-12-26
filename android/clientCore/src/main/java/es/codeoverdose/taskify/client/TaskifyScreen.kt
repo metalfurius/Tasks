@@ -25,7 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -263,7 +263,9 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
 
     // Keep the profile disclosure readable when the header is narrow or text is enlarged.
     val fontScale = LocalDensity.current.fontScale
-    val expandedHeader = fontScale >= 1.3f || LocalConfiguration.current.screenWidthDp < 360
+    val windowWidthPx = LocalWindowInfo.current.containerSize.width
+    val windowWidth = with(LocalDensity.current) { windowWidthPx.toDp() }
+    val expandedHeader = fontScale >= 1.3f || windowWidth < 360.dp
     Scaffold(
         modifier = Modifier.fillMaxSize().testTag("visual-theme-" + theme.id),
         containerColor = MaterialTheme.colorScheme.background,

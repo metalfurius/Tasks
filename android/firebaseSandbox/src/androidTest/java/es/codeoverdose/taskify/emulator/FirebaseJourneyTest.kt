@@ -376,8 +376,11 @@ class FirebaseJourneyTest {
             compose.onNodeWithText("Tarea web compatible").assertIsDisplayed()
             // Listener is not limited to the original five-item web pagination.
             compose.waitUntil(20000) { list().size == 7 }
-            scroll(hasText("<b>Texto literal</b>"))
-            compose.onNodeWithText("<b>Texto literal</b>").assertIsDisplayed()
+            val literalTag = "task-fixture-7"
+            scroll(hasTestTag(literalTag))
+            compose.onNodeWithTag(literalTag).assertIsDisplayed()
+            compose.onNode(hasText("<b>Texto literal</b>") and
+                (hasTestTag(literalTag) or hasAnyAncestor(hasTestTag(literalTag))), useUnmergedTree = true).assertIsDisplayed()
             // Editing text must preserve an unchanged overdue dueDate, including sub-minute precision.
             val overdue = list().single { it.id == "fixture-2" }.getTimestamp("dueDate")
             assertNotNull(overdue)

@@ -117,7 +117,7 @@
     <string name="personal_disclaimer">Conéctate con tu cuenta autorizada de Google. No se inicia sesión automáticamente.</string>
     <string name="personal_invalid_title">Conexión no disponible</string>
     <string name="personal_invalid_explanation">Esta instalación no puede iniciar sesión ni acceder a tus tareas hasta que su configuración y firma se verifiquen.</string>
-    <string name="personal_invalid_web">Puedes seguir utilizando Task0s en la web.</string>
+    <string name="personal_invalid_web">Puedes seguir utilizando la versión web.</string>
     <string name="personal_signed_out">Sin sesión iniciada</string>
     <string name="personal_login_title">Tu cuenta de Task0s</string>
     <string name="personal_fixture_login">Probar acceso a Google (simulado)</string>
