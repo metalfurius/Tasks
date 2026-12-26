@@ -25,6 +25,15 @@ object TaskDatePolicy {
     } catch (_: DateTimeException) { throw DueDateException(DueDateProblem.MALFORMED) }
 
     fun summarize(input: String): String = civil(input).format(readable)
+    fun relativeSummary(input: String, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String {
+        val date = civil(input); val today = now.atZone(zone).toLocalDate()
+        val time = date.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
+        return when (date.toLocalDate()) {
+            today -> "Hoy, " + time
+            today.plusDays(1) -> "Mañana, " + time
+            else -> date.format(readable)
+        }
+    }
     fun format(value: TaskInstant, zone: ZoneId = ZoneId.systemDefault()): String =
         Instant.ofEpochSecond(value.seconds, value.nanoseconds.toLong()).atZone(zone).format(canonical)
 

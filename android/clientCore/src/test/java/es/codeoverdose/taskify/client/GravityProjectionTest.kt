@@ -46,6 +46,14 @@ class GravityProjectionTest {
         assertEquals(GravityFocus(null, 0), TaskifyViews.gravityFocus(emptyList(), owner, now))
     }
 
+    @Test fun relativeChipUsesExactCurrentLocalDayAndNeverInventsToday() {
+        val zone = java.time.ZoneId.of("Europe/Madrid")
+        val now = Instant.parse("2026-12-26T23:30:00Z") // already the next local day
+        assertEquals("Hoy, 18:00", TaskDatePolicy.relativeSummary("2026-12-27 18:00", now, zone))
+        assertEquals("Mañana, 18:00", TaskDatePolicy.relativeSummary("2026-12-28 18:00", now, zone))
+        assertEquals(TaskDatePolicy.summarize("2026-12-26 18:00"), TaskDatePolicy.relativeSummary("2026-12-26 18:00", now, zone))
+    }
+
     private fun luminance(rgb: Long): Double {
         fun linear(channel: Long): Double {
             val c = channel / 255.0
@@ -70,22 +78,54 @@ class GravityProjectionTest {
         return result
     }
 
-    @Test fun orbitMaximumOverlapPreservesFunctionalContrastOnEveryTheme() {
+    @Test fun sculptedSurfacesPreserveFunctionalContrastAtEveryGradientEndpoint() {
         for (theme in TaskTheme.entries) {
-            val p = theme.palette
-            val worst = gravityOrbitAlphas.fold(p.primaryContainer) { bg, alpha -> composite(bg, p.primary, alpha) }
-            for (foreground in listOf(p.onPrimaryContainer, p.onSurfaceVariant, p.primary, p.due)) {
-                assertTrue(theme.id + ": ornament overlap contrast", contrast(foreground, worst) >= 4.5)
+            val p = theme.palette; val g = theme.gravityPalette()
+            for (bg in listOf(g.heroStart, g.heroEnd, g.heroWave)) {
+                assertTrue(theme.id + ": hero text", contrast(g.onHero, bg) >= 4.5)
+                assertTrue(theme.id + ": layered hero highlight", contrast(g.onHero, composite(bg, g.onHero, 0.06f)) >= 4.5)
             }
+            assertTrue(theme.id + ": coral date chip", contrast(g.onDueChip, g.dueChip) >= 4.5)
+            for (bg in listOf(p.surface, g.rowEnd)) {
+                assertTrue(theme.id + ": row title", contrast(p.onSurface, bg) >= 4.5)
+                assertTrue(theme.id + ": completion outline", contrast(p.onSurfaceVariant, bg) >= 3.0)
+                assertTrue(theme.id + ": date", contrast(p.due, bg) >= 4.5)
+            }
+            for (bg in listOf(g.dockStart, g.dockEnd))
+                assertTrue(theme.id + ": dock text", contrast(g.onDock, bg) >= 4.5)
         }
+    }
+
+    @Test fun soleFeaturedTaskDoesNotReorderOrDuplicateCanonicalData() {
+        val rows = listOf(task("first", null, 0.0), task("due", TaskInstant(150, 1), 1.0),
+            task("last", null, 2.0), task("done", TaskInstant(120, 0), 3.0, completed = true))
+        val before = rows.toList()
+        val view = TaskifyViews.gravityLayout(rows, owner, Instant.ofEpochSecond(100), false, "", false, true)
+        assertEquals("due", view.featured?.id)
+        assertEquals(listOf("first", "last"), view.rows.map { it.id })
+        assertEquals(listOf("first", "due", "last"), view.canonicalIds)
+        assertEquals(3, (listOfNotNull(view.featured) + view.rows).map { it.id }.distinct().size)
+        val order = TaskifyViews.gravityLayout(rows, owner, Instant.ofEpochSecond(100), false, "", true, true)
+        assertNull(order.featured)
+        assertEquals(view.canonicalIds, order.rows.map { it.id })
+        val snapshot = OrderSnapshot.capture(rows, owner)
+        assertThrows(IllegalArgumentException::class.java) {
+            PendingOrderPlan.move(snapshot, view.rows.map { it.id }, "last", -1, "")
+        }
+        val legal = PendingOrderPlan.move(snapshot, order.canonicalIds, "last", -1, "")
+        assertEquals(listOf("first", "last", "due"), legal.orderedIds)
+        for ((completed, search, confirmed) in listOf(Triple(false, "first", true), Triple(true, "", true), Triple(false, "", false))) {
+            assertNull(TaskifyViews.gravityLayout(rows, owner, Instant.ofEpochSecond(100), completed, search, false, confirmed).featured)
+        }
+        assertEquals(before, rows)
     }
 
     @Test fun approvedFourThemeTokensAndFunctionalContrastAreExact() {
         val expected = mapOf(
-            TaskTheme.DARK to listOf(0xFF0D1024, 0xFF171B35, 0xFF28284F, 0xFFB9B5FF, 0xFFF4F3FF, 0xFFB8BEDD, 0xFF8288AE, 0xFF211B4D),
-            TaskTheme.LIGHT to listOf(0xFFF5F4FC, 0xFFFFFFFF, 0xFFE6E3FB, 0xFF4C48AC, 0xFF1B1B33, 0xFF535575, 0xFF797D9A, 0xFFFFFFFF),
+            TaskTheme.DARK to listOf(0xFF120B24, 0xFF281C40, 0xFF38264F, 0xFFB9B5FF, 0xFFF4F3FF, 0xFFB8BEDD, 0xFF8288AE, 0xFF211B4D),
+            TaskTheme.LIGHT to listOf(0xFFF5F4FC, 0xFFFFFFFF, 0xFFE6E3FB, 0xFF4C48AC, 0xFF1B1B33, 0xFF4B4D6A, 0xFF797D9A, 0xFFFFFFFF),
             TaskTheme.MIDNIGHT to listOf(0xFF080C1B, 0xFF12182B, 0xFF1C2947, 0xFFA5C7FF, 0xFFEFF4FF, 0xFFB7C5E2, 0xFF8292B6, 0xFF12264A),
-            TaskTheme.SEPIA to listOf(0xFFF7F1E5, 0xFFFFFBF1, 0xFFECE1ED, 0xFF68466D, 0xFF332C32, 0xFF665761, 0xFF927A82, 0xFFFFFFFF),
+            TaskTheme.SEPIA to listOf(0xFFF7F1E5, 0xFFFFFBF1, 0xFFECE1ED, 0xFF68466D, 0xFF332C32, 0xFF5D4B56, 0xFF927A82, 0xFFFFFFFF),
         )
         for (theme in TaskTheme.entries) {
             val p = theme.palette

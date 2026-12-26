@@ -265,3 +265,28 @@ with explicit Android permission, editable quiet hours, secret lock-screen
 visibility, a bounded local timing grant and no background Auth or task reads.
 [Local reminder semantics and private template v4](android/README.md#an-05a--optional-local-glad0s-style-check-ins).
 Desktop behavior remains unchanged.
+
+
+### AN-04c — Gravity E visual fidelity, not a recolored generic screen
+
+This cut supersedes AN-04a's preview/three-slot layout. The selected E concept is
+implemented through native static layered violet gradients, an asymmetric wave
+hero, connected timeline capsules, circular completion controls, a split-color
+wordmark and a sculpted full-width dock with one floating add action. Pendientes,
+Completadas and Historial each have a single navigation target. One separate
+personality capsule shows real pending counts or an eligible confirmed receipt.
+
+The hero is the exact next confirmed future task, rendered once with its real
+editor/completion/menu actions. Remaining tasks retain their canonical relative
+order. Explicit **Ordenar** replaces the hero with the complete canonical pending
+list before the existing guarded neighbor operations become available. Display,
+tab, search and theme changes do not write or reorder task records. Saving retains
+the last confirmed projection with controls disabled; stale/error/unknown owner
+never produces a featured task. No synthetic workload or progress is used in runtime.
+
+Actual API36 visual evidence uses six E-equivalent synthetic tasks through the real
+client UI, plus the separate Firebase/WebSDK contract suite. Four appearances,
+320dp/150% text, no duplicate controls, motion scale zero, real current receipt
+haptics and local reminder gates remain required. Review the actual screenshots
+against the chosen E reference before private publication; passing CI alone is not
+visual acceptance. [Native fidelity contract and evidence](android/README.md#an-04c--selected-gravity-e-composition).

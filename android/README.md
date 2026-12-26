@@ -852,3 +852,45 @@ signer. No real configuration or signing material in public CI.
 See [WorkManager minimum delay](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work),
 [testing persistent work](https://developer.android.com/develop/background-work/background-tasks/testing/persistent/integration-testing)
 and [notification permission](https://developer.android.com/develop/ui/views/notifications/notification-permission).
+
+
+### AN-04c — Selected Gravity E composition
+
+The owner's selected concept is a silhouette/layout contract, not just a color
+scheme: deep violet static radial illumination; a layered cubic wave hero; linked
+lavender timeline dots; capsule rows with right circular semantic checkboxes and
+menus; a large split-color Task0s wordmark; one personality strip; and the curved
+four-slot Pendientes / + / Completadas / Historial dock. Native Canvas/Path and
+bounded gradients need no raster backgrounds, blur, dependency, permanent animation
+or network. Four existing theme IDs/preferences remain stable. Foreground contrast
+is tested at actual gradient extrema; palette changes snap visual colors atomically
+while finite same-palette selection and pressure still honor system motion scale.
+
+`TaskifyViews.gravityLayout` is pure and owner-filtered. Only a current confirmed
+pending/unfiltered/non-ordering projection may feature its exact next future task.
+The feature is the sole canonical rendering of that record, not an interactive
+copy. The remaining rows keep their manual relative order. The explicit Ordenar
+presentation shows the full canonical list before reordering; existing full-list
+snapshot/neighbor guards remain authoritative. Filters/history/search never reorder
+subsets. The old read-only focus-jump behavior and duplicate top filters are removed.
+
+The workload capsule uses actual confirmed pending count; a current operation ACK
+replaces it without inventing progress. The existing exact lease/operation/freshness
+and preference fences consume a receipt only when that capsule is eligible to be
+applied. During a verified pending save the old confirmed hero remains disabled;
+no stale/account-loss/error projection is featured.
+
+`PersonalGravityFidelityTest` drives the actual Compose client with six ordinary
+synthetic records equivalent to E, captures four real rendered themes and verifies
+one canonical hero + five timeline records, all six complete in the standard test
+viewport, one add action, explicit full order mode and zero implicit writes. This
+client-repository fixture is not a production Firebase account or Firebase SDK
+capture; the separate emulator/WebSDK suite still checks the same data contracts.
+320dp/150% real UI tests preserve 48dp controls and full literal editor access;
+long text remains accessible by editing, with no decoration clipping semantic
+content. Native screenshots must be visually compared to E before publication.
+
+The public unsigned/unconfigured personal template compiles versionCode 5,
+versionName 0.8-gravity; the separate throwaway-signed synthetic upgrade compiles
+version 6. Stable private signing/configuration remain outside public CI and this
+cut. No desktop runtime files, Firebase rules or provider settings change.

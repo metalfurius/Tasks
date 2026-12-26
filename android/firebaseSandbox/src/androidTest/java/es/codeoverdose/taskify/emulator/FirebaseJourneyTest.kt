@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.view.KeyEvent
 import android.view.Choreographer
 import androidx.compose.ui.test.*
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -149,7 +150,7 @@ class FirebaseJourneyTest {
                 compose.onNodeWithTag("account-menu").performClick()
                 waitFor(hasTestTag("sign-out"))
             }
-            tag in setOf("add-task", "toggle-search", "account-menu", "confirm-delete", "history", "dock-tasks") -> waitFor(hasTestTag(tag))
+            tag in setOf("add-task", "toggle-search", "account-menu", "confirm-delete", "history", "pending", "completed") -> waitFor(hasTestTag(tag))
             tag in setOf("date-next", "cancel-date-picker", "cancel-time-picker", "toggle-time-input", "apply-date", "time-back", "appearance-settings") -> waitFor(hasTestTag(tag))
             tag in setOf("save", "cancel-editor", "editor-retry", "date", "clear-date") -> {
                 waitFor(hasTestTag(tag))
@@ -206,6 +207,16 @@ class FirebaseJourneyTest {
         try { saveEvidence(name, bitmap) } finally { bitmap.recycle() }
     }
 
+    private fun captureCurrentRootEvidence(name: String, requiredTag: String) {
+        compose.waitForIdle()
+        compose.onNodeWithTag(requiredTag).assertIsDisplayed()
+        // A system window buffer may still show the immediately previous saving
+        // surface. This is the actual settled current Compose root; separate
+        // editor/SystemUI captures retain real keyboard/bar evidence.
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        try { saveEvidence(name, bitmap) } finally { bitmap.recycle() }
+    }
+
     private fun luminance(color: Int): Double {
         fun linear(value: Int): Double {
             val s = value / 255.0
@@ -215,22 +226,31 @@ class FirebaseJourneyTest {
     }
 
     private data class BarPixels(val background: Int, val contrasted: Int, val total: Int) {
-        val readable: Boolean get() = background > total / 2 && contrasted >= maxOf(20, total / 500)
+        val readable: Boolean get() = background > total * 3 / 4 && contrasted >= maxOf(20, total / 500)
     }
 
-    private fun checkBarPixels(bitmap: Bitmap, x0: Int, x1: Int, y0: Int, y1: Int, theme: TaskTheme): BarPixels {
-        val expected = luminance(theme.palette.background.toInt())
-        var background = 0
-        var contrasted = 0
-        val width = x1 - x0
-        val height = y1 - y0
+    private fun checkBarPixels(bitmap: Bitmap, x0: Int, x1: Int, y0: Int, y1: Int,
+        theme: TaskTheme, navigation: Boolean = false): BarPixels {
+        val g = theme.gravityPalette()
+        // Actual inset surfaces are gradients now. Count background only inside
+        // the complete palette endpoint interval, then demand icon contrast
+        // against its worst possible endpoint (not a convenient sampled pixel).
+        // This cannot mistake a gradient for an icon and also rejects an old
+        // opposite-theme SystemUI surface, which has no background coverage.
+        val surfaces = if (navigation) listOf(g.dockStart, g.dockEnd)
+            else listOf(theme.palette.background, g.backgroundEnd, g.glow)
+        val values = surfaces.map { luminance(it.toInt()) }
+        val low = checkNotNull(values.minOrNull()); val high = checkNotNull(values.maxOrNull())
+        val worst = if (theme.dark) high else low
+        var background = 0; var contrasted = 0
+        val width = x1 - x0; val height = y1 - y0
         val pixels = IntArray(width * height)
         bitmap.getPixels(pixels, 0, width, x0, y0, width, height)
         for (pixel in pixels) {
             val value = luminance(pixel)
-            if (abs(value - expected) <= 0.05) background++
-            val contrast = (maxOf(value, expected) + 0.05) / (minOf(value, expected) + 0.05)
-            if (contrast >= 3.0 && (if (theme.dark) value > expected else value < expected)) contrasted++
+            if (value >= low - 0.015 && value <= high + 0.015) background++
+            val contrast = (maxOf(value, worst) + 0.05) / (minOf(value, worst) + 0.05)
+            if (contrast >= 3.0 && (if (theme.dark) value > worst else value < worst)) contrasted++
         }
         return BarPixels(background, contrasted, pixels.size)
     }
@@ -253,7 +273,7 @@ class FirebaseJourneyTest {
             try {
                 val status = checkBarPixels(bitmap, 0, bitmap.width, 0, statusHeight, theme)
                 val nav = checkBarPixels(bitmap, bitmap.width / 5, bitmap.width * 4 / 5,
-                    bitmap.height - navHeight, bitmap.height, theme)
+                    bitmap.height - navHeight, bitmap.height, theme, navigation = true)
                 last = "status=" + status + ", navigation=" + nav
                 if (status.readable && nav.readable) {
                     saveEvidence(name, bitmap)
@@ -407,7 +427,7 @@ class FirebaseJourneyTest {
                 compose.onRoot(useUnmergedTree = true).printToLog("TaskifyFeedbackFailure")
                 throw failure
             }
-            captureEvidence("firebase-native-feedback.png")
+            captureCurrentRootEvidence("firebase-native-feedback.png", "personality-feedback")
             compose.onNodeWithTag("personality-feedback").assertIsDisplayed()
             assertEquals(overdue, list().single { it.id == "fixture-2" }.getTimestamp("dueDate"))
             // A confirmed action appears once; recreating the current screen must not replay it.
@@ -584,11 +604,10 @@ class FirebaseJourneyTest {
             compose.waitForIdle()
             compose.onNodeWithTag("app-header").assertIsDisplayed().assertTextEquals("Task0s")
             compose.onNodeWithTag("account").assertIsDisplayed()
-            compose.onNodeWithTag("personality-welcome").assertIsDisplayed()
             compose.onNodeWithTag("personality-workload", useUnmergedTree = true).assertIsDisplayed()
             compose.onNodeWithTag("gravity-focus").assertIsDisplayed()
             compose.onNodeWithTag("gravity-dock").assertIsDisplayed()
-            compose.onNodeWithTag("dock-tasks").assertIsDisplayed().assertIsSelected()
+            compose.onNodeWithTag("pending").assertIsDisplayed().assertIsSelected()
             compose.onNodeWithTag("history").assertIsDisplayed()
             compose.onAllNodesWithTag("add-task").assertCountEquals(1)
             compose.onNodeWithTag("add-task").assertIsDisplayed()
@@ -607,8 +626,8 @@ class FirebaseJourneyTest {
             File(evidence, "firebase-native-home-density.json").writeText("{\"fullyVisibleRows\":" + fullyVisible + "}")
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             captureEvidence("firebase-native-entry.png")
-            // Real confirmed focus opens the canonical pending row, not a second
-            // editor/check action or a changed sort order. Verify exact server documents/history.
+            // The featured card IS the sole canonical task. Entering the explicit
+            // full-list order view changes presentation only, never server data/history.
             val owner = checkNotNull(clients.session.current()).uid
             val beforeFocus = list().associate { it.id to it.data }
             val historyBeforeFocus = runBlocking {
@@ -617,19 +636,10 @@ class FirebaseJourneyTest {
             }
             val focus = checkNotNull(TaskifyViews.gravityFocus(list().map { FirebaseTaskProjection.read(it, owner) }, owner, Instant.now()).next)
             compose.onNodeWithTag("gravity-focus-title", useUnmergedTree = true).assertTextEquals(focus.text).assertIsDisplayed()
-            val beforeJump = compose.onAllNodesWithTag("task-" + focus.id).fetchSemanticsNodes().singleOrNull()
-            val beforeJumpTop = beforeJump?.boundsInRoot?.top
-            val wasFullyVisible = beforeJump?.let { node ->
-                node.boundsInRoot.bottom <= dockTop && node.boundsInRoot.height >= node.size.height - 1f
-            } == true
-            compose.onNodeWithTag("gravity-focus").performClick()
-            compose.waitUntil(20000) {
-                compose.onAllNodesWithTag("task-" + focus.id).fetchSemanticsNodes().singleOrNull()?.let { node ->
-                    val bounds = node.boundsInRoot
-                    bounds.bottom <= dockTop && bounds.height >= node.size.height - 1f &&
-                        (!wasFullyVisible || beforeJumpTop?.let { abs(bounds.top - it) > 1f } == true)
-                } == true
-            }
+            compose.onAllNodesWithTag("task-" + focus.id).assertCountEquals(1)
+            click("order-mode")
+            compose.onNodeWithTag("gravity-focus").assertDoesNotExist()
+            scroll(hasTestTag("task-" + focus.id))
             compose.onNodeWithTag("task-" + focus.id).assertIsDisplayed()
             compose.onNodeWithTag("editor-sheet").assertDoesNotExist()
             assertEquals(beforeFocus, list().associate { it.id to it.data })
@@ -638,7 +648,7 @@ class FirebaseJourneyTest {
                     .documents.associate { it.id to it.data }
             })
             captureEvidence("firebase-native-focus-target.png")
-            click("dock-tasks")
+            click("pending")
             waitVisible("gravity-focus")
             try {
                 runBlocking { clients.db.disableNetwork().confirmed() }
@@ -653,12 +663,12 @@ class FirebaseJourneyTest {
             click("history")
             waitHistoryReady()
             compose.onNodeWithTag("history").assertIsSelected()
-            compose.onNodeWithTag("pending").assertDoesNotExist()
-            compose.onNodeWithTag("completed").assertDoesNotExist()
+            compose.onNodeWithTag("pending").assertIsNotSelected()
+            compose.onNodeWithTag("completed").assertIsNotSelected()
             compose.onAllNodesWithTag("add-task").assertCountEquals(1)
-            click("dock-tasks")
+            click("pending")
             waitVisible("pending")
-            compose.onNodeWithTag("dock-tasks").assertIsSelected()
+            compose.onNodeWithTag("pending").assertIsSelected()
             compose.onNodeWithTag("pending").assertIsSelected()
             click("add-task")
             type("draft", "Editor nativo · borrador sin enviar")
@@ -927,6 +937,7 @@ class FirebaseJourneyTest {
             val original = list().associateBy { it.id }
             val owner = checkNotNull(clients.auth.currentUser?.uid)
             val beforeHistory = clients.db.collection("history").whereEqualTo("userId", owner).get(Source.SERVER).confirmed().size()
+            click("order-mode")
             openTaskMenu("fixture-foreign")
             compose.onNodeWithTag("move-up-fixture-foreign").assertIsNotEnabled()
             closeMenu()
@@ -947,6 +958,7 @@ class FirebaseJourneyTest {
             compose.onNodeWithTag("move-down-reorder-b-done").assertDoesNotExist()
             closeMenu()
             click("pending")
+            click("order-mode")
             openTaskMenu("reorder-b-1")
             compose.onNode(hasTestTag("move-up-reorder-b-1") and hasContentDescription("Subir: Orden sintético uno")).assertIsEnabled()
             click("move-up-reorder-b-1")
