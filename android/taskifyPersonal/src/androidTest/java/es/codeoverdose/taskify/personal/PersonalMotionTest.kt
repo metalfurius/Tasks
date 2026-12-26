@@ -129,9 +129,46 @@ class PersonalMotionTest {
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         File(folder, "gravity-motion-" + name + ".png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
-    private fun backgroundPixel(tag: String): Int {
+    private fun backgroundPixel(tag: String, xFraction: Float = 0.125f, yFraction: Float = 0.5f): Int {
         val image = compose.onNodeWithTag(tag).captureToImage()
-        return image.toPixelMap()[image.width / 8, image.height / 2].toArgb()
+        return image.toPixelMap()[(image.width * xFraction).toInt(), (image.height * yFraction).toInt()].toArgb()
+    }
+
+    private fun uncheckedOutline(surface: Int): Int {
+        val image = compose.onNodeWithContentDescription("Completar: " + title).captureToImage()
+        val pixels = image.toPixelMap()
+        val histogram = mutableMapOf<Int, Int>()
+        for (y in image.height / 6 until image.height * 5 / 6)
+            for (x in image.width / 6 until image.width * 5 / 6) {
+            val pixel = pixels[x, y].toArgb()
+            if (pixel != surface) histogram[pixel] = (histogram[pixel] ?: 0) + 1
+        }
+        val dominant = checkNotNull(histogram.maxByOrNull { it.value })
+        assertTrue("Actual unchecked border contains solid rendered pixels", dominant.value > 20)
+        return dominant.key
+    }
+
+    private fun switchThemeAtFrame(nextTheme: TaskTheme, evidenceName: String) {
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithTag("account-menu").performClick()
+        compose.onNodeWithTag("appearance-settings").performClick()
+        val themeOption = compose.onNodeWithTag("theme-" + nextTheme.id).performScrollTo()
+        compose.mainClock.autoAdvance = false
+        themeOption.performSemanticsAction(SemanticsActions.OnClick)
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeByFrame()
+        compose.mainClock.advanceTimeByFrame()
+        compose.onNodeWithTag("visual-theme-" + nextTheme.id).assertExists()
+        val palette = nextTheme.palette
+        assertEquals("Header text must have new palette background immediately",
+            palette.background.toInt(), backgroundPixel("gravity-header-region", 0.5f, 0.15f))
+        assertEquals("New theme foreground has new dock background immediately",
+            palette.primaryContainer.toInt(), backgroundPixel("dock-tasks"))
+        assertEquals("New theme filter uses new palette immediately",
+            palette.primaryContainer.toInt(), backgroundPixel("pending", 0.875f))
+        assertEquals("Actual unchecked task border already uses contrasting new theme",
+            palette.onSurfaceVariant.toInt(), uncheckedOutline(palette.surface.toInt()))
+        capture(evidenceName)
     }
     private fun plusPixels(): Int {
         val image = compose.onNodeWithTag("add-task").captureToImage()
@@ -195,24 +232,10 @@ class PersonalMotionTest {
             compose.mainClock.advanceTimeBy(240)
             assertEquals(reduced, backgroundPixel("history"))
             scale.scaleFactor = 1f
-            // User switches between light and dark while the normal animation
-            // scale is enabled. The new foreground must never sit on old palette.
-            compose.mainClock.autoAdvance = true
-            val nextTheme = if (TaskThemePreferences.read(context).dark) TaskTheme.LIGHT else TaskTheme.DARK
-            compose.onNodeWithTag("account-menu").performClick()
-            compose.onNodeWithTag("appearance-settings").performClick()
-            val themeOption = compose.onNodeWithTag("theme-" + nextTheme.id).performScrollTo()
-            compose.mainClock.autoAdvance = false
-            themeOption.performSemanticsAction(SemanticsActions.OnClick)
-            compose.mainClock.advanceTimeByFrame()
-            compose.mainClock.advanceTimeByFrame()
-            compose.mainClock.advanceTimeByFrame()
-            compose.onNodeWithTag("visual-theme-" + nextTheme.id).assertExists()
-            assertEquals("New theme foreground has new dock background immediately",
-                nextTheme.palette.primaryContainer.toInt(), backgroundPixel("dock-tasks"))
-            assertEquals("New theme filter uses new palette immediately",
-                nextTheme.palette.primaryContainer.toInt(), backgroundPixel("pending"))
-            capture("theme-snap")
+            // Check rendered first-frame palette contrast in both directions
+            // while duration scale is normal, including M3 header/checkbox.
+            switchThemeAtFrame(if (originalTheme.dark) TaskTheme.LIGHT else TaskTheme.DARK, "theme-snap")
+            switchThemeAtFrame(originalTheme, "theme-snap-reverse")
             val add = compose.onNodeWithTag("add-task")
             val bounds = add.fetchSemanticsNode().boundsInRoot
             val normalInk = plusPixels()
@@ -230,7 +253,7 @@ class PersonalMotionTest {
             compose.onNodeWithTag("editor-sheet").assertDoesNotExist()
             assertEquals(0, rows.writes)
             File(File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }, "gravity-motion-contract.json").writeText(
-                "{\"actualIntermediateColor\":true,\"zeroScaleSnaps\":true,\"themeContrastSnaps\":true,\"immediateSelection\":true,\"pressInnerGlyphOnly\":true,\"beforeArgb\":\""+before.toUInt().toString(16)+"\",\"intermediateArgb\":\""+intermediate.toUInt().toString(16)+"\",\"settledArgb\":\""+settled.toUInt().toString(16)+"\",\"normalInk\":"+normalInk+",\"pressedInk\":"+pressedInk+",\"writes\":0}")
+                "{\"actualIntermediateColor\":true,\"zeroScaleSnaps\":true,\"themeContrastSnaps\":true,\"headerAndCheckboxSnapBothDirections\":true,\"immediateSelection\":true,\"pressInnerGlyphOnly\":true,\"beforeArgb\":\""+before.toUInt().toString(16)+"\",\"intermediateArgb\":\""+intermediate.toUInt().toString(16)+"\",\"settledArgb\":\""+settled.toUInt().toString(16)+"\",\"normalInk\":"+normalInk+",\"pressedInk\":"+pressedInk+",\"writes\":0}")
         } finally {
             compose.mainClock.autoAdvance = true
             compose.runOnIdle { store.clear() }

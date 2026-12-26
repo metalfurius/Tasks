@@ -107,6 +107,12 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(motionTest, /conflatedStaleSilent/);
     assert.match(motionTest, /conflatedOptOutSilent/);
     assert.match(motionTest, /themeContrastSnaps/);
+    assert.match(motionTest, /headerAndCheckboxSnapBothDirections/);
+    assert.match(screen, /Column\(Modifier.background\(MaterialTheme.colorScheme.background\)\)/);
+    assert.match(screen, /topAppBarColors\(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent\)/);
+    assert.match(screen, /key\(theme.id\) \{\s*Checkbox\(/);
+    assert.match(motionTest, /backgroundPixel\("gravity-header-region", 0.5f, 0.15f\)/);
+    assert.match(motionTest, /uncheckedOutline\(palette.surface.toInt\(\)\)/);
     assert.match(screen, /TaskDueControl\(/);
     assert.match(screen, /model.edit\(id, draft, date, originalDate, ZoneId.of\(editorZoneId\)\)/);
     assert.match(screen, /TaskThemePreferences.write\(context, selection\)/);

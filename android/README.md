@@ -733,7 +733,7 @@ Gravity visual delivery is not automatic installation or physical Google consent
 
 The native design keeps one dock and immediate task state. Gravity's additional motion is
 bounded: 170 ms decorative same-palette selected-surface tint for the dock and Pending/Completed
-filters (new palettes snap directly and control outlines remain opaque), 120 ms inner plus/save-label pressure response, a single 180 ms focus-arrow or
+filters (new palettes snap directly, including the M3 header and checkbox, and control outlines remain opaque), 120 ms inner plus/save-label pressure response, a single 180 ms focus-arrow or
 applied receipt accent, and 180 ms canonical row placement with no incoming/outgoing
 content fade. The material editor and IME use their existing native sheet transition.
 No transition retains an outgoing owner, hides an error or waits before changing an
@@ -761,8 +761,8 @@ receipt. A missing device motor or platform feedback failure never changes task 
 
 The actual synthetic personal client exercises the Compose duration scale at controlled
 1x and 0x, records real before/intermediate/settled/zero-scale selection frames and an
-inner glyph press with unchanged interactive bounds, and verifies immediate selection
-and no task mutations. A standard LocalHapticFeedback recorder (not a fake app success
+inner glyph press with unchanged interactive bounds, and verifies immediate selection, full contrast in actual header/filter/dock/checkbox
+frames during both light/dark switch directions and no task mutations. A standard LocalHapticFeedback recorder (not a fake app success
 or physical vibration measurement) requires one normal confirmed current receipt,
 silent opt-out (including same-frame preference change), no recreation replay, contradicting readback,
 stale receipt including same-frame stale→fresh, pause/resume or lost owner,

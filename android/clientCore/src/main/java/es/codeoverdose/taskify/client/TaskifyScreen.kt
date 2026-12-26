@@ -1,6 +1,7 @@
 package es.codeoverdose.taskify.client
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -341,8 +342,11 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         modifier = Modifier.fillMaxSize().testTag("visual-theme-" + theme.id),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-          Column {
+          // M3 TopAppBar otherwise tweens its container when the palette changes,
+          // briefly placing new-theme text on the previous theme's background.
+          Column(Modifier.background(MaterialTheme.colorScheme.background)) {
             TopAppBar(
+                modifier = Modifier.testTag("gravity-header-region"),
                 expandedHeight = maxOf(64.dp, ((if (expandedHeader) 82 else 58) * fontScale).dp),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -367,7 +371,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                       }
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent, scrolledContainerColor = Color.Transparent),
                 actions = {
                     if (state.uid != null) {
                         val searchLabel = stringResource(R.string.search)
@@ -656,8 +660,12 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         ) {
                             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 val label = stringResource(if (task.completed) R.string.reopen_task else R.string.complete_task, task.text)
-                                Checkbox(task.completed, { dismissIme(); retireShownFeedback(); performTaskAction { model.setCompleted(task.id, it) } }, enabled = enabled,
-                                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = label })
+                                // Reset only M3's visual color animation on a palette
+                                // switch, not the task, checked state, row/menu or action.
+                                key(theme.id) {
+                                    Checkbox(task.completed, { dismissIme(); retireShownFeedback(); performTaskAction { model.setCompleted(task.id, it) } }, enabled = enabled,
+                                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = label })
+                                }
                                 val editAction = stringResource(R.string.edit)
                                 Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, onClickLabel = editAction, onClick = { openEditor(task) })
                                     .padding(vertical = 4.dp, horizontal = 2.dp)) {
