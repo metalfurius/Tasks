@@ -9,6 +9,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -39,27 +40,37 @@ class TaskifyJourneyTest {
         }
         return hidden
     }
-    private fun hideImeIfVisible(scenario: ActivityScenario<MainActivity>) {
-        // Clear actual window/Compose text focus, rather than relying on a Back
-        // press sampled during an IME transition. Only the test owns this focus.
-        scrollTo(hasTestTag("draft"))
+    private fun hideImeForCheckbox(scenario: ActivityScenario<MainActivity>, label: String) {
+        // Android decor focus is not the Compose focus owner: the actual draft
+        // can keep requesting IME after decor.requestFocus(). Transfer focus to
+        // the real non-text checkbox, without invoking its click/toggle action.
+        scrollTo(hasContentDescription(label))
+        compose.onNodeWithContentDescription(label).assertIsDisplayed().assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.RequestFocus) { request -> assertTrue(request()) }
         scenario.onActivity { activity ->
-            val decor = activity.window.decorView
-            activity.currentFocus?.clearFocus()
-            decor.isFocusableInTouchMode = true
-            decor.requestFocus()
-            WindowCompat.getInsetsController(activity.window, decor).hide(WindowInsetsCompat.Type.ime())
+            WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                .hide(WindowInsetsCompat.Type.ime())
         }
-        compose.waitUntil(10000) {
-            imeHidden(scenario) && compose.onAllNodes(hasTestTag("draft") and isFocused()).fetchSemanticsNodes().isEmpty()
+        try {
+            compose.waitUntil(10000) { imeHidden(scenario) }
+        } catch (failure: Throwable) {
+            compose.onRoot(useUnmergedTree = true).printToLog("NativeDemoImeFocusFailure")
+            scenario.onActivity { activity ->
+                val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                android.util.Log.e("NativeDemoImeFocusFailure", "imeVisible=" +
+                    insets?.isVisible(WindowInsetsCompat.Type.ime()) + " imeBottom=" +
+                    insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom)
+            }
+            throw failure
         }
     }
 
     private fun tapPersistedCheckbox(scenario: ActivityScenario<MainActivity>, label: String) {
-        hideImeIfVisible(scenario)
+        val beforeFocus = DemoRepository(AtomicTaskStore(context.filesDir)).list().single()
+        hideImeForCheckbox(scenario, label)
         val matcher = hasContentDescription(label)
         fun geometry(): Pair<Rect, Rect>? {
-            if (!imeHidden(scenario) || compose.onAllNodes(hasTestTag("draft") and isFocused()).fetchSemanticsNodes().isNotEmpty()) return null
+            if (!imeHidden(scenario)) return null
             val viewport = compose.onNodeWithTag("task-list").fetchSemanticsNode().boundsInRoot
             val node = compose.onNodeWithContentDescription(label).assertIsDisplayed().assertIsEnabled().fetchSemanticsNode()
             val bounds = node.boundsInRoot
@@ -83,6 +94,7 @@ class TaskifyJourneyTest {
         compose.waitForIdle()
         assertNotNull(settled)
         assertEquals(settled, geometry())
+        assertEquals(beforeFocus, DemoRepository(AtomicTaskStore(context.filesDir)).list().single())
         compose.onNodeWithContentDescription(label).performTouchInput { click(center) }
     }
 

@@ -1047,11 +1047,16 @@ can change independently and require explicit refresh. No atomic current whole-w
 
 History search shows only the actual loaded segment; no-match is not global and More remains
 reachable. Pure traversal/race/cutoff/owner tests, actual 320dp/150% segment controls and synthetic
-SDK D >500 boundary/cursor/listener tests compare each SDK's own raw and paged order and
-complete equal ID sets, with exact timestamp nanos and a non-ASCII imported document-key tie
-across the actual 50/250-row cursor. The known adjacent Unicode tie ordering differs between
-Android and pinned Web SDK; ASCII tie ordering agrees. No local sorting, no deployed Web
-change, and the unlimited comparison query is only a synthetic emulator test oracle. A/B/C
+SDK D >500 boundary/cursor/listener tests require Android 571 unique records in exact raw
+SDK order at both 50- and 250-row cursors. The pinned Web SDK 9.23 raw query must contain the
+same 571 IDs and every exact timestamp, with only one adjacent Unicode imported-key tie
+ordered differently. Actual 50- and 250-row Web cursor traversals each omit exactly its
+supplementary-character ID (570 unique records), no other omission/duplicate/unexpected record,
+and preserve all 569 canonical ASCII keys in exact native order. The separate known-negative
+receipt explicitly characterizes this existing pinned Web limitation; it is not Web Unicode
+paging acceptance. Neither Android product nor Web sources perform a local re-sort. Desktop
+cutoff/cursor integrity is separate TF-04d backlog; no deployed Web change. The unlimited raw
+comparison query is only a synthetic emulator test oracle. A/B/C
 legacy SDK contracts, 200 task capacity/create admission/WriteFence and prior UI evidence remain.
 No writes, retention changes, production data, paid services, new privileges or Web changes.
 Candidate10 (0.9.4-history), actual synthetic upgrade11; independent exact proof and private signing

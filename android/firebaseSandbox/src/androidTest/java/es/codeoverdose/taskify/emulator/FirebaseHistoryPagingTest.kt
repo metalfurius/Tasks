@@ -40,18 +40,27 @@ class FirebaseHistoryPagingTest {
                 assertFalse(it.metadata.hasPendingWrites())
             }.documents
 
-    private suspend fun traverse(repo: ClientTaskRepository, ticket: SessionTicket, limit: Int = HISTORY_SEGMENT_MAX): List<String> {
+    private suspend fun traverse(repo: ClientTaskRepository, ticket: SessionTicket, expectedCount: Int, limit: Int = HISTORY_SEGMENT_MAX): List<String> {
         val rows = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        val maximumReads = maxOf(1, (expectedCount + limit - 1) / limit)
+        var reads = 0
         var after: HistoryCursor? = null
         do {
+            assertTrue("Synthetic history cursor repeated beyond $maximumReads expected pages", ++reads <= maximumReads)
             val segment = repo.readHistorySegment(ticket, window, after, limit)
             assertTrue(segment.rows.size <= limit)
             assertTrue(segment.rows.all { it.userId == ticket.uid })
             assertEquals(segment.hasMore, segment.next != null)
             if (segment.hasMore) assertEquals(limit, segment.rows.size)
-            rows += segment.rows.map { it.id }
+            for (row in segment.rows) {
+                assertTrue("Duplicate synthetic history key at page $reads: ${row.id}", seen.add(row.id))
+                rows += row.id
+            }
+            assertTrue("Synthetic history exceeded $expectedCount confirmed rows", rows.size <= expectedCount)
             after = segment.next
         } while (after != null)
+        assertEquals(expectedCount, rows.size)
         assertEquals(rows.size, rows.toSet().size)
         return rows
     }
@@ -106,6 +115,7 @@ class FirebaseHistoryPagingTest {
         val subscriptions = mutableListOf<ClientSubscription>()
         val boundaries = listOf(0, 1, 49, 50, 51, 100, 101, 500, 501, 563)
         lateinit var finalIds: List<String>
+        lateinit var finalRawRecords: JSONArray
         try {
             assertTrue(raw(db, uid).isEmpty())
             val old = db.collection("history").document("paging-d-before-cutoff")
@@ -124,7 +134,7 @@ class FirebaseHistoryPagingTest {
                 assertEquals(expected.take(50).map { it.id }, first.rows.map { it.id })
                 assertEquals(size > 50, first.hasMore)
                 assertEquals(size > 50, first.next != null)
-                assertEquals(expected.map { it.id }, traverse(repo, ticket))
+                assertEquals(expected.map { it.id }, traverse(repo, ticket, size))
             }
             val expected = raw(db, uid)
             val rawIds = expected.map { it.id }
@@ -230,14 +240,18 @@ class FirebaseHistoryPagingTest {
                 set(db.collection("history").document(lowNanos), fields(uid, 570, lowTime))
                 set(db.collection("history").document(highNanos), fields(uid, 571, highTime))
             }.commit().confirmed()
-            finalIds = traverse(repo, ticket)
+            finalIds = traverse(repo, ticket, 571)
             val finalRaw = raw(db, uid)
+            finalRawRecords = JSONArray(finalRaw.map { doc ->
+                val stamp = checkNotNull(doc.getTimestamp("timestamp"))
+                JSONObject().put("id", doc.id).put("seconds", stamp.seconds).put("nanoseconds", stamp.nanoseconds)
+            })
             assertEquals(571, finalIds.size)
             assertEquals(finalRaw.map { it.id }, finalIds)
             // The two Unicode keys must actually straddle cursor boundaries of both 50 and 250 rows,
             // not just appear in the same unlimited raw result.
             assertEquals(setOf(249, 250), setOf(finalIds.indexOf(bmp), finalIds.indexOf(supplementary)))
-            assertEquals(finalIds, traverse(repo, ticket, HISTORY_PAGE_SIZE))
+            assertEquals(finalIds, traverse(repo, ticket, 571, HISTORY_PAGE_SIZE))
             val finalById = finalRaw.associateBy { it.id }
             assertEquals(tieTime, finalById.getValue(bmp).getTimestamp("timestamp"))
             assertEquals(tieTime, finalById.getValue(supplementary).getTimestamp("timestamp"))
@@ -283,7 +297,7 @@ class FirebaseHistoryPagingTest {
             .put("wrongCursorRejected", true).put("headMiddleTailLive", true)
             .put("cachePendingNotConfirmed", true).put("offlineServerReadRejected", true)
             .put("foreignReadDenied", true).put("readQueriesNoWrites", true)
-            .put("finalIds", JSONArray(finalIds))
+            .put("finalIds", JSONArray(finalIds)).put("finalRawRecords", finalRawRecords)
             .put("beforeCutoffRetained", true).put("productionData", false)
         File(File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() },
             "firebase-history-paging-contract.json").writeText(evidence.toString())

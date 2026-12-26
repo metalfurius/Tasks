@@ -84,6 +84,7 @@ This is the single ordered roadmap and delivery queue, not a list of already-shi
 | AN-03 | Signing/upgrades and recovery | Stable private signing/upgrades delivered; same-process read continuity next; durable offline/cold recovery still separate design gate |
 | TF-04a / TF-04b | Native calendar and Kanban, compatible desktop task operations | Planned after native core and data/identity validation |
 | TF-04c | Actual EN/ES/FR localization across supported core clients | Planned |
+| TF-04d | Desktop History cutoff and imported Unicode document-key cursor integrity | Planned separate desktop compatibility slice; native paging is independent |
 | TF-03 | Per-account durable data, conflicts/replay/deletion and honest pending state | Native-first; separate retention/backend gates where applicable |
 | TF-05a / TF-05b | Collaboration and Android reminders/widgets | Design gates for access/backend/notification permissions |
 | TF-01b | Further mobile-web/PWA/offline-shell expansion | Frozen; preserve existing web identity and regression |
@@ -108,6 +109,14 @@ This is the first mobile installation UX slice, not a complete PWA or APK releas
 - **TF-04a Calendar:** define the due-date/time zone contract explicitly before showing dates. Add a real calendar view of the signed-in user's tasks, with actionable dates/day view, clear empty and unavailable states, and consistent links to add/edit/complete/reopen using the existing task services. Preserve dates and identity across navigation; test date boundaries, no-date tasks, filtering, touch/keyboard and desktop. Do not duplicate or expose records from another account.
 - **TF-04b Kanban:** implement real task columns and observable transitions (start with the existing pending/completed state; additional status/schema changes require a decision). Preserve task identity, order, existing history/update rules and failed-save rollback. Provide touch and keyboard-equivalent movement, avoid hidden destructive operations, and test coexistence with Home/Calendar, account change, and concurrent/realtime state.
 - **TF-04c Localization:** translate actual UI labels, validation, empty/progress/error states and in-page reminders in EN/ES/FR using a consistent locale preference. Preserve user-authored task/history text verbatim; do not interpret it as HTML or translate private text via an external service. Verify locale switching/reload, fallback behavior, date formatting, accessibility and destructive-confirmation semantics in all supported languages.
+
+- **TF-04d Desktop History integrity:** reconcile the existing desktop history pagination
+  cutoff with the same frozen civil-window semantics and investigate the pinned Web SDK 9.23
+  document-key comparator/cursor discrepancy at imported non-ASCII equal-timestamp boundaries.
+  It must traverse exact records without missing/duplicate entries, with a separately reviewed
+  desktop regression contract, including representative canonical auto-generated ASCII IDs and
+  synthetic imported Unicode ties. No desktop source, SDK upgrade, schema, index or rules change
+  is part of the native History delivery.
 
 ### TF-03 — durable, account-safe offline task experience
 
@@ -451,13 +460,17 @@ page reads cannot provide a globally atomic current history. The terminal marker
 of that confirmed reading, not a total count. A first unavailable read, locally unmatched
 search, historical empty and verified initial empty are distinct. Actual synthetic D SDK
 coverage demonstrates stable ordered traversal beyond 500, exact ties/cutoff, live head/middle/
-tail changes and offline/cache/owner cursor fences. Pinned Web SDK and Android SDK compare
-each against its own raw synthetic query, including the same Unicode-key tie astride a real
-50/250-row cursor boundary, complete equal ID sets, exact nanoseconds and matching ASCII-key order.
-A known adjacent non-ASCII imported-document-key tie can have different SDK-specific order;
-the product intentionally preserves server SDK order rather than re-sorting keys locally.
-Existing PC web has its own historic pagination cutoff inconsistency; deployed Web bytes are
-untouched. The unlimited comparison query is only a synthetic emulator test oracle. Task capacity and all
+tail changes and offline/cache/owner cursor fences. Android must traverse all 571 synthetic
+records once, in its own exact raw SDK order, with both 50- and 250-row cursors. Both *raw*
+SDK queries contain the same 571 IDs and exact timestamps, differing only in the adjacent
+non-ASCII equal-timestamp imported-key pair across both cursor boundaries. The unchanged pinned
+Web SDK 9.23 demonstrably omits the supplementary-character key when paging at either size:
+570 unique records, no other omissions, duplicate or unexpected records, and all 569 ASCII
+records in exact Android order. The separate known-negative oracle must reproduce precisely this
+limitation, not assert complete Web Unicode paging. Android preserves the raw server SDK order
+and must not omit any record. Desktop cutoff consistency and Unicode cursor integrity are
+separate TF-04d backlog items; deployed Web bytes are untouched, not claimed fixed.
+The unlimited raw comparison query is only a synthetic emulator test oracle. Task capacity and all
 previous task recovery/security tests remain. The legacy direct 500-bound SDK probe is retained
 for regression evidence, not called by the personal product's new History path.
 
