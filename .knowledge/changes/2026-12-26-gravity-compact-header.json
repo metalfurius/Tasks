@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-gravity-compact-header",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Reclaim task space with the owner-requested compact native header, preserving accessible actions and approved calm Gravity composition.",
+  "documents": ["README.md"],
+  "evidence": [
+    "android/README.md",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyScreen.kt",
+    "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalGravityFidelityTest.kt",
+    "android/scripts/check-personal-template.sh"
+  ]
+}

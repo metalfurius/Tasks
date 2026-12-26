@@ -7,6 +7,8 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.runtime.SideEffect
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
@@ -76,9 +78,28 @@ class PersonalGravityFidelityTest {
         lateinit var vm: TaskifyViewModel
         compose.runOnIdle { vm = model(store, rows) }
         try {
-            compose.setContent { TaskifyApp(vm) }
+            var density = 1f
+            compose.setContent {
+                val scale = LocalDensity.current.density
+                SideEffect { density = scale }
+                TaskifyApp(vm)
+            }
             ready()
             compose.onNodeWithTag("app-header").assertTextEquals("Task0s")
+            compose.onNodeWithTag("account").assertTextEquals("PRUEBA PERSONAL · SIN CUENTA REAL").assertIsDisplayed()
+            val header = compose.onNodeWithTag("gravity-header-region").fetchSemanticsNode().boundsInRoot
+            val hero = compose.onNodeWithTag("gravity-focus").fetchSemanticsNode().boundsInRoot
+            val upperDp = (hero.top - header.top) / density
+            // Previous exact normal layout had 64dp toolbar + 48dp order/count
+            // + 4dp list inset + 5dp gap, in addition to the status inset.
+            // Judge compares the same six-task actual screenshots; this bound
+            // prevents the former oversized header and needless utility space.
+            assertTrue("Compact upper area before hero is at most 120dp: " + upperDp, upperDp <= 120f)
+            for (tag in listOf("toggle-search", "account-menu", "order-mode")) {
+                val action = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                assertTrue(tag + " full 48dp target", action.width >= 48 * density - 1 && action.height >= 48 * density - 1)
+                assertTrue(tag + " is inside compact header", action.top >= header.top - 1 && action.bottom <= header.bottom + 1)
+            }
             compose.onNodeWithTag("gravity-focus").assertIsDisplayed()
             compose.onNodeWithTag("gravity-focus-title", useUnmergedTree = true).assertTextEquals("Comprar café")
             compose.onAllNodesWithTag("task-gravity-e-3").assertCountEquals(1)
@@ -119,7 +140,7 @@ class PersonalGravityFidelityTest {
             val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
             File(evidence, "gravity-e-fidelity-contract.json").writeText(
                 "{\"syntheticEquivalentSixTasks\":true,\"singleCanonicalFeatured\":true,\"timelineRows\":5,\"visibleTasks\":" + visible +
-                    ",\"fourThemes\":true,\"canonicalOrderMode\":true,\"searchNoDuplicate\":true,\"writes\":0,\"physicalDevice\":false}")
+                    ",\"upperAreaDp\":" + upperDp + ",\"headerActions48dp\":true,\"fourThemes\":true,\"canonicalOrderMode\":true,\"searchNoDuplicate\":true,\"writes\":0,\"physicalDevice\":false}")
         } finally { compose.runOnIdle { store.clear() }; TaskThemePreferences.write(context, original) }
     }
     @Test fun sculptedHeroAndAllTaskActionsRemainReachableAt320DpAnd150Percent() {
@@ -149,7 +170,8 @@ class PersonalGravityFidelityTest {
                 val bounds = interaction.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertTrue(bounds.width >= 48 * density - 1 && bounds.height >= 48 * density - 1)
             }
-            for (tag in listOf("pending", "completed", "history", "add-task", "account-menu", "toggle-search")) target(compose.onNodeWithTag(tag))
+            compose.onNodeWithTag("account").assertTextEquals("PRUEBA PERSONAL · SIN CUENTA REAL").assertIsDisplayed()
+            for (tag in listOf("pending", "completed", "history", "add-task", "account-menu", "toggle-search", "order-mode")) target(compose.onNodeWithTag(tag))
             compose.onNodeWithTag("pending").assertContentDescriptionEquals("Pendientes")
             compose.onNodeWithTag("completed").assertContentDescriptionEquals("Completadas")
             compose.onNodeWithTag("history").assertContentDescriptionEquals("Historial")
