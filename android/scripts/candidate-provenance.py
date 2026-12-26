@@ -16,7 +16,7 @@ badging = subprocess.check_output([str(sdk / "aapt"), "dump", "badging", str(apk
 permissions = subprocess.check_output([str(sdk / "aapt"), "dump", "permissions", str(apk)], text=True)
 manifest = subprocess.check_output([str(sdk / "aapt"), "dump", "xmltree", str(apk), "AndroidManifest.xml"], text=True)
 resources = subprocess.check_output([str(sdk / "aapt"), "dump", "resources", str(apk)], text=True)
-if ("name='es.codeoverdose.taskify'" not in badging or "application-label:'Taskify · Candidato'" not in badging
+if ("name='es.codeoverdose.taskify'" not in badging or "application-label:'Task0s · Candidato'" not in badging
         or "versionName='0.3-candidate-unconfigured'" not in badging):
     raise SystemExit("Unexpected candidate APK identity")
 for permission in ["INTERNET", "GET_ACCOUNTS", "ACCESS_NETWORK_STATE", "POST_NOTIFICATIONS", "REQUEST_INSTALL_PACKAGES", "READ_EXTERNAL_STORAGE", "WRITE_EXTERNAL_STORAGE", "READ_CONTACTS", "ACCESS_FINE_LOCATION", "CAMERA", "RECORD_AUDIO"]:

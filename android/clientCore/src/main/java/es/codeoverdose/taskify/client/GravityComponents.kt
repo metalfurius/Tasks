@@ -30,6 +30,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
+// Worst-case overlap of all translucent ornaments keeps functional text contrast
+// above 4.5:1 even in a narrow viewport. Shared with the exact palette test.
+internal val gravityOrbitAlphas = listOf(0.015f, 0.02f, 0.02f)
+
 /** Static, vector-only Gravity mark. No animation, raster effects or repeated redraw loop. */
 @Composable
 internal fun GravityMark(modifier: Modifier = Modifier, color: Color = MaterialTheme.colorScheme.primary) {
@@ -65,10 +69,10 @@ internal fun GravityFocusCard(focus: GravityFocus, dueSummary: String?, pendingC
                 val h = size.height
                 val diameter = h * 1.8f
                 val origin = Offset(w - diameter * 0.69f, -h * 0.35f)
-                drawCircle(orbit.copy(alpha = 0.035f), diameter * 0.5f, origin + Offset(diameter * 0.5f, diameter * 0.5f))
-                drawArc(orbit.copy(alpha = 0.10f), 36f, 248f, false,
+                drawCircle(orbit.copy(alpha = gravityOrbitAlphas[0]), diameter * 0.5f, origin + Offset(diameter * 0.5f, diameter * 0.5f))
+                drawArc(orbit.copy(alpha = gravityOrbitAlphas[1]), 36f, 248f, false,
                     topLeft = origin, size = Size(diameter, diameter), style = Stroke(1.5.dp.toPx()))
-                drawArc(orbit.copy(alpha = 0.08f), 205f, 218f, false,
+                drawArc(orbit.copy(alpha = gravityOrbitAlphas[2]), 205f, 218f, false,
                     topLeft = origin + Offset(diameter * 0.19f, diameter * 0.17f),
                     size = Size(diameter * 0.73f, diameter * 0.68f), style = Stroke(1.dp.toPx()))
             }

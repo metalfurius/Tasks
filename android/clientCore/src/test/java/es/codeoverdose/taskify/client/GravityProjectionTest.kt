@@ -58,6 +58,28 @@ class GravityProjectionTest {
         return (maxOf(one, two) + 0.05) / (minOf(one, two) + 0.05)
     }
 
+    // Blend opaque source-over in sRGB, rounding each layer to actual 8-bit pixels.
+    private fun composite(background: Long, foreground: Long, alpha: Float): Long {
+        var result = 0xFF000000L
+        for (shift in listOf(16, 8, 0)) {
+            val under = (background shr shift and 255).toDouble()
+            val over = (foreground shr shift and 255).toDouble()
+            val channel = kotlin.math.round(under * (1.0 - alpha) + over * alpha).toLong()
+            result = result or (channel shl shift)
+        }
+        return result
+    }
+
+    @Test fun orbitMaximumOverlapPreservesFunctionalContrastOnEveryTheme() {
+        for (theme in TaskTheme.entries) {
+            val p = theme.palette
+            val worst = gravityOrbitAlphas.fold(p.primaryContainer) { bg, alpha -> composite(bg, p.primary, alpha) }
+            for (foreground in listOf(p.onPrimaryContainer, p.onSurfaceVariant, p.primary, p.due)) {
+                assertTrue(theme.id + ": ornament overlap contrast", contrast(foreground, worst) >= 4.5)
+            }
+        }
+    }
+
     @Test fun approvedFourThemeTokensAndFunctionalContrastAreExact() {
         val expected = mapOf(
             TaskTheme.DARK to listOf(0xFF0D1024, 0xFF171B35, 0xFF28284F, 0xFFB9B5FF, 0xFFF4F3FF, 0xFFB8BEDD, 0xFF8288AE, 0xFF211B4D),
@@ -75,6 +97,7 @@ class GravityProjectionTest {
                 assertTrue(theme.id + ": interactive outline contrast", contrast(p.outline, background) >= 3.0)
             }
             assertTrue(theme.id + ": accent button contrast", contrast(p.onPrimary, p.primary) >= 7.0)
+            assertTrue(theme.id + ": inverse action contrast", contrast(p.primaryContainer, p.onSurface) >= 4.5)
         }
     }
 }

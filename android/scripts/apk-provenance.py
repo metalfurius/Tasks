@@ -21,7 +21,7 @@ for permission in ["android.permission.INTERNET", "android.permission.REQUEST_IN
         raise SystemExit("Unexpected native sandbox permission: " + permission)
 if "name='es.codeoverdose.taskify.demo'" not in badging:
     raise SystemExit("Wrong sandbox package")
-if "application-label:'Taskify · Prueba'" not in badging:
+if "application-label:'Task0s · Prueba'" not in badging:
     raise SystemExit("Missing explicit demo label")
 certificates = subprocess.check_output([str(apksigner), "verify", "--print-certs", str(apk)], text=True)
 digest = hashlib.sha256(apk.read_bytes()).hexdigest()

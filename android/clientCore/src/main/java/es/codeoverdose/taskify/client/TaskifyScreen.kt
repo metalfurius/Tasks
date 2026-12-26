@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -260,13 +261,16 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
 
     if (themeDialog && state.uid != null) TaskThemeDialog(theme, onSelect = { choice -> onTheme(choice); themeDialog = false }, onClose = { themeDialog = false })
 
+    // Keep the profile disclosure readable when the header is narrow or text is enlarged.
+    val fontScale = LocalDensity.current.fontScale
+    val expandedHeader = fontScale >= 1.3f || LocalConfiguration.current.screenWidthDp < 360
     Scaffold(
         modifier = Modifier.fillMaxSize().testTag("visual-theme-" + theme.id),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
           Column {
             TopAppBar(
-                expandedHeight = maxOf(64.dp, (58 * LocalDensity.current.fontScale).dp),
+                expandedHeight = maxOf(64.dp, ((if (expandedHeader) 82 else 58) * fontScale).dp),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                       GravityMark()
@@ -285,7 +289,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             },
                             modifier = Modifier.testTag(if (state.uid != null) "account" else "profile-badge"),
                             color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            maxLines = if (expandedHeader) 3 else 1, overflow = TextOverflow.Ellipsis,
                         )
                       }
                     }

@@ -12,6 +12,7 @@ cp "${apks[0]}" "$target"
 python3 android/scripts/personal-template.py verify-template --apk "$target" > "$directory/zip-boundary.json"
 "$tools/aapt2" dump badging "$target" > "$directory/badging.txt"
 grep -Eq "^package: name='es.codeoverdose.taskify' versionCode='2' versionName='0.5-gravity'" "$directory/badging.txt"
+grep -Fxq "application-label:'Task0s'" "$directory/badging.txt"
 grep -Fq "uses-permission: name='android.permission.INTERNET'" "$directory/badging.txt"
 if grep -q '^application-debuggable' "$directory/badging.txt"; then echo 'Unexpected debuggable template'; exit 1; fi
 "$tools/aapt2" dump xmltree --file AndroidManifest.xml "$target" > "$directory/manifest.txt"

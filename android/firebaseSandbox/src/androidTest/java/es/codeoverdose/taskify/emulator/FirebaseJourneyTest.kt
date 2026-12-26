@@ -608,33 +608,43 @@ class FirebaseJourneyTest {
             // editor/check action or a changed sort order. Verify exact server documents/history.
             val owner = checkNotNull(clients.session.current()).uid
             val beforeFocus = list().associate { it.id to it.data }
-            val historyBeforeFocus = clients.db.collection("history").whereEqualTo("userId", owner).get(Source.SERVER).confirmed()
-                .documents.associate { it.id to it.data }
+            val historyBeforeFocus = runBlocking {
+                clients.db.collection("history").whereEqualTo("userId", owner).get(Source.SERVER).confirmed()
+                    .documents.associate { it.id to it.data }
+            }
             val focus = checkNotNull(TaskifyViews.gravityFocus(list().map { FirebaseTaskProjection.read(it, owner) }, owner, Instant.now()).next)
             compose.onNodeWithTag("gravity-focus-title", useUnmergedTree = true).assertTextEquals(focus.text).assertIsDisplayed()
+            val beforeJump = compose.onAllNodesWithTag("task-" + focus.id).fetchSemanticsNodes().singleOrNull()
+            val beforeJumpTop = beforeJump?.boundsInRoot?.top
+            val wasFullyVisible = beforeJump?.let { node ->
+                node.boundsInRoot.bottom <= dockTop && node.boundsInRoot.height >= node.size.height - 1f
+            } == true
             compose.onNodeWithTag("gravity-focus").performClick()
             compose.waitUntil(20000) {
                 compose.onAllNodesWithTag("task-" + focus.id).fetchSemanticsNodes().singleOrNull()?.let { node ->
                     val bounds = node.boundsInRoot
-                    bounds.bottom <= dockTop && bounds.height >= node.size.height - 1f
+                    bounds.bottom <= dockTop && bounds.height >= node.size.height - 1f &&
+                        (!wasFullyVisible || beforeJumpTop?.let { abs(bounds.top - it) > 1f } == true)
                 } == true
             }
             compose.onNodeWithTag("task-" + focus.id).assertIsDisplayed()
             compose.onNodeWithTag("editor-sheet").assertDoesNotExist()
             assertEquals(beforeFocus, list().associate { it.id to it.data })
-            assertEquals(historyBeforeFocus, clients.db.collection("history").whereEqualTo("userId", owner).get(Source.SERVER).confirmed()
-                .documents.associate { it.id to it.data })
+            assertEquals(historyBeforeFocus, runBlocking {
+                clients.db.collection("history").whereEqualTo("userId", owner).get(Source.SERVER).confirmed()
+                    .documents.associate { it.id to it.data }
+            })
             captureEvidence("firebase-native-focus-target.png")
             click("dock-tasks")
             waitVisible("gravity-focus")
             try {
-                clients.db.disableNetwork().confirmed()
+                runBlocking { clients.db.disableNetwork().confirmed() }
                 waitVisible("tasks-stale")
                 compose.onNodeWithTag("firebase-list").performScrollToIndex(0)
                 compose.waitForIdle()
                 compose.onNodeWithTag("gravity-focus").assertDoesNotExist()
                 compose.onNodeWithTag("add-task").assertIsNotEnabled()
-            } finally { clients.db.enableNetwork().confirmed() }
+            } finally { runBlocking { clients.db.enableNetwork().confirmed() } }
             ready()
             waitVisible("gravity-focus")
             click("history")

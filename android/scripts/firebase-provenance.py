@@ -14,7 +14,7 @@ output.mkdir(parents=True, exist_ok=True)
 sdk = pathlib.Path(os.environ["ANDROID_HOME"]) / "build-tools/37.0.0"
 badging = subprocess.check_output([str(sdk / "aapt"), "dump", "badging", str(apk)], text=True)
 permissions = subprocess.check_output([str(sdk / "aapt"), "dump", "permissions", str(apk)], text=True)
-if "name='es.codeoverdose.taskify.emulator'" not in badging or "application-label:'Taskify · Emulador'" not in badging:
+if "name='es.codeoverdose.taskify.emulator'" not in badging or "application-label:'Task0s · Emulador'" not in badging:
     raise SystemExit("Unexpected emulator-only APK identity")
 if "android.permission.INTERNET" not in permissions:
     raise SystemExit("Missing local-emulator transport permission")

@@ -130,6 +130,10 @@ class PersonalSavedStateTest {
                 assertTrue(tag + " visible touch height", bounds.height >= density * 48 - 1)
             }
             for (tag in listOf("toggle-search", "account-menu", "dock-tasks", "add-task", "history")) touchTarget(tag)
+            for (tag in listOf("pending", "completed")) {
+                compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag(tag))
+                touchTarget(tag)
+            }
             compose.onAllNodesWithTag("add-task").assertCountEquals(1)
             compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("task-restoration-row"))
             touchTarget("task-menu-restoration-row")

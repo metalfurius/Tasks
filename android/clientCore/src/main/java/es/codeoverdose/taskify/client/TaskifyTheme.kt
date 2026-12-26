@@ -120,7 +120,7 @@ enum class TaskTheme(val id: String, val label: Int, val dark: Boolean, val pale
             surface = Color(p.surface), onSurface = Color(p.onSurface),
             surfaceVariant = Color(p.surfaceVariant), onSurfaceVariant = Color(p.onSurfaceVariant),
             surfaceTint = Color(p.primary), outline = Color(p.outline), outlineVariant = Color(p.outline).copy(alpha = 0.55f),
-            inverseSurface = Color(p.onSurface), inverseOnSurface = Color(p.background), inversePrimary = Color(p.primary),
+            inverseSurface = Color(p.onSurface), inverseOnSurface = Color(p.background), inversePrimary = Color(p.primaryContainer),
             error = Color(p.error), onError = if (dark) Color(0xFF3D121B) else Color.White,
             errorContainer = Color(p.surfaceVariant), onErrorContainer = Color(p.error),
             surfaceContainer = Color(p.surface), surfaceContainerHigh = Color(p.surfaceVariant),
