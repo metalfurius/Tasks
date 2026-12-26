@@ -19,8 +19,6 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    // One source directory shared by both native clients, using the supported AGP 9.5 DSL.
-    sourceSets.getByName("main").kotlin.directories.add("../shared/src/main/kotlin")
     testOptions { animationsDisabled = true }
     lint { abortOnError = true; warningsAsErrors = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
@@ -39,9 +37,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
-    implementation(platform("com.google.firebase:firebase-bom:35.3.0"))
-    implementation("com.google.firebase:firebase-auth")
-    implementation("com.google.firebase:firebase-firestore")
+    implementation(project(":firebaseClient"))
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20261213")
     androidTestImplementation("androidx.test:runner:1.7.0")

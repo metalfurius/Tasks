@@ -1,5 +1,8 @@
 package es.codeoverdose.taskify.emulator
 
+import es.codeoverdose.taskify.client.*
+import es.codeoverdose.taskify.firebase.*
+
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.ui.test.*
@@ -62,6 +65,7 @@ class FirebaseJourneyTest {
         }
         hidden
     }
+    private fun EmulatorBackend.signOutAccepted() { session.current()?.let(session::signOut) }
     private fun list() = runBlocking {
         val clients = EmulatorBackend.get(context)
         val uid = checkNotNull(clients.auth.currentUser?.uid)
@@ -69,7 +73,7 @@ class FirebaseJourneyTest {
     }
     @Test fun nativeUiAuthenticatesCrudAndAccountSwitchesAgainstActualLocalSdk() {
         val clients = EmulatorBackend.get(context)
-        clients.auth.signOut()
+        clients.signOutAccepted()
         ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
             waitFor(hasTestTag("login-A") and isEnabled())
             click("login-A")
@@ -182,7 +186,7 @@ class FirebaseJourneyTest {
     }
     @Test fun searchAndThirtyDayHistoryAreOwnerScopedAndVisibleBeyondFive(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
-        clients.auth.signOut()
+        clients.signOutAccepted()
         ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
             waitFor(hasTestTag("login-A") and isEnabled())
             click("login-A")
@@ -208,8 +212,8 @@ class FirebaseJourneyTest {
             click("history")
             // The fixture newest/oldest order and owner/age restrictions are checked against the real SDK.
             val gate = SessionGate()
-            val ticket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
-            val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+            val ticket = checkNotNull(gate.change(clients.session.current()))
+            val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
             val rows = adapter.listHistory(ticket, TaskifyViews.cutoff())
             assertTrue(rows.size >= 7)
             val fixtureRows = rows.filter { it.id.startsWith("view-history-a-") }
@@ -279,10 +283,10 @@ class FirebaseJourneyTest {
 
     @Test fun historyServerErrorIsNotAnEmptySuccessfulSearch(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
-        clients.auth.signOut()
-        clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
+        clients.signOutAccepted()
+        clients.session.login("A")
         try {
-            ActivityScenario.launch(EmulatorActivity::class.java).use {
+            ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
                 ready()
                 type("search", "no existe esta tarea")
                 waitVisible("empty")
@@ -311,21 +315,29 @@ class FirebaseJourneyTest {
                 clients.db.disableNetwork().confirmed()
                 waitVisible("history-stale")
                 type("search", "no existe esta actividad")
-                scroll(hasTestTag("history-retry"))
+                // The visible IME Search action keeps the query while making the stale status
+                // reachable in the compact history viewport.
+                compose.onNodeWithTag("search").performImeAction()
+                waitImeHidden(scenario)
+                scroll(hasTestTag("search"))
+                assertEquals("no existe esta actividad",
+                    compose.onNodeWithTag("search").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+                scroll(hasTestTag("history-stale"))
                 compose.onNodeWithTag("history-stale").assertIsDisplayed()
                 compose.onNodeWithTag("history-empty").assertDoesNotExist()
                 clients.db.enableNetwork().confirmed()
                 waitVisible("history-empty")
+                compose.onNodeWithTag("history-empty").assertIsDisplayed()
             }
         } finally {
             clients.db.enableNetwork().confirmed()
-            clients.auth.signOut()
+            clients.signOutAccepted()
         }
     }
 
     @Test fun manualPendingOrderingUsesFullConfirmedListAndRejectsConcurrentChanges(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
-        clients.auth.signOut()
+        clients.signOutAccepted()
         val initial = listOf("fixture-foreign", "reorder-b-2", "reorder-b-1", "reorder-b-3")
         val finalOrder = listOf("reorder-b-1", "fixture-foreign", "reorder-b-2", "reorder-b-3")
         fun pendingIds(): List<String> = list().filter { it.getBoolean("completed") == false }
@@ -387,10 +399,10 @@ class FirebaseJourneyTest {
         }
 
         // Exercise the very same preparation/transaction path with deterministic out-of-band changes.
-        clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("B"), EmulatorBackend.TEST_PASSWORD).confirmed()
+        clients.session.login("B")
         val gate = SessionGate()
-        val ticket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
-        val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+        val ticket = checkNotNull(gate.change(clients.session.current()))
+        val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
         val snapshot = OrderSnapshot.capture(adapter.list(ticket), ticket.uid)
         val plan = PendingOrderPlan.move(snapshot, snapshot.pendingIds, "reorder-b-3", -1, "")
         val last = clients.db.collection("tasks").document("reorder-b-3")
@@ -418,6 +430,7 @@ class FirebaseJourneyTest {
                 fail("Prepared order ignored reopened task")
             } catch (_: Exception) { }
             assertTrue(adapter.hasRecovery(ticket))
+            adapter.list(ticket)
             assertFalse(adapter.recover(ticket))
             assertEquals(false, done.get(Source.SERVER).confirmed().getBoolean("completed"))
             assertEquals(3L, last.get(Source.SERVER).confirmed().getLong("order"))
@@ -455,36 +468,40 @@ class FirebaseJourneyTest {
 
             // The prepared intent remains bound to the original authenticated session generation.
             val stale = adapter.prepareReorder(ticket, plan)
-            clients.auth.signOut()
-            clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
-            val foreignTicket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
+            clients.signOutAccepted()
+            clients.session.login("A")
+            val foreignTicket = checkNotNull(gate.change(clients.session.current()))
             try { adapter.reorder(foreignTicket, plan); fail("Foreign owner plan accepted") }
             catch (_: IllegalArgumentException) { }
             try { stale(); fail("Prepared old-session reorder accepted") }
             catch (_: IllegalStateException) { }
-            clients.auth.signOut()
-            clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("B"), EmulatorBackend.TEST_PASSWORD).confirmed()
-            val newTicket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
+            clients.signOutAccepted()
+            clients.session.login("B")
+            val newTicket = checkNotNull(gate.change(clients.session.current()))
             assertEquals(finalOrder, OrderSnapshot.capture(adapter.list(newTicket), newTicket.uid).pendingIds)
         } finally {
             if (clients.auth.currentUser?.uid == ticket.uid) {
                 if (appendCreated) appended.delete().confirmed()
                 last.update("order", 3L).confirmed()
                 done.update("completed", true).confirmed()
-                clients.writes.recover(ticket.uid)
+                clients.writes.recover(clients.writes.beginRead(ticket.uid))
             }
-            clients.auth.signOut()
+            clients.signOutAccepted()
         }
     }
 
     @Test fun sdkRulesRejectForeignOwnersAndFieldScopedEditsPreserveTimestampAndExtensions(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
-        clients.auth.signOut()
-        clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
+        clients.signOutAccepted()
+        clients.session.login("A")
         val gate = SessionGate()
-        val ticket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
-        val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+        val ticket = checkNotNull(gate.change(clients.session.current()))
+        val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
         try {
+            // Raw SDK UID is real and matches the gate, but an unaccepted identity must still fail closed.
+            val unaccepted = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { null }
+            try { unaccepted.list(ticket); fail("Raw SDK identity bypassed acceptance") }
+            catch (_: IllegalStateException) { }
             try {
                 clients.db.collection("tasks").document("fixture-foreign").get(Source.SERVER).confirmed()
                 fail("Foreign read must be denied by local rules")
@@ -507,24 +524,27 @@ class FirebaseJourneyTest {
             }
             val before = clients.db.collection("tasks").document("fixture-7").get(Source.SERVER).confirmed()
             adapter.edit(ticket, "fixture-7", "<b>Texto literal</b>", TaskInstant(1798758900, 0))
+            adapter.list(ticket); assertTrue(adapter.recover(ticket))
             adapter.setCompleted(ticket, "fixture-7", true)
+            adapter.list(ticket); assertTrue(adapter.recover(ticket))
             adapter.setCompleted(ticket, "fixture-7", false)
+            adapter.list(ticket); assertTrue(adapter.recover(ticket))
             val after = clients.db.collection("tasks").document("fixture-7").get(Source.SERVER).confirmed()
             assertEquals(before.getTimestamp("timestamp"), after.getTimestamp("timestamp"))
             assertEquals("preserve-me", after.getString("extensionMarker"))
             assertEquals(1798758900L, after.getTimestamp("dueDate")?.seconds)
-            clients.auth.signOut()
+            clients.signOutAccepted()
             gate.change(null)
             try {
                 adapter.list(ticket)
                 fail("Stale ticket accepted")
             } catch (_: IllegalStateException) { /* fenced before query */ }
-        } finally { clients.auth.signOut() }
+        } finally { clients.signOutAccepted() }
     }
     @Test fun unavailableServerIsNotShownAsAnEmptySuccessfulList(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
-        clients.auth.signOut()
-        clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
+        clients.signOutAccepted()
+        clients.session.login("A")
         clients.db.disableNetwork().confirmed()
         try {
             ActivityScenario.launch(EmulatorActivity::class.java).use {
@@ -538,10 +558,36 @@ class FirebaseJourneyTest {
             }
         } finally {
             clients.db.enableNetwork().confirmed()
-            clients.auth.signOut()
+            clients.signOutAccepted()
         }
     }
     // The SDK token implementation requires Android's real main Looper.
+    @Test fun rawSdkSignInCannotEstablishAnAcceptedSessionAndSameUidGetsFreshLease(): Unit = runBlocking {
+        val clients = EmulatorBackend.get(context)
+        clients.signOutAccepted()
+        // Deliberate synthetic bypass of the gateway; raw SDK auth alone must never become accepted.
+        clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
+        compose.waitUntil(20000) { clients.auth.currentUser == null && clients.session.current() == null }
+        val first = clients.session.login("A")
+        val gate = SessionGate()
+        val ticket = checkNotNull(gate.change(first))
+        clients.signOutAccepted()
+        val replacement = clients.session.login("A")
+        try {
+            assertEquals(first.uid, replacement.uid)
+            assertNotEquals(first.lease, replacement.lease)
+            assertFalse(gate.accepts(ticket, replacement))
+            val claimed = checkNotNull(clients.session.claim())
+            assertEquals(replacement.uid, claimed.uid)
+            assertNotEquals(replacement.lease, claimed.lease)
+            clients.session.signOut(replacement) // obsolete view cannot revoke the claimed identity
+            assertEquals(claimed, clients.session.current())
+            assertEquals(claimed.uid, clients.auth.currentUser?.uid)
+            val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
+            try { adapter.list(ticket); fail("Same UID, different accepted lease reused the old ticket") }
+            catch (_: IllegalStateException) { }
+        } finally { clients.signOutAccepted() }
+    }
     @Test fun sdkCancellationIsAnOperationFailureNotLifecycleCancellation(): Unit = runBlocking {
         val token = CancellationTokenSource()
         val source = TaskCompletionSource<String>(token.token)
@@ -551,13 +597,13 @@ class FirebaseJourneyTest {
     }
     @Test fun pendingWriteIsSharedAcrossReplacementAdaptersWithinTheProcess(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
-        clients.auth.signOut()
-        clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
+        clients.signOutAccepted()
+        clients.session.login("A")
         val uid = checkNotNull(clients.auth.currentUser?.uid)
         val gate = SessionGate()
-        val ticket = checkNotNull(gate.change(uid))
-        val original = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
-        val replacement = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+        val ticket = checkNotNull(gate.change(clients.session.current()))
+        val original = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
+        val replacement = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
         val pending = com.google.android.gms.tasks.TaskCompletionSource<String>()
         clients.writes.start(uid) { pending.task }
         try {
@@ -566,9 +612,20 @@ class FirebaseJourneyTest {
             try { replacement.list(ticket); fail("Replacement adapter lost pending write fence") }
             catch (_: WriteStillPendingException) { }
             pending.setResult("synthetic late acknowledgement")
+            original.list(ticket)
+            assertThrows(WriteStillPendingException::class.java) {
+                clients.writes.start(uid) { TaskCompletionSource<String>().task }
+            }
             replacement.list(ticket)
             assertTrue(replacement.recover(ticket))
             assertFalse(original.hasRecovery(ticket))
+            val another = TaskCompletionSource<String>()
+            clients.writes.start(uid) { another.task }
+            another.setResult("synthetic separate acknowledgement")
+            assertThrows(WriteStillPendingException::class.java) { original.recover(ticket) }
+            assertTrue(replacement.hasRecovery(ticket))
+            replacement.list(ticket)
+            assertTrue(replacement.recover(ticket))
             // A new ViewModel has no captured mutation intent, even if the process-retained SDK
             // write succeeded. Reconcile actual server state without a current-order confirmation.
             val unknown = com.google.android.gms.tasks.TaskCompletionSource<String>()
@@ -583,8 +640,8 @@ class FirebaseJourneyTest {
             }
         } finally {
             if (!pending.task.isComplete) pending.setException(IllegalStateException("synthetic cleanup"))
-            clients.writes.recover(uid)
-            clients.auth.signOut()
+            clients.writes.recover(clients.writes.beginRead(uid))
+            clients.signOutAccepted()
         }
     }
 }

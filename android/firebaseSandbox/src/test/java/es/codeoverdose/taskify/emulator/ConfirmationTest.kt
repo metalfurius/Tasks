@@ -1,5 +1,8 @@
 package es.codeoverdose.taskify.emulator
 
+import es.codeoverdose.taskify.client.*
+import es.codeoverdose.taskify.firebase.*
+
 import com.google.android.gms.tasks.TaskCompletionSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
@@ -34,7 +37,7 @@ class ConfirmationTest {
         assertEquals(1, starts)
         source.setResult("late original commit")
         writes.ensureSettled("owner-a")
-        assertTrue(writes.recover("owner-a"))
+        assertTrue(writes.recover(writes.beginRead("owner-a")))
         assertFalse(writes.hasRecovery("owner-a"))
         assertEquals(1, starts)
     }
@@ -57,9 +60,30 @@ class ConfirmationTest {
         // A following server read may fail: do not consume this known success in the commit callback.
         writes.ensureSettled("owner-a")
         assertTrue(writes.hasRecovery("owner-a"))
-        assertTrue(writes.recover("owner-a"))
+        assertTrue(writes.recover(writes.beginRead("owner-a")))
         assertFalse(writes.hasRecovery("owner-a"))
     }
+    @Test fun completedWriteCannotBeReplacedAndStaleReceiptCannotConsumeAnother() {
+        val writes = WriteFence()
+        val first = TaskCompletionSource<String>()
+        val second = TaskCompletionSource<String>()
+        val before = writes.beginRead("owner-a")
+        writes.start("owner-a") { first.task }
+        first.setResult("first write")
+        assertThrows(WriteStillPendingException::class.java) { writes.verifyRead(before) }
+        val receipt = writes.beginRead("owner-a")
+        val stale = writes.beginRead("owner-a")
+        assertThrows(WriteStillPendingException::class.java) { writes.start("owner-a") { second.task } }
+        assertTrue(writes.recover(receipt))
+        writes.start("owner-a") { second.task }
+        second.setResult("second write")
+        assertThrows(WriteStillPendingException::class.java) { writes.recover(stale) }
+        assertTrue(writes.hasRecovery("owner-a"))
+        assertTrue(writes.recover(writes.beginRead("owner-a")))
+        assertThrows(WriteStillPendingException::class.java) { writes.recover(before) }
+        assertFalse(writes.hasRecovery("owner-a"))
+    }
+
     @Test fun failedWriteAndOtherOwnerDoNotBecomeSuccessfulRecovery() {
         val writes = WriteFence()
         val a = TaskCompletionSource<String>()
@@ -67,10 +91,10 @@ class ConfirmationTest {
         writes.start("owner-a") { a.task }
         writes.start("owner-b") { b.task }
         a.setException(IllegalStateException("synthetic rejection"))
-        assertFalse(writes.recover("owner-a"))
+        assertFalse(writes.recover(writes.beginRead("owner-a")))
         assertThrows(WriteStillPendingException::class.java) { writes.ensureSettled("owner-b") }
         b.setResult("ok")
-        writes.confirmed("owner-b", b.task)
+        assertTrue(writes.recover(writes.beginRead("owner-b")))
         assertFalse(writes.hasRecovery("owner-b"))
     }
 }

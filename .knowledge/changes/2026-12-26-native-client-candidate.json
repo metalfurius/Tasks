@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-client-candidate",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Extract shared native UI/session/repository and reusable Firebase transport, retain hardwired local emulator, add separate fail-closed unconfigured Android candidate and actual entry/contract tests.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "contracts/README.md",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/ClientBackend.kt",
+    "android/firebaseClient/src/main/java/es/codeoverdose/taskify/firebase/FirebaseTaskAdapter.kt",
+    "android/taskify/src/main/java/es/codeoverdose/taskify/TaskifyActivity.kt",
+    ".github/workflows/android.yml"
+  ]
+}

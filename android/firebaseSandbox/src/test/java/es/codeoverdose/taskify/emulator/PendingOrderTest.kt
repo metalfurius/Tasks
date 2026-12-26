@@ -1,5 +1,7 @@
 package es.codeoverdose.taskify.emulator
 
+import es.codeoverdose.taskify.client.*
+
 import es.codeoverdose.taskify.demo.MAX_DEMO_TASKS
 import es.codeoverdose.taskify.demo.TaskInstant
 import es.codeoverdose.taskify.demo.TaskRecord
