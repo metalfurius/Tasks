@@ -16,7 +16,7 @@ data class TaskifyUiState(
     val uid: String? = null, val account: String? = null, val sessionLease: Long? = null, val tasks: List<TaskRecord> = emptyList(),
     val loaded: Boolean = false, val loading: Boolean = false, val saving: Boolean = false,
     val error: Int? = null, val confirmed: Boolean = false, val tasksStale: Boolean = false,
-    val lastConfirmedAt: Instant? = null,
+    val lastConfirmedAt: Instant? = null, val readInvalidationEpoch: Long = 0,
     val authStatus: ClientAuthStatus = ClientAuthStatus(),
     val formReset: Long = 0, val deleteReset: Long = 0,
     val feedback: TaskFeedback? = null,
@@ -136,7 +136,8 @@ class TaskifyViewModel(
         feedbackFreshnessEpoch++
         mutableState.value = mutableState.value.copy(tasks = known?.tasks.orEmpty(),
             loaded = false, loading = loading, saving = false, error = error,
-            confirmed = false, tasksStale = known != null, lastConfirmedAt = known?.at, feedback = null)
+            confirmed = false, tasksStale = known != null, lastConfirmedAt = known?.at,
+            readInvalidationEpoch = feedbackFreshnessEpoch, feedback = null)
     }
 
     private fun discardBackend() {
@@ -370,7 +371,7 @@ class TaskifyViewModel(
                             // notification, but the UI must hide it while stale. Reverify on server data.
                             val known = sameSessionSnapshot(ticket)
                             before.copy(tasks = known?.tasks.orEmpty(), tasksStale = known != null,
-                                lastConfirmedAt = known?.at)
+                                lastConfirmedAt = known?.at, readInvalidationEpoch = feedbackFreshnessEpoch)
                         } else if (error != null || tasks == null) {
                             feedbackVerification = null
                             unavailableTasks(ticket, loading = false, error = R.string.load_error)
@@ -449,9 +450,14 @@ class TaskifyViewModel(
     fun setCompleted(id: String, completed: Boolean) = mutate({ ticket, repository -> repository.setCompleted(ticket, id, completed) },
         feedbackKind = if (completed) TaskFeedbackKind.COMPLETED else TaskFeedbackKind.REOPENED,
         verifyAfter = { tasks -> tasks.any { it.id == id && it.completed == completed } })
-    fun delete(id: String) = mutate({ ticket, repository -> repository.delete(ticket, id) }, onSaved = {
-        mutableState.value = mutableState.value.copy(deleteReset = mutableState.value.deleteReset + 1)
-    }, feedbackKind = TaskFeedbackKind.DELETED, verifyAfter = { tasks -> tasks.none { it.id == id } })
+    fun delete(id: String, expectedReadEpoch: Long? = null) {
+        // An old dialog callback must not become valid again if stale→fresh is
+        // conflated before Compose renders the intermediate unavailable state.
+        if (expectedReadEpoch != null && expectedReadEpoch != mutableState.value.readInvalidationEpoch) return
+        mutate({ ticket, repository -> repository.delete(ticket, id) }, onSaved = {
+            mutableState.value = mutableState.value.copy(deleteReset = mutableState.value.deleteReset + 1)
+        }, feedbackKind = TaskFeedbackKind.DELETED, verifyAfter = { tasks -> tasks.none { it.id == id } })
+    }
 
     fun clearEditorValidation() {
         if (mutableState.value.error == R.string.validation_error) mutableState.value = mutableState.value.copy(error = null)

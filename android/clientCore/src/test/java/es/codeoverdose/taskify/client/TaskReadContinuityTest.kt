@@ -63,7 +63,7 @@ class TaskReadContinuityTest {
         override suspend fun edit(ticket: SessionTicket, id: String, text: String, due: TaskInstant?, changeDue: Boolean) { writes++ }
         override suspend fun setCompleted(ticket: SessionTicket, id: String, completed: Boolean) { writes++ }
         override suspend fun reorder(ticket: SessionTicket, plan: PendingOrderPlan) { writes++ }
-        override suspend fun delete(ticket: SessionTicket, id: String) { writes++ }
+        override suspend fun delete(ticket: SessionTicket, id: String) { writes++; rows = rows.filterNot { it.id == id } }
     }
     private class Reminders : ClientReminderHooks {
         var confirmations = 0; var invalidations = 0
@@ -200,6 +200,23 @@ class TaskReadContinuityTest {
             f.rows.failure = false; cold.reload(); runCurrent(); assertNotNull(cold.state.value.lastConfirmedAt)
             store.clear(); assertNull(cold.state.value.lastConfirmedAt); assertTrue(cold.state.value.tasks.isEmpty())
         } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun oneTurnStaleThenFreshInvalidatesOldDestructiveConfirmationAtAdmission() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val f = fixture(); f.model.login("A"); runCurrent()
+            val oldEpoch = f.model.state.value.readInvalidationEpoch
+            val watch = f.rows.observers.last(); val fresh = f.model.state.value.tasks
+            watch(fresh, null, true); watch(fresh, null, false) // No intermediate UI frame.
+            assertTrue(f.model.state.value.loaded); assertFalse(f.model.state.value.tasksStale)
+            assertTrue(f.model.state.value.readInvalidationEpoch > oldEpoch)
+            f.model.delete("first", oldEpoch); runCurrent()
+            assertEquals(0, f.rows.writes); assertEquals(fresh, f.model.state.value.tasks)
+            f.model.delete("first", f.model.state.value.readInvalidationEpoch); runCurrent()
+            assertEquals(1, f.rows.writes); assertTrue(f.model.state.value.tasks.isEmpty())
+            f.model.signOut()
+        } finally { Dispatchers.resetMain() }
     }
 
     @Test fun queuedRetryCannotPreemptAnActiveMutationOrItsExactAcknowledgment() = runTest {

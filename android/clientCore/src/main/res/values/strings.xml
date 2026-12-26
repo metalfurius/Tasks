@@ -50,7 +50,7 @@
     <string name="action_cleared">Tareas pendientes eliminadas</string>
     <string name="edit_label">Editar tarea</string>
     <string name="history_stale">Última lectura confirmada; esperando conexión al servidor.</string>
-    <string name="tasks_stale">Última lista confirmada. Esperando conexión; no se pueden guardar cambios.</string>
+    <string name="tasks_stale">Última lista confirmada. El estado actual no está verificado; no se pueden guardar cambios.</string>
     <plurals name="stale_result_count"><item quantity="one">%1$d tarea en la última lectura</item><item quantity="other">%1$d tareas en la última lectura</item></plurals>
     <string name="order_hint">Orden manual · menú</string>
     <string name="order_filter_hint">Limpia la búsqueda para ordenar la lista completa.</string>
@@ -189,7 +189,7 @@
     <string name="gravity_pending_short">Pend.</string>
     <string name="gravity_completed_short">Hechas</string>
     <string name="gravity_history_short">Hist.</string>
-    <string name="last_confirmed_at">Solo lectura · Última confirmación: %1$s. No se guardan cambios sin conexión.</string>
+    <string name="last_confirmed_at">Solo lectura · Última confirmación: %1$s. No se guardan cambios hasta otra lectura confirmada.</string>
     <string name="last_confirmed_empty">No había tareas en esta vista en la última lectura confirmada. El estado actual no está disponible.</string>
     <string name="last_confirmed_no_matches">Sin coincidencias en la última lista confirmada. El estado actual no está disponible.</string>
 </resources>

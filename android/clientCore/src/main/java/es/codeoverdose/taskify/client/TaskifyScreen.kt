@@ -192,6 +192,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     var originalText by rememberSaveable { mutableStateOf("") }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteReadEpoch by rememberSaveable { mutableLongStateOf(-1L) }
     var accountMenu by remember { mutableStateOf(false) }
     var reminderDialog by rememberSaveable { mutableStateOf(false) }
     var themeDialog by rememberSaveable { mutableStateOf(false) }
@@ -314,18 +315,21 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         }
     }
 
-    LaunchedEffect(state.tasksStale, state.loaded, state.error) {
-        // A stale/failed projection cannot keep a destructive prompt over the
-        // retry UI or resurrect it automatically after a fresh reconciliation.
-        if (state.tasksStale || (!state.loaded && state.error != null)) deleteId = null
+    LaunchedEffect(state.readInvalidationEpoch) {
+        if (deleteReadEpoch != state.readInvalidationEpoch) deleteId = null
     }
-    val selectedDelete = state.tasks.singleOrNull { it.id == deleteId }
+    // The immutable generation makes an old prompt absent immediately, even if
+    // StateFlow conflates stale→fresh into one Compose frame. The model checks
+    // the captured generation again when a queued confirm callback is invoked.
+    val expectedDeleteEpoch = deleteReadEpoch
+    val selectedDelete = if (expectedDeleteEpoch == state.readInvalidationEpoch)
+        state.tasks.singleOrNull { it.id == deleteId } else null
     if (selectedDelete != null) AlertDialog(
         onDismissRequest = { if (!state.saving) deleteId = null },
         title = { Text(stringResource(taskCopy.deleteTitle)) },
         text = { Text(stringResource(taskCopy.deleteDetail)) },
         confirmButton = {
-            TextButton(enabled = enabled, onClick = { performTaskAction { model.delete(selectedDelete.id) } }, modifier = Modifier.testTag("confirm-delete")) {
+            TextButton(enabled = enabled, onClick = { performTaskAction { model.delete(selectedDelete.id, expectedDeleteEpoch) } }, modifier = Modifier.testTag("confirm-delete")) {
                 Text(stringResource(R.string.delete))
             }
         },
@@ -667,7 +671,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                             modifier = Modifier.testTag("move-down-" + task.id).semantics { contentDescription = downLabel })
                                     }
                                     DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
-                                        onClick = { menuOpen = false; deleteId = task.id }, enabled = enabled, modifier = Modifier.testTag("delete-" + task.id))
+                                        onClick = { menuOpen = false; deleteReadEpoch = state.readInvalidationEpoch; deleteId = task.id }, enabled = enabled, modifier = Modifier.testTag("delete-" + task.id))
                                 }
                             }
                         }

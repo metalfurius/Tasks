@@ -11,6 +11,7 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
@@ -50,6 +51,10 @@ class PersonalReadContinuityTest {
         var failRead = false; var failAfterCreate = false; var failAfterDelete = false; var pending = false; var writes = 0
         private var watcher: ((List<TaskRecord>?, Exception?, Boolean) -> Unit)? = null
         fun error() { checkNotNull(watcher)(null, IllegalStateException("Synthetic read failure"), false) }
+        fun staleThenFresh() {
+            val current = checkNotNull(watcher)
+            current(records, null, true); current(records, null, false)
+        }
         override fun hasRecovery(ticket: SessionTicket) = pending
         override fun recover(ticket: SessionTicket) = pending.also { pending = false }
         override suspend fun list(ticket: SessionTicket): List<TaskRecord> {
@@ -74,6 +79,8 @@ class PersonalReadContinuityTest {
         }
     }
     private fun wait(tag: String) = compose.waitUntil(20_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
+    private fun assertDraft(expected: String) = assertEquals(expected,
+        compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
     private fun ready() = compose.waitUntil(20_000) {
         compose.onAllNodes(hasTestTag("add-task") and isEnabled()).fetchSemanticsNodes().isNotEmpty() &&
             compose.onAllNodesWithTag("editor-sheet").fetchSemanticsNodes().isEmpty()
@@ -118,6 +125,14 @@ class PersonalReadContinuityTest {
                 compose.onNodeWithTag("confirm-delete").assertIsDisplayed()
             }
             confirmDialog()
+            val priorReadEpoch = model.state.value.readInvalidationEpoch
+            compose.runOnUiThread { rows.staleThenFresh() } // One dispatch, no stale Compose frame.
+            compose.waitUntil(20_000) { compose.onAllNodesWithTag("confirm-delete").fetchSemanticsNodes().isEmpty() }
+            assertTrue(model.state.value.loaded); assertFalse(model.state.value.tasksStale)
+            assertTrue(model.state.value.readInvalidationEpoch > priorReadEpoch); assertEquals(0, rows.writes)
+            restoration.emulateSavedInstanceStateRestore()
+            compose.onNodeWithTag("confirm-delete").assertDoesNotExist()
+            confirmDialog()
             compose.runOnUiThread { rows.failRead = true; rows.error() }
             compose.waitUntil(20_000) { compose.onAllNodesWithTag("confirm-delete").fetchSemanticsNodes().isEmpty() }
             assertEquals(0, rows.writes)
@@ -142,7 +157,7 @@ class PersonalReadContinuityTest {
             assertEquals(1L, model.state.value.deleteReset)
             compose.onNodeWithTag("confirm-delete").assertDoesNotExist()
             val folder = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
-            File(folder, "read-continuity-delete-contract.json").writeText("""{"staleConfirmationClosed":true,"freshIntentRequired":true,"uncertainDeleteRetainsReadOnly":true,"noDialogResurrection":true,"oneDeleteNoReplay":true}""")
+            File(folder, "read-continuity-delete-contract.json").writeText("""{"sameTurnStaleFreshRetiresIntent":true,"staleConfirmationClosed":true,"freshIntentRequired":true,"uncertainDeleteRetainsReadOnly":true,"noDialogResurrection":true,"oneDeleteNoReplay":true}""")
         } finally { compose.runOnUiThread { store.clear() } }
     }
 
@@ -170,12 +185,12 @@ class PersonalReadContinuityTest {
             hideActualEditorIme()
             compose.runOnUiThread { rows.failRead = true; rows.error() }
             wait("editor-error")
-            compose.onNodeWithTag("draft").assertTextEquals("Borrador literal sin conexión")
+            assertDraft("Borrador literal sin conexión")
             compose.onNodeWithTag("save").assertIsNotEnabled()
             compose.onNodeWithTag("editor-last-confirmed").performScrollTo().assertTextContains("Solo lectura", substring = true)
             restoration.emulateSavedInstanceStateRestore()
             wait("draft")
-            compose.onNodeWithTag("draft").assertTextEquals("Borrador literal sin conexión")
+            assertDraft("Borrador literal sin conexión")
             compose.onNodeWithTag("save").assertIsNotEnabled()
             assertEquals(old, model.state.value.tasks); assertEquals(stamp, model.state.value.lastConfirmedAt)
             assertFalse(model.state.value.loaded); assertEquals(0, rows.writes)
@@ -205,7 +220,7 @@ class PersonalReadContinuityTest {
             compose.onNodeWithTag("draft").performTextInput("Una sola creación recuperada")
             compose.onNodeWithTag("save").performScrollTo().assertIsEnabled().performClick()
             wait("editor-error")
-            compose.onNodeWithTag("draft").assertTextEquals("Una sola creación recuperada")
+            assertDraft("Una sola creación recuperada")
             compose.onNodeWithTag("save").assertIsNotEnabled(); compose.onNodeWithTag("cancel-editor").assertIsNotEnabled()
             assertEquals(1, rows.writes); assertEquals(old, model.state.value.tasks)
             assertFalse(model.state.value.loaded); assertEquals(0L, model.state.value.formReset)

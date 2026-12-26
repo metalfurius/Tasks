@@ -35,18 +35,23 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(coreVm, /it.ticket == ticket && gate.accepts\(ticket, backend\?\.session\?\.current\(\)\)/);
     assert.match(coreVm, /tasks.toList\(\), confirmationTime\(\)/);
     assert.match(coreVm, /loaded = false, loading = loading, saving = false/);
-    assert.match(coreVm, /lastConfirmedAt = known\?\.at, feedback = null/);
+    assert.match(coreVm, /lastConfirmedAt = known\?\.at,\s*readInvalidationEpoch = feedbackFreshnessEpoch, feedback = null/);
+    assert.match(coreVm, /expectedReadEpoch != null && expectedReadEpoch != mutableState.value.readInvalidationEpoch/);
     assert.match(coreVm, /private fun publishIdentity\(identity: ClientIdentity\?\) \{\s*lastConfirmed = null/);
     assert.match(coreVm, /override fun onCleared\(\) \{\s*lastConfirmed = null/);
     assert.doesNotMatch(coreVm, /SharedPreferences|FileOutputStream|AtomicFile|DiskCacheSettings|DataStore/);
     const continuity = await read('android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalReadContinuityTest.kt');
     assert.match(continuity, /StateRestorationTester/);
+    assert.match(continuity, /rows.staleThenFresh\(\)/);
+    assert.match(continuity, /sameTurnStaleFreshRetiresIntent/);
     assert.match(continuity, /cancel-editor"\).assertIsNotEnabled/);
     assert.match(continuity, /read-continuity-contract.json/);
     assert.match(continuity, /assertEquals\(1, rows.writes\)/);
     assert.match(continuity, /assertNull\(model.state.value.lastConfirmedAt\)/);
 
     const screen = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyScreen.kt');
+    assert.match(screen, /expectedDeleteEpoch == state.readInvalidationEpoch/);
+    assert.match(screen, /model.delete\(selectedDelete.id, expectedDeleteEpoch\)/);
     assert.match(screen, /Scaffold\(/);
     assert.doesNotMatch(screen, /FloatingActionButton\(|floatingActionButton\s*=/);
     assert.match(screen, /bottomBar = \{[\s\S]*?GravityDock\(/);

@@ -29,6 +29,7 @@ import com.google.firebase.firestore.Source
 import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.tasks.TaskCompletionSource
 import es.codeoverdose.taskify.demo.TaskInstant
+import es.codeoverdose.taskify.demo.TaskRecord
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
@@ -1185,6 +1186,9 @@ class FirebaseJourneyTest {
         val created = java.util.concurrent.atomic.AtomicReference<String?>(null)
         val writeCount = java.util.concurrent.atomic.AtomicInteger()
         val marker = "Una sola creación de continuidad SDK"
+        val ownerUid = checkNotNull(clients.session.current()).uid
+        var historyBefore = emptySet<String>()
+        var assertionFailure: Throwable? = null
         try {
             instrumentation.runOnMainSync {
                 model = ViewModelProvider.create(store,
@@ -1210,11 +1214,20 @@ class FirebaseJourneyTest {
                     })[TaskifyViewModel::class]
             }
             compose.waitUntil(20_000) { model.state.value.loaded }
-            val before = model.state.value.tasks.toList()
-            val stamp = checkNotNull(model.state.value.lastConfirmedAt)
-            val historyBefore = clients.db.collection("history").whereEqualTo("userId", checkNotNull(model.state.value.uid))
+            historyBefore = clients.db.collection("history").whereEqualTo("userId", ownerUid)
                 .whereEqualTo("taskText", marker).get(Source.SERVER).confirmed().documents.map { it.id }.toSet()
-            instrumentation.runOnMainSync { model.create(marker, "") }
+            compose.waitUntil(20_000) { model.state.value.loaded && !model.state.value.tasksStale }
+            lateinit var before: List<TaskRecord>
+            lateinit var stamp: Instant
+            instrumentation.runOnMainSync {
+                // Capture the exact accepted projection at admission. A legitimate
+                // fresh watch may update its timestamp during the prior SDK query.
+                val accepted = model.state.value
+                assertTrue(accepted.loaded && !accepted.tasksStale)
+                before = accepted.tasks.toList(); stamp = checkNotNull(accepted.lastConfirmedAt)
+                model.create(marker, "")
+                assertTrue(model.state.value.saving)
+            }
             compose.waitUntil(25_000) { model.state.value.error == es.codeoverdose.taskify.client.R.string.save_error }
             assertEquals(before, model.state.value.tasks)
             assertEquals(stamp, model.state.value.lastConfirmedAt)
@@ -1236,13 +1249,27 @@ class FirebaseJourneyTest {
             val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
             File(evidence, "firebase-read-continuity-contract.json").writeText(
                 """{"realSdkCommit":true,"actualServerReadFailedOffline":true,"priorProjectionRetained":true,"readOnlyUntilServer":true,"noReplay":true,"oneCreateOneHistory":true,"explicitRecovery":true,"durableOffline":false}""")
-            // Cleanup only this synthetic record and exact synthetic history row.
-            created.get()?.let { clients.db.collection("tasks").document(it).delete().confirmed() }
-            historyAfter.documents.filter { it.id !in historyBefore }.forEach { it.reference.delete().confirmed() }
+        } catch (failure: Throwable) {
+            assertionFailure = failure
+            throw failure
         } finally {
-            clients.db.enableNetwork().confirmed()
-            instrumentation.runOnMainSync { store.clear() }
-            clients.signOutAccepted()
+            try {
+                clients.db.enableNetwork().confirmed()
+                // Cleanup is exact and unconditional, even when an assertion fails;
+                // never contaminate the seven-record SDK/Web journey that follows.
+                created.get()?.let { id ->
+                    clients.db.collection("tasks").document(id).delete().confirmed()
+                    clients.db.collection("history").whereEqualTo("userId", ownerUid)
+                        .whereEqualTo("taskText", marker).get(Source.SERVER).confirmed().documents
+                        .filter { it.id !in historyBefore }.forEach { it.reference.delete().confirmed() }
+                }
+            } catch (cleanupFailure: Throwable) {
+                val original = assertionFailure
+                if (original != null) original.addSuppressed(cleanupFailure) else throw cleanupFailure
+            } finally {
+                instrumentation.runOnMainSync { store.clear() }
+                clients.signOutAccepted()
+            }
         }
     }
     // The SDK token implementation requires Android's real main Looper.

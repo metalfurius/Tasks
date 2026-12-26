@@ -936,7 +936,9 @@ ACK/haptic or local reminder preparation. Explicit Retry requires a fresh server
 existing WriteFence recovery before unlocking. A submitted ambiguous editor stays blocked and
 its draft cannot replay; an unsent same-session draft remains intact through recreation. Queued
 Retry cannot preempt an active save. A stale or uncertain delete closes its old confirmation;
-reconciliation cannot resurrect it or issue a second delete without a fresh explicit intent.
+reconciliation cannot resurrect it or issue a second delete without a fresh explicit intent. A
+model-visible monotonic read-invalidation generation and admission check protect the dialog
+even when stale→fresh callbacks are conflated before Compose sees a frame.
 Known owner/lease loss, logout, model clear and cold model initialization clear the snapshot.
 No task persistence, SDK disk cache, login restoration, offline mutation queue, new permission,
 server query or backend change is introduced. History retains its separate confirmed/cutoff
