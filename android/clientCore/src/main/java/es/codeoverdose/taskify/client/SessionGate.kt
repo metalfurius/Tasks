@@ -1,17 +1,18 @@
 package es.codeoverdose.taskify.client
 
-data class SessionTicket(val generation: Long, val uid: String)
+data class SessionTicket(val generation: Long, val uid: String, val lease: Long)
 
-/** Generation fences stale async completions, including a second login to the same UID. */
+/** Both local generation and gateway lease fence stale work, even when a UID logs in again. */
 class SessionGate {
     private var generation = 0L
-    private var owner: String? = null
-    @Synchronized fun change(uid: String?): SessionTicket? {
+    private var owner: ClientIdentity? = null
+    @Synchronized fun change(identity: ClientIdentity?): SessionTicket? {
         generation += 1
-        owner = uid
-        return uid?.let { SessionTicket(generation, it) }
+        owner = identity
+        return identity?.let { SessionTicket(generation, it.uid, it.lease) }
     }
-    @Synchronized fun current(): SessionTicket? = owner?.let { SessionTicket(generation, it) }
-    @Synchronized fun accepts(ticket: SessionTicket, authenticatedUid: String?): Boolean =
-        ticket.generation == generation && ticket.uid == owner && owner == authenticatedUid
+    @Synchronized fun current(): SessionTicket? = owner?.let { SessionTicket(generation, it.uid, it.lease) }
+    @Synchronized fun accepts(ticket: SessionTicket, authenticated: ClientIdentity?): Boolean =
+        ticket.generation == generation && ticket.uid == owner?.uid && ticket.lease == owner?.lease &&
+            owner != null && owner == authenticated
 }

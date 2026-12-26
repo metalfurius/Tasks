@@ -1,5 +1,9 @@
 package es.codeoverdose.taskify.client
 
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import es.codeoverdose.taskify.demo.TaskInstant
 import es.codeoverdose.taskify.demo.TaskRecord
 import kotlinx.coroutines.CompletableDeferred
@@ -15,21 +19,21 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TaskifyClientTest {
-    private val accountA = ClientIdentity("synthetic-a", "A")
-    private val accountB = ClientIdentity("synthetic-b", "B")
+    private val accountA = ClientIdentity("synthetic-a", "A", 1)
+    private val accountB = ClientIdentity("synthetic-b", "B", 2)
     private class FakeSession : ClientSession {
         private var selected: ClientIdentity? = null
-        private var observer: ((ClientIdentity?) -> Unit)? = null
+        private val observers = mutableSetOf<(ClientIdentity?) -> Unit>()
         val attempts = mutableListOf<Pair<String, CompletableDeferred<ClientIdentity>>>()
         var signouts = 0
         override fun current() = selected
         override fun observe(changed: (ClientIdentity?) -> Unit): ClientSubscription {
-            observer = changed
+            observers.add(changed)
             changed(selected)
-            return ClientSubscription { observer = null }
+            return ClientSubscription { observers.remove(changed) }
         }
-        fun emit(identity: ClientIdentity?) { selected = identity; observer?.invoke(identity) }
-        fun emitQueued(identity: ClientIdentity?) { observer?.invoke(identity) }
+        fun emit(identity: ClientIdentity?) { selected = identity; observers.toList().forEach { it(identity) } }
+        fun emitQueued(identity: ClientIdentity?) { observers.toList().forEach { it(identity) } }
         override suspend fun login(key: String): ClientIdentity {
             val outcome = CompletableDeferred<ClientIdentity>()
             attempts += key to outcome
@@ -44,7 +48,7 @@ class TaskifyClientTest {
         val records = mutableMapOf<String, List<TaskRecord>>()
         var creates = 0
         var closed = 0
-        private fun check(ticket: SessionTicket) { check(gate.accepts(ticket, session.current()?.uid)) }
+        private fun check(ticket: SessionTicket) { check(gate.accepts(ticket, session.current())) }
         fun rows(owner: String) = records[owner] ?: listOf(TaskRecord("task-" + owner, "Task for " + owner, false, owner, 0.0, TaskInstant(1, 0), null))
         fun history(owner: String) = listOf(HistoryRecord("history-" + owner, owner, "Task created", "Activity for " + owner, TaskInstant(1, 0)))
         override fun hasRecovery(ticket: SessionTicket) = false
@@ -146,17 +150,18 @@ class TaskifyClientTest {
             assertFalse(model.state.value.loading)
             assertNotNull(model.state.value.error)
             session.emit(accountA); runCurrent()
-            assertNull(session.current())
             assertNull(model.state.value.uid)
+            model.signOut()
+            assertNull(session.current())
             assertTrue(repository.reads.isEmpty())
             model.login("A"); runCurrent()
             session.emit(accountB)
             session.attempts.last().second.complete(accountB); runCurrent()
             assertNull(model.state.value.uid)
-            assertNull(session.current())
             assertTrue(repository.reads.isEmpty())
             assertFalse(model.state.value.loading)
             model.signOut()
+            assertNull(session.current())
         } finally { Dispatchers.resetMain() }
     }
 
@@ -178,11 +183,75 @@ class TaskifyClientTest {
             assertTrue(model.state.value.loading)
             assertNull(model.state.value.uid)
             assertTrue(repository.reads.isEmpty())
-            fresh.complete(accountA); runCurrent()
+            val freshIdentity = accountA.copy(lease = 3)
+            session.emit(freshIdentity)
+            fresh.complete(freshIdentity); runCurrent()
             assertEquals(accountA.uid, model.state.value.uid)
+            assertEquals(3L, model.state.value.sessionLease)
             assertEquals(listOf(accountA.uid), repository.reads)
             model.signOut()
         } finally { Dispatchers.resetMain() }
+    }
+
+    @Test fun anotherLiveModelCannotReuseOldSameUidLeaseOrRevokeNewAcceptedLogin() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val session = FakeSession()
+            lateinit var firstGate: SessionGate
+            lateinit var secondGate: SessionGate
+            val first = TaskifyViewModel(ClientProfile.EMULATOR) { gate ->
+                firstGate = gate; ClientBackend(session, FakeRepository(gate, session))
+            }
+            val second = TaskifyViewModel(ClientProfile.EMULATOR) { gate ->
+                secondGate = gate; ClientBackend(session, FakeRepository(gate, session))
+            }
+            first.login("A"); runCurrent()
+            session.emit(accountA); session.attempts.single().second.complete(accountA); runCurrent()
+            val old = checkNotNull(firstGate.current())
+            assertEquals(accountA.uid, first.state.value.uid)
+            assertNull(second.state.value.uid)
+            assertEquals(0, session.signouts)
+            // Simulate a coalesced same-UID re-login from a second live window, without a null callback.
+            second.login("A"); runCurrent()
+            val replacement = accountA.copy(lease = 3)
+            session.emit(replacement)
+            session.attempts.last().second.complete(replacement); runCurrent()
+            assertFalse(firstGate.accepts(old, replacement))
+            assertNull(first.state.value.uid)
+            assertTrue(first.state.value.tasks.isEmpty())
+            assertEquals(replacement.uid, second.state.value.uid)
+            assertEquals(replacement.lease, second.state.value.sessionLease)
+            assertTrue(secondGate.accepts(checkNotNull(secondGate.current()), replacement))
+            assertEquals(replacement, session.current())
+            assertEquals(0, session.signouts)
+            second.signOut()
+            assertNull(session.current())
+        } finally { Dispatchers.resetMain() }
+    }
+
+    @Test fun clearingViewModelInvalidatesOriginalGateButNotEstablishedProcessIdentity() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        val store = ViewModelStore()
+        try {
+            val session = FakeSession()
+            lateinit var originalGate: SessionGate
+            val provider = ViewModelProvider.create(store, viewModelFactory {
+                initializer { TaskifyViewModel(ClientProfile.EMULATOR) { gate ->
+                    originalGate = gate
+                    ClientBackend(session, FakeRepository(gate, session))
+                } }
+            })
+            val model = provider[TaskifyViewModel::class]
+            model.login("A"); runCurrent()
+            session.emit(accountA); session.attempts.single().second.complete(accountA); runCurrent()
+            val old = checkNotNull(originalGate.current())
+            assertTrue(originalGate.accepts(old, accountA))
+            store.clear()
+            assertFalse(originalGate.accepts(old, accountA))
+            assertEquals(accountA, session.current())
+            assertNull(model.state.value.uid)
+            assertTrue(model.state.value.tasks.isEmpty())
+        } finally { store.clear(); Dispatchers.resetMain() }
     }
 
     @Test fun sharedModelOperatesThroughInjectedRepositoryAndRefusesCachedWrites() = runTest {

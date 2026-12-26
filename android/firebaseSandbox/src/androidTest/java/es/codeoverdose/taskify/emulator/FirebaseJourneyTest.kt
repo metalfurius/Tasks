@@ -211,8 +211,8 @@ class FirebaseJourneyTest {
             click("history")
             // The fixture newest/oldest order and owner/age restrictions are checked against the real SDK.
             val gate = SessionGate()
-            val ticket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
-            val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+            val ticket = checkNotNull(gate.change(clients.session.current()))
+            val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
             val rows = adapter.listHistory(ticket, TaskifyViews.cutoff())
             assertTrue(rows.size >= 7)
             val fixtureRows = rows.filter { it.id.startsWith("view-history-a-") }
@@ -392,8 +392,8 @@ class FirebaseJourneyTest {
         // Exercise the very same preparation/transaction path with deterministic out-of-band changes.
         clients.session.login("B")
         val gate = SessionGate()
-        val ticket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
-        val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+        val ticket = checkNotNull(gate.change(clients.session.current()))
+        val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
         val snapshot = OrderSnapshot.capture(adapter.list(ticket), ticket.uid)
         val plan = PendingOrderPlan.move(snapshot, snapshot.pendingIds, "reorder-b-3", -1, "")
         val last = clients.db.collection("tasks").document("reorder-b-3")
@@ -460,14 +460,14 @@ class FirebaseJourneyTest {
             val stale = adapter.prepareReorder(ticket, plan)
             clients.session.signOut()
             clients.session.login("A")
-            val foreignTicket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
+            val foreignTicket = checkNotNull(gate.change(clients.session.current()))
             try { adapter.reorder(foreignTicket, plan); fail("Foreign owner plan accepted") }
             catch (_: IllegalArgumentException) { }
             try { stale(); fail("Prepared old-session reorder accepted") }
             catch (_: IllegalStateException) { }
             clients.session.signOut()
             clients.session.login("B")
-            val newTicket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
+            val newTicket = checkNotNull(gate.change(clients.session.current()))
             assertEquals(finalOrder, OrderSnapshot.capture(adapter.list(newTicket), newTicket.uid).pendingIds)
         } finally {
             if (clients.auth.currentUser?.uid == ticket.uid) {
@@ -485,9 +485,13 @@ class FirebaseJourneyTest {
         clients.session.signOut()
         clients.session.login("A")
         val gate = SessionGate()
-        val ticket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
-        val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+        val ticket = checkNotNull(gate.change(clients.session.current()))
+        val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
         try {
+            // Raw SDK UID is real and matches the gate, but an unaccepted identity must still fail closed.
+            val unaccepted = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { null }
+            try { unaccepted.list(ticket); fail("Raw SDK identity bypassed acceptance") }
+            catch (_: IllegalStateException) { }
             try {
                 clients.db.collection("tasks").document("fixture-foreign").get(Source.SERVER).confirmed()
                 fail("Foreign read must be denied by local rules")
@@ -545,6 +549,26 @@ class FirebaseJourneyTest {
         }
     }
     // The SDK token implementation requires Android's real main Looper.
+    @Test fun rawSdkSignInCannotEstablishAnAcceptedSessionAndSameUidGetsFreshLease(): Unit = runBlocking {
+        val clients = EmulatorBackend.get(context)
+        clients.session.signOut()
+        // Deliberate synthetic bypass of the gateway; raw SDK auth alone must never become accepted.
+        clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
+        compose.waitUntil(20000) { clients.auth.currentUser == null && clients.session.current() == null }
+        val first = clients.session.login("A")
+        val gate = SessionGate()
+        val ticket = checkNotNull(gate.change(first))
+        clients.session.signOut()
+        val replacement = clients.session.login("A")
+        try {
+            assertEquals(first.uid, replacement.uid)
+            assertNotEquals(first.lease, replacement.lease)
+            assertFalse(gate.accepts(ticket, replacement))
+            val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
+            try { adapter.list(ticket); fail("Same UID, different accepted lease reused the old ticket") }
+            catch (_: IllegalStateException) { }
+        } finally { clients.session.signOut() }
+    }
     @Test fun sdkCancellationIsAnOperationFailureNotLifecycleCancellation(): Unit = runBlocking {
         val token = CancellationTokenSource()
         val source = TaskCompletionSource<String>(token.token)
@@ -558,9 +582,9 @@ class FirebaseJourneyTest {
         clients.session.login("A")
         val uid = checkNotNull(clients.auth.currentUser?.uid)
         val gate = SessionGate()
-        val ticket = checkNotNull(gate.change(uid))
-        val original = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
-        val replacement = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+        val ticket = checkNotNull(gate.change(clients.session.current()))
+        val original = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
+        val replacement = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
         val pending = com.google.android.gms.tasks.TaskCompletionSource<String>()
         clients.writes.start(uid) { pending.task }
         try {

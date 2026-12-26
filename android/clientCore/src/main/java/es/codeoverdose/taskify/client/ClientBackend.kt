@@ -4,8 +4,8 @@ import es.codeoverdose.taskify.demo.TaskInstant
 import es.codeoverdose.taskify.demo.TaskRecord
 
 /** The core accepts authenticated identity and confirmed projections, not SDK objects or endpoints. */
-data class ClientIdentity(val uid: String, val loginKey: String) {
-    init { require(uid.isNotBlank() && loginKey.isNotBlank()) }
+data class ClientIdentity(val uid: String, val loginKey: String, val lease: Long) {
+    init { require(uid.isNotBlank() && loginKey.isNotBlank() && lease > 0) }
 }
 fun interface ClientSubscription { fun close() }
 
@@ -13,7 +13,8 @@ interface ClientSession {
     fun current(): ClientIdentity?
     /** Deliver identity changes on the UI thread; late notifications must not be trusted as a new request result. */
     fun observe(changed: (ClientIdentity?) -> Unit): ClientSubscription
-    /** Return the exact confirmed identity for this request; an SDK notification alone is not acceptance. */
+    /** Return the exact confirmed UID and fresh process lease for this request. The gateway owns
+     * cancellation and late SDK cleanup for its own attempt, never revoking a newer accepted lease. */
     suspend fun login(key: String): ClientIdentity
     /** Immediately revoke local identity. A future provider port must also clear its credential state. */
     fun signOut()

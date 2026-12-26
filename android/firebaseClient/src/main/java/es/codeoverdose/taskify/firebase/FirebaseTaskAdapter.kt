@@ -32,8 +32,11 @@ object FirebaseTaskProjection {
 
 }
 
-class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: FirebaseFirestore, private val gate: SessionGate, private val writes: WriteFence) : ClientTaskRepository {
-    override fun hasRecovery(ticket: SessionTicket): Boolean = writes.hasRecovery(ticket.uid)
+class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: FirebaseFirestore, private val gate: SessionGate, private val writes: WriteFence, private val acceptedIdentity: () -> ClientIdentity?) : ClientTaskRepository {
+    override fun hasRecovery(ticket: SessionTicket): Boolean {
+        checkSession(ticket)
+        return writes.hasRecovery(ticket.uid)
+    }
     override fun recover(ticket: SessionTicket): Boolean {
         checkSession(ticket)
         return writes.recover(ticket.uid)
@@ -46,8 +49,12 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         checkSession(ticket)
         return result
     }
+    private fun acceptsSession(ticket: SessionTicket): Boolean {
+        val accepted = acceptedIdentity()
+        return accepted != null && accepted.uid == auth.currentUser?.uid && gate.accepts(ticket, accepted)
+    }
     private fun checkSession(ticket: SessionTicket) {
-        check(gate.accepts(ticket, auth.currentUser?.uid)) { "Session changed" }
+        check(acceptsSession(ticket)) { "Session changed or SDK identity was not accepted" }
     }
     private fun query(ticket: SessionTicket) = db.collection("tasks").whereEqualTo("userId", ticket.uid).limit((MAX_DEMO_TASKS + 1).toLong())
     private fun project(documents: List<DocumentSnapshot>, ticket: SessionTicket): List<TaskRecord> {
@@ -65,7 +72,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
     override fun watch(ticket: SessionTicket, changed: (List<TaskRecord>?, Exception?, Boolean) -> Unit): ClientSubscription {
         checkSession(ticket)
         val registration = query(ticket).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-            if (!gate.accepts(ticket, auth.currentUser?.uid)) return@addSnapshotListener
+            if (!acceptsSession(ticket)) return@addSnapshotListener
             if (error != null) changed(null, error, false)
             else if (snapshot != null) {
                 if (snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites()) changed(null, null, true)
@@ -102,7 +109,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
     override fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit): ClientSubscription {
         checkSession(ticket)
         val registration = historyQuery(ticket, cutoff).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
-            if (!gate.accepts(ticket, auth.currentUser?.uid)) return@addSnapshotListener
+            if (!acceptsSession(ticket)) return@addSnapshotListener
             if (error != null) changed(null, error, false)
             else if (snapshot != null) {
                 if (snapshot.metadata.isFromCache || snapshot.metadata.hasPendingWrites()) changed(null, null, true)

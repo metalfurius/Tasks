@@ -10,7 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 data class TaskifyUiState(
-    val uid: String? = null, val account: String? = null, val tasks: List<TaskRecord> = emptyList(),
+    val uid: String? = null, val account: String? = null, val sessionLease: Long? = null, val tasks: List<TaskRecord> = emptyList(),
     val loaded: Boolean = false, val loading: Boolean = false, val saving: Boolean = false,
     val error: Int? = null, val confirmed: Boolean = false, val tasksStale: Boolean = false,
     val formReset: Long = 0, val deleteReset: Long = 0,
@@ -59,9 +59,10 @@ class TaskifyViewModel(
                     // Raw provider/Auth notifications are not proof of a newly accepted login.
                     // Keep data cleared until the explicit request returns its exact confirmed UID.
                     if (loginPending) return@observe
+                    // Another valid window may own this newly accepted lease. Clear our local
+                    // view/ticket, never globally sign out in response to somebody else's callback.
                     acceptedIdentity = null
                     publishIdentity(null)
-                    if (identity != null) clients.session.signOut()
                 }
             } catch (_: Exception) {
                 authListener?.close()
@@ -77,7 +78,7 @@ class TaskifyViewModel(
         // Candidate is intentionally not configured: do not even evaluate its connection factory.
     }
     private fun publishIdentity(identity: ClientIdentity?) {
-        val ticket = gate.change(identity?.uid)
+        val ticket = gate.change(identity)
         subscriptionEpoch += 1
         operationEpoch += 1
         recovery = null
@@ -85,7 +86,7 @@ class TaskifyViewModel(
         listener?.close()
         listener = null
         loadingJob?.cancel()
-        mutableState.value = TaskifyUiState(uid = ticket?.uid, account = identity?.loginKey, loading = ticket != null)
+        mutableState.value = TaskifyUiState(uid = ticket?.uid, account = identity?.loginKey, sessionLease = identity?.lease, loading = ticket != null)
         if (ticket != null) reload(ticket)
     }
     fun login(account: String) {
@@ -100,11 +101,7 @@ class TaskifyViewModel(
                 val identity = auth.login(account)
                 if (attempt != loginEpoch || !loginPending) {
                     // A late result cannot select an account after cancellation or another login.
-                    if (!loginPending && identity != acceptedIdentity && identity == auth.current()) {
-                        acceptedIdentity = null
-                        publishIdentity(null)
-                        auth.signOut()
-                    }
+                    // The process gateway, not this obsolete ViewModel request, owns cleanup.
                     return@launch
                 }
                 check(identity.loginKey == account && identity == auth.current()) { "Unconfirmed identity" }
@@ -116,7 +113,6 @@ class TaskifyViewModel(
                     loginPending = false
                     acceptedIdentity = null
                     publishIdentity(null)
-                    auth.signOut()
                 }
                 throw cancelled
             } catch (_: Exception) {
@@ -124,7 +120,6 @@ class TaskifyViewModel(
                     loginPending = false
                     acceptedIdentity = null
                     publishIdentity(null)
-                    if (auth.current() != null) auth.signOut()
                     mutableState.value = TaskifyUiState(error = R.string.auth_error)
                 }
             }
@@ -151,7 +146,7 @@ class TaskifyViewModel(
         val ticket = gate.current() ?: return
         val clients = backend ?: return
         val repository = adapter ?: return
-        if (!gate.accepts(ticket, clients.session.current()?.uid)) return
+        if (!gate.accepts(ticket, clients.session.current())) return
         clearHistory()
         val request = historyEpoch
         val cutoff = TaskifyViews.cutoff()
@@ -159,10 +154,10 @@ class TaskifyViewModel(
         historyJob = viewModelScope.launch {
             try {
                 val rows = repository.listHistory(ticket, cutoff)
-                if (!gate.accepts(ticket, clients.session.current()?.uid) || request != historyEpoch) return@launch
+                if (!gate.accepts(ticket, clients.session.current()) || request != historyEpoch) return@launch
                 mutableState.value = mutableState.value.copy(history = rows, historyLoaded = true, historyLoading = false, historyError = false, historyStale = false)
                 historyListener = repository.watchHistory(ticket, cutoff) { rows, error, stale ->
-                    if (!gate.accepts(ticket, clients.session.current()?.uid) || request != historyEpoch) return@watchHistory
+                    if (!gate.accepts(ticket, clients.session.current()) || request != historyEpoch) return@watchHistory
                     mutableState.value = if (stale) {
                         mutableState.value.copy(historyStale = true)
                     } else if (error != null || rows == null) {
@@ -173,7 +168,7 @@ class TaskifyViewModel(
                 }
             } catch (cancelled: CancellationException) { throw cancelled }
             catch (_: Exception) {
-                if (gate.accepts(ticket, clients.session.current()?.uid) && request == historyEpoch) {
+                if (gate.accepts(ticket, clients.session.current()) && request == historyEpoch) {
                     mutableState.value = mutableState.value.copy(history = emptyList(), historyLoaded = false, historyLoading = false, historyError = true, historyStale = false)
                 }
             }
@@ -184,7 +179,7 @@ class TaskifyViewModel(
     private fun reload(ticket: SessionTicket) {
         val clients = backend ?: return
         val repository = adapter ?: return
-        if (!gate.accepts(ticket, clients.session.current()?.uid)) return
+        if (!gate.accepts(ticket, clients.session.current())) return
         listener?.close()
         loadingJob?.cancel()
         subscriptionEpoch += 1
@@ -195,7 +190,7 @@ class TaskifyViewModel(
         loadingJob = viewModelScope.launch {
             try {
                 val tasks = repository.list(ticket)
-                if (gate.accepts(ticket, clients.session.current()?.uid) && loading == operationEpoch) {
+                if (gate.accepts(ticket, clients.session.current()) && loading == operationEpoch) {
                     val savedAfterDeadline = repository.recover(ticket)
                     val prior = recovery?.takeIf { it.ticket == ticket }
                     val presentation = RecoveryPresentation.choose(savedAfterDeadline, prior != null,
@@ -210,7 +205,7 @@ class TaskifyViewModel(
                     if (savedAfterDeadline) prior?.onSaved?.invoke()
                     recovery = null
                     listener = repository.watch(ticket) { tasks, error, stale ->
-                        if (!gate.accepts(ticket, clients.session.current()?.uid) || watching != subscriptionEpoch || mutableState.value.saving) return@watch
+                        if (!gate.accepts(ticket, clients.session.current()) || watching != subscriptionEpoch || mutableState.value.saving) return@watch
                         mutableState.value = if (stale) {
                             mutableState.value.copy(tasksStale = true)
                         } else if (error != null || tasks == null) {
@@ -224,7 +219,7 @@ class TaskifyViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                if (gate.accepts(ticket, clients.session.current()?.uid) && loading == operationEpoch) {
+                if (gate.accepts(ticket, clients.session.current()) && loading == operationEpoch) {
                     mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, error = R.string.load_error)
                 }
             }
@@ -277,7 +272,7 @@ class TaskifyViewModel(
         val clients = backend ?: return
         val repository = adapter ?: return
         val before = mutableState.value
-        if (!before.loaded || before.loading || before.saving || before.tasksStale || !gate.accepts(ticket, clients.session.current()?.uid)) return
+        if (!before.loaded || before.loading || before.saving || before.tasksStale || !gate.accepts(ticket, clients.session.current())) return
         clearHistory()
         loadingJob?.cancel()
         operationEpoch += 1
@@ -287,7 +282,7 @@ class TaskifyViewModel(
             try {
                 operation(ticket, repository)
                 val tasks = repository.list(ticket)
-                if (gate.accepts(ticket, clients.session.current()?.uid) && operationId == operationEpoch) {
+                if (gate.accepts(ticket, clients.session.current()) && operationId == operationEpoch) {
                     repository.recover(ticket)
                     val currentPlanMatches = verifyAfter?.invoke(tasks) != false
                     mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, saving = false,
@@ -298,7 +293,7 @@ class TaskifyViewModel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                if (gate.accepts(ticket, clients.session.current()?.uid) && operationId == operationEpoch) {
+                if (gate.accepts(ticket, clients.session.current()) && operationId == operationEpoch) {
                     val pendingResult = repository.hasRecovery(ticket)
                     recovery = if (pendingResult) MutationRecovery(ticket, onSaved, verifyAfter) else null
                     // No retry/replay: a timed-out write may have committed. Explicit reload is required.
@@ -312,8 +307,19 @@ class TaskifyViewModel(
         }
     }
     override fun onCleared() {
+        loginEpoch += 1
+        loginPending = false
+        acceptedIdentity = null
+        gate.change(null)
+        subscriptionEpoch += 1
+        operationEpoch += 1
+        recovery = null
+        loadingJob?.cancel()
         clearHistory()
         listener?.close()
         authListener?.close()
+        mutableState.value = TaskifyUiState()
+        // Scope cancellation is propagated to the gateway's own attempt. Never revoke an
+        // established lease owned by another live model merely because this model was cleared.
     }
 }

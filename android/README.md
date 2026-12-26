@@ -233,14 +233,21 @@ Android client without weakening its safety boundary. It is not another independ
   subscriptions. It accepts explicitly supplied SDK clients and SessionGate/WriteFence, never initializes
   a Firebase project, discovers a host, loads configuration, or chooses production versus emulator.
   Its existing confirmed server reads, bounded lists, field writes, atomic history, order and fences
-  remain under the full Firebase Android/pinned Web SDK emulator journey. Only `:firebaseSandbox`
+  remain under the full Firebase Android/pinned Web SDK emulator journey. Three historical evidence
+  paths for adapter/order/history projections remain as explicit comment-only relocation pointers to the exact historical commit and sole
+  implementations; immutable knowledge records and the knowledge validator are unchanged. Only `:firebaseSandbox`
   initializes the fixed fake project and fixed 10.0.2.2 endpoints, requiring emulator hardware, with
   the same dedicated application ID and backup/network rules.
 - The session port exposes only an explicit confirmed UID for the login request, not raw SDK callbacks.
   The shared ViewModel binds attempts/generation and ignores detached callbacks; a late or mismatched
   login cannot select an account or load tasks. The process-lived synthetic emulator gateway keeps
   an outstanding SDK login Task fenced until settlement, exposes only accepted identities, and
-  signs out a later unaccepted SDK identity even when no Activity is observing. Synthetic JVM tests
+  signs out a later unaccepted SDK identity even when no Activity is observing. The real transport
+  requires both raw SDK UID and the accepted gateway identity with a fresh process lease for
+  every ticket. A coalesced same-UID login cannot reuse the prior lease or saved UI drafts. Clearing
+  a ViewModel invalidates its original gate/epochs while preserving an established process session;
+  a different live model's accepted identity clears the old local view without signing out that
+  newer session. The gateway alone owns cleanup of its cancelled/stale SDK attempt. Synthetic JVM tests
   exercise cancellation/error, same-key stale request, wrong UID/key, sign-out, old task/history
   callbacks, cache gating and confirmed CRUD via injected ports. Real emulator journeys exercise the
   same extracted ViewModel and transport, not a parallel test-only state machine.

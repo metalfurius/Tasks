@@ -59,6 +59,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     const adapter = await read('android/firebaseClient/src/main/java/es/codeoverdose/taskify/firebase/FirebaseTaskAdapter.kt');
     const create = adapter.split('suspend fun create(')[1]?.split('suspend fun edit(')[0];
     assert.ok(create);
+    assert.match(adapter, /accepted.uid == auth.currentUser\?\.uid && gate.accepts\(ticket, accepted\)/);
     assert.doesNotMatch(adapter, /10\.0\.2\.2|demo-taskify-native|FirebaseApp\.initializeApp|useEmulator|google-services/);
     assert.match(create, /db\.batch\(\)/);
     assert.doesNotMatch(create, /transaction\.get\(ref\)/);

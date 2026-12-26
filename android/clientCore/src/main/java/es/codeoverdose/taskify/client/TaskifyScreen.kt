@@ -44,7 +44,7 @@ fun TaskifyApp(model: TaskifyViewModel) {
         error = Color(0xFFFFA4A4),
     )) {
         val state by model.state.collectAsStateWithLifecycle()
-        key(state.uid) { Surface(Modifier.fillMaxSize()) { TaskifyTasks(state, model) } }
+        key(state.uid, state.sessionLease) { Surface(Modifier.fillMaxSize()) { TaskifyTasks(state, model) } }
     }
 }
 private fun dateText(task: TaskRecord): String = task.dueDate?.let {

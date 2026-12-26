@@ -18,7 +18,7 @@ class EmulatorBackend private constructor(val auth: FirebaseAuth, val db: Fireba
     // The SDK can outlive an Activity/ViewModel, so pending writes must have the same process lifetime.
     val writes = WriteFence()
     val session: ClientSession = EmulatorSession(auth)
-    fun client(gate: SessionGate): ClientBackend = ClientBackend(session, FirebaseTaskAdapter(auth, db, gate, writes))
+    fun client(gate: SessionGate): ClientBackend = ClientBackend(session, FirebaseTaskAdapter(auth, db, gate, writes) { session.current() })
     companion object {
         const val PROJECT = "demo-taskify-native"
         const val HOST = "10.0.2.2"
@@ -64,15 +64,18 @@ private class EmulatorSession(private val auth: FirebaseAuth) : ClientSession {
     private var epoch = 0L
     private var active = false
 
-    private fun raw(): ClientIdentity? = auth.currentUser?.let { user ->
+    private data class RawIdentity(val uid: String, val loginKey: String)
+    private fun raw(): RawIdentity? = auth.currentUser?.let { user ->
         val key = when (user.email) {
             EmulatorBackend.email("A") -> "A"
             EmulatorBackend.email("B") -> "B"
             else -> "unexpected"
         }
-        ClientIdentity(user.uid, key)
+        RawIdentity(user.uid, key)
     }
-    @Synchronized override fun current(): ClientIdentity? = accepted?.takeIf { it == raw() }
+    private fun matchesRaw(identity: ClientIdentity?, sdkIdentity: RawIdentity?): Boolean =
+        identity != null && sdkIdentity != null && identity.uid == sdkIdentity.uid && identity.loginKey == sdkIdentity.loginKey
+    @Synchronized override fun current(): ClientIdentity? = accepted?.takeIf { matchesRaw(it, raw()) }
 
     init {
         // Backend/SDK outlives Activities. In particular, clean up a late sign-in after its owner
@@ -80,7 +83,7 @@ private class EmulatorSession(private val auth: FirebaseAuth) : ClientSession {
         auth.addAuthStateListener {
             synchronized(this) {
                 val sdkIdentity = raw()
-                if (accepted != sdkIdentity) accepted = null
+                if (!matchesRaw(accepted, sdkIdentity)) accepted = null
                 if (sdkIdentity != null && accepted == null && !active) auth.signOut()
             }
             notifyObservers()
@@ -124,9 +127,10 @@ private class EmulatorSession(private val auth: FirebaseAuth) : ClientSession {
             val identity = synchronized(this) {
                 val value = checkNotNull(raw())
                 check(epoch == ticket && active && value.loginKey == key && value.uid == result.user?.uid)
-                accepted = value
+                val confirmed = ClientIdentity(value.uid, value.loginKey, ticket)
+                accepted = confirmed
                 active = false
-                value
+                confirmed
             }
             notifyObservers()
             return identity
