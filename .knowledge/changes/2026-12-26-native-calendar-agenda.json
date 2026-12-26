@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-calendar-agenda",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Add a true native monthly task agenda with exact local-date grouping, reachable undated/global views, safe shared actions, owner-scoped read continuity and honest capacity limits without new backend or permissions.",
+  "documents": ["README.md"],
+  "evidence": ["android/README.md", "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViews.kt", "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskCalendarControls.kt", "android/clientCore/src/test/java/es/codeoverdose/taskify/client/TaskCalendarProjectionTest.kt", "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalCalendarJourneyTest.kt", "android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseJourneyTest.kt"]
+}

@@ -95,7 +95,7 @@ class PersonalGravityFidelityTest {
             // Judge compares the same six-task actual screenshots; this bound
             // prevents the former oversized header and needless utility space.
             assertTrue("Compact upper area before hero is at most 120dp: " + upperDp, upperDp <= 120f)
-            for (tag in listOf("toggle-search", "account-menu", "order-mode")) {
+            for (tag in listOf("toggle-search", "account-menu", "view-mode")) {
                 val action = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
                 assertTrue(tag + " full 48dp target", action.width >= 48 * density - 1 && action.height >= 48 * density - 1)
                 assertTrue(tag + " is inside compact header", action.top >= header.top - 1 && action.bottom <= header.bottom + 1)
@@ -123,7 +123,8 @@ class PersonalGravityFidelityTest {
                 compose.onNodeWithTag("visual-theme-" + theme.id).assertExists()
                 capture("gravity-e-native-" + theme.id + ".png")
             }
-            compose.onNodeWithTag("order-mode").performClick()
+            compose.onNodeWithTag("view-mode").performClick()
+            compose.onNodeWithTag("order-mode").assertIsDisplayed().assertIsEnabled().performClick()
             compose.onNodeWithTag("gravity-focus").assertDoesNotExist()
             for (row in rows.values) {
                 compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("task-" + row.id))
@@ -171,7 +172,7 @@ class PersonalGravityFidelityTest {
                 assertTrue(bounds.width >= 48 * density - 1 && bounds.height >= 48 * density - 1)
             }
             compose.onNodeWithTag("account").assertTextEquals("PRUEBA PERSONAL · SIN CUENTA REAL").assertIsDisplayed()
-            for (tag in listOf("pending", "completed", "history", "add-task", "account-menu", "toggle-search", "order-mode")) target(compose.onNodeWithTag(tag))
+            for (tag in listOf("pending", "completed", "history", "add-task", "account-menu", "toggle-search", "view-mode")) target(compose.onNodeWithTag(tag))
             compose.onNodeWithTag("pending").assertContentDescriptionEquals("Pendientes")
             compose.onNodeWithTag("completed").assertContentDescriptionEquals("Completadas")
             compose.onNodeWithTag("history").assertContentDescriptionEquals("Historial")

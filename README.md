@@ -18,18 +18,19 @@ current product or a migration destination. Read [the native contract](android/R
 for identity, uncertainty, signing, reminder and privacy limits. Desktop web remains available
 at [codeoverdose.es/Tasks](https://codeoverdose.es/Tasks/), with unchanged published assets.
 
-**Next release is a prerelease, not stable 1.0.** Its first reliability improvement keeps the
-same accepted process/model's last successful server list readable during a transient read
-failure or ambiguous write result, with an explicit read-only/last-confirmed-time label and
-safe server retry. It does not restore identity, write offline, replay actions, persist task
-content or recover a previous process's snapshot. No new backend, permission or retention
-contract is introduced.
+**The next release is a prerelease, not stable 1.0.** Native Calendar is now a monthly
+agenda over the same accepted, confirmed task list: dated day groups, month navigation,
+imported overdue dates and a reachable all-month “Sin fecha” bucket. It is an internal task
+view, not Google/device-calendar integration. It adds no query, permission, backend or task
+storage. The existing same-model last-confirmed read-only presentation survives failures,
+including an historical month; no confirmed data is never labeled an empty month. Cold
+identity and durable offline/write replay remain explicitly outside this cut.
 
 ### Gates toward a real 1.0
 
 1. Close reproducible core reliability gaps first: same-session read continuity, draft safety,
    ambiguous-write recovery, owner/lease boundaries, deliberate deletion and capacity/error UX.
-2. Deliver real useful views in bounded native slices (Calendar/agenda next, then Kanban using
+2. Complete acceptance of real useful views in bounded native slices (Calendar/agenda, then Kanban using
    existing pending/completed state), with local-time semantics and existing mutation routes.
    The date picker is **not** a task calendar. Web sidebar placeholders are not delivered views.
 3. Reconcile the documented EN/ES/FR roadmap, offline/cold-process expectations and supported
@@ -360,3 +361,34 @@ callbacks, same UID/new lease, stale metadata, immutable copies, all write gates
 explicit recovery with one create/history entry. Web assets, Firebase rules and private signing
 remain unchanged. Template versionCode 7 / `0.9.1-continuity`, with a separately compiled synthetic
 version 8 upgrade probe; no stable-1.0 or physical-device claim.
+
+
+### AN-06b — Native Calendar monthly agenda (prerelease)
+
+Vistas exposes Lista, Calendario and existing full-list Ordenar without an extra permanent
+navigation bar. Calendar groups the full accepted owner/filter/search projection by exact
+TaskInstant local date; day groups are chronological and same-day tasks use exact due
+seconds/nanos/ID ordering. Undated tasks keep canonical manual order and remain reachable
+across months. Date navigation does not set due dates or issue writes; Add and existing
+edit/complete/reopen/delete reuse the sole native task routes. Ordering still requires the
+fresh, unfiltered, full pending list. The PC web and its 41 published assets are untouched.
+
+Month jump destinations include every owned confirmed date plus today, including overdue
+imports outside the editor's new-date window. Calendar is scoped to the existing 200-task
+confirmed snapshot contract: the adapter queries 201 and rejects overflow, never publishes
+a truncated month. The native core also rejects oversized projections before presentation.
+There is no new per-month query or pagination claim. Literal search distinguishes no matches
+in this month from results elsewhere in Lista or Sin fecha. History remains independent.
+
+A refresh failure retains the same accepted model/session's historical month, with explicit
+last-confirmed time and read-only controls; first failure is unavailable, not empty. Owner,
+lease and cold-model boundaries remove prior state. Same-model recreation retains the chosen
+month; resume and next local midnight re-evaluate the display clock/zone, and Hoy uses the
+current local month without rewriting any task instant. No stale hero, ACK, haptic or reminder
+is authorized. Existing deliberate-delete generations remain authoritative.
+
+Pure JVM date/zone/nanos/capacity tests, actual personal Compose journeys at 320dp/150% in the
+four approved Gravity themes, and an actual Firebase-emulator month/offline/editor round trip
+are mandatory alongside every existing gate. VersionCode 8 / 0.9.2-agenda is a prerelease;
+the isolated same-signer upgrade probe compiles 9. No physical Google/device acceptance,
+process-death persistence, Android calendar permission or stable-1.0 claim is implied.

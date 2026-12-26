@@ -33,6 +33,7 @@ import es.codeoverdose.taskify.demo.TaskRecord
 import java.io.File
 import java.time.Instant
 import java.time.LocalDate
+import java.time.YearMonth
 import java.time.LocalDateTime
 import java.time.ZoneId
 import java.util.Locale
@@ -157,10 +158,16 @@ class FirebaseJourneyTest {
             }
             tag in setOf("add-task", "toggle-search", "account-menu", "confirm-delete", "history", "pending", "completed") -> waitFor(hasTestTag(tag))
             tag in setOf("date-next", "cancel-date-picker", "cancel-time-picker", "toggle-time-input", "apply-date", "time-back", "appearance-settings") -> waitFor(hasTestTag(tag))
-            tag == "order-mode" -> {
-                // Wide header places this outside the list; compact layout
-                // keeps it in the scrollable status row.
+            tag == "view-mode" -> {
                 if (compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isEmpty()) scroll(hasTestTag(tag))
+                compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
+            }
+            tag.startsWith("view-") || tag.startsWith("calendar-jump-") -> waitFor(hasTestTag(tag))
+            tag == "order-mode" -> {
+                // The real Vistas menu owns List/Calendar/full-list ordering.
+                if (compose.onAllNodesWithTag("view-mode").fetchSemanticsNodes().isEmpty()) scroll(hasTestTag("view-mode"))
+                compose.onNodeWithTag("view-mode").assertIsDisplayed().performClick()
+                waitFor(hasTestTag(tag))
                 compose.onNodeWithTag(tag).assertIsDisplayed().assertIsEnabled()
             }
             tag in setOf("save", "cancel-editor", "editor-retry", "date", "clear-date") -> {
@@ -1177,6 +1184,69 @@ class FirebaseJourneyTest {
             clients.signOutAccepted()
         }
     }
+    @Test fun nativeCalendarUsesRealConfirmedTasksAndRetainsTheExactMonthOffline(): Unit = runBlocking {
+        val clients = EmulatorBackend.get(context)
+        clients.signOutAccepted()
+        var originalText: String? = null
+        try {
+            ActivityScenario.launch(EmulatorActivity::class.java).use {
+                login("A")
+                val original = list().single { it.id == "fixture-2" }
+                originalText = checkNotNull(original.getString("text"))
+                val due = checkNotNull(original.getTimestamp("dueDate"))
+                val localDay = TaskInstant(due.seconds, due.nanoseconds).localDate(ZoneId.systemDefault())
+                val month = YearMonth.from(localDay)
+                val owner = checkNotNull(clients.session.current()).uid
+                val tasksBefore = list().associate { it.id to it.data }
+                val historyBefore = clients.db.collection("history").whereEqualTo("userId", owner).get(Source.SERVER).confirmed().size()
+                click("view-mode"); click("view-calendar")
+                waitFor(hasTestTag("calendar-title"))
+                compose.onNodeWithTag("gravity-focus").assertDoesNotExist()
+                click("calendar-month"); click("calendar-jump-" + month)
+                scroll(hasTestTag("calendar-day-" + localDay))
+                compose.onNodeWithTag("calendar-day-" + localDay).assertIsDisplayed()
+                scroll(hasTestTag("task-fixture-2"))
+                compose.onAllNodesWithTag("task-fixture-2").assertCountEquals(1)
+                click("calendar-next"); click("calendar-previous"); click("calendar-undated"); click("calendar-undated")
+                assertEquals(tasksBefore, list().associate { it.id to it.data })
+                assertEquals(historyBefore, clients.db.collection("history").whereEqualTo("userId", owner).get(Source.SERVER).confirmed().size())
+                clients.db.disableNetwork().confirmed()
+                waitFor(hasTestTag("tasks-stale"))
+                click("retry")
+                waitFor(hasTestTag("error")); waitFor(hasTestTag("last-confirmed"))
+                scroll(hasTestTag("task-fixture-2"))
+                compose.onAllNodesWithTag("task-fixture-2").assertCountEquals(1)
+                compose.onNodeWithTag("task-menu-fixture-2").assertIsNotEnabled()
+                compose.onNodeWithTag("calendar-empty").assertDoesNotExist()
+                compose.onNodeWithTag("gravity-focus").assertDoesNotExist()
+                captureEvidence("firebase-calendar-stale.png")
+                clients.db.enableNetwork().confirmed(); click("retry"); ready()
+                scroll(hasTestTag("calendar-month"))
+                compose.onNodeWithTag("calendar-month").assertTextContains(month.format(java.time.format.DateTimeFormatter.ofPattern("LLLL uuuu", Locale.forLanguageTag("es-ES"))), substring = true)
+                click("edit-fixture-2")
+                type("draft", "Calendario SDK literal <b>sin cambiar fecha</b>")
+                click("save"); ready()
+                val changed = list().single { it.id == "fixture-2" }
+                assertEquals("Calendario SDK literal <b>sin cambiar fecha</b>", changed.getString("text"))
+                assertEquals(due, changed.getTimestamp("dueDate"))
+                click("edit-fixture-2"); type("draft", checkNotNull(originalText)); click("save"); ready()
+                assertEquals(tasksBefore, list().associate { it.id to it.data })
+                val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+                File(evidence, "firebase-calendar-contract.json").writeText(
+                    """{"actualSdkMonthProjection":true,"pastImportedVisible":true,"localDayExact":true,"navigationWritesZero":true,"historicalMonthRetainedOffline":true,"readOnlyOffline":true,"explicitServerRetry":true,"sameMonthRecovered":true,"sharedEditorPreservesDueNanos":true,"taskDataRestored":true,"productionData":false}""")
+            }
+        } finally {
+            clients.db.enableNetwork().confirmed()
+            // Restore only this exact synthetic fixture text if an assertion interrupted editing.
+            originalText?.let { value ->
+                val row = clients.db.collection("tasks").document("fixture-2").get(Source.SERVER).confirmed()
+                if (row.exists() && row.getString("userId") == clients.auth.currentUser?.uid && row.getString("text") != value)
+                    row.reference.update("text", value).confirmed()
+            }
+            clients.signOutAccepted()
+        }
+    }
+
     @Test fun realAcknowledgedWriteReadFailureRetainsOnlyPriorProjectionUntilExplicitServerRecovery(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
         clients.signOutAccepted(); clients.session.login("A")

@@ -149,7 +149,7 @@ try {
     ], { stdio: 'inherit', timeout: 600000, env: { ...process.env, JAVA_HOME: process.env.TASKIFY_GRADLE_JAVA_HOME } });
     const nativePassed = result.status === 0;
     if (!nativePassed) console.log('Collecting available synthetic screenshots from failed suite; no passing receipt will be written.');
-    for (const nativeEvidence of ['firebase-read-continuity-draft.png', 'firebase-read-continuity-contract.json', 'firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png', 'firebase-native-feedback.png', 'firebase-native-home-density.json', 'firebase-native-focus-target.png', 'firebase-native-gravity-empty.png', 'firebase-native-gravity-error.png', 'firebase-native-date-picker.png', 'firebase-native-time-picker.png', 'firebase-native-date-selected.png', 'firebase-native-date-contract.json', 'firebase-native-theme-light.png', 'firebase-native-theme-sepia.png', 'firebase-native-theme-midnight.png', 'firebase-native-theme-midnight-restored.png', 'firebase-native-theme-dark.png', 'firebase-native-theme-contract.json']) {
+    for (const nativeEvidence of ['firebase-calendar-contract.json', 'firebase-calendar-stale.png', 'firebase-read-continuity-draft.png', 'firebase-read-continuity-contract.json', 'firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png', 'firebase-native-feedback.png', 'firebase-native-home-density.json', 'firebase-native-focus-target.png', 'firebase-native-gravity-empty.png', 'firebase-native-gravity-error.png', 'firebase-native-date-picker.png', 'firebase-native-time-picker.png', 'firebase-native-date-selected.png', 'firebase-native-date-contract.json', 'firebase-native-theme-light.png', 'firebase-native-theme-sepia.png', 'firebase-native-theme-midnight.png', 'firebase-native-theme-midnight-restored.png', 'firebase-native-theme-dark.png', 'firebase-native-theme-contract.json']) {
         const pull = spawnSync('adb', [
             'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/' + nativeEvidence,
             path.join(root, evidence, nativeEvidence),
@@ -162,6 +162,8 @@ try {
     const nativeDate = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-native-date-contract.json'), 'utf8'));
     const readContinuity = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-read-continuity-contract.json'), 'utf8'));
     assert.deepEqual(readContinuity, { realSdkCommit: true, actualServerReadFailedOffline: true, priorProjectionRetained: true, readOnlyUntilServer: true, noReplay: true, oneCreateOneHistory: true, explicitRecovery: true, durableOffline: false });
+    const calendarAgenda = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-calendar-contract.json'), 'utf8'));
+    assert.deepEqual(calendarAgenda, { actualSdkMonthProjection: true, pastImportedVisible: true, localDayExact: true, navigationWritesZero: true, historicalMonthRetainedOffline: true, readOnlyOffline: true, explicitServerRetry: true, sameMonthRecovered: true, sharedEditorPreservesDueNanos: true, taskDataRestored: true, productionData: false });
     const nativeThemes = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-native-theme-contract.json'), 'utf8'));
     assert.deepEqual(nativeThemes, { modes: ['light','sepia','midnight','dark'], restored: 'midnight', sameTasks: true, privateDiskPreference: true, renderedBarContrast: true });
     assert.ok(typeof nativeDate.id === 'string' && nativeDate.id.length > 0 && Number.isInteger(nativeDate.seconds) && nativeDate.nanoseconds === 0);
@@ -269,7 +271,7 @@ try {
         status: 'passed', project, production: false, googleSignIn: false, physicalAndroid: false,
         androidRuntimeApi: 36, taskCount: roundtrip.records.length, nativeWebSdkRoundTrip: true, nativeHomeVisibleRows,
         nativeDatePickerCivil: true, nativeDatePickerDuePrecision: true, nativePersistedDateClear: true, nativeProvisionalDateRotation: true, nativeLocalThemes: nativeThemes.modes, nativeThemeRestored: nativeThemes.restored, nativeThemePrivateDiskPreference: true, nativeThemeRenderedBarContrast: true,
-        realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity,
+        realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda,
         historyReadOnly30DayWindow: true, historyConfirmedLiveUpdate: true, historyFixtureCount: roundtrip.recentFixtureIds.length,
         unicodeLiteralTaskSearch: true, historyForeignReadDenied: true,
         nativeWebSdkPendingOrder: true, orderFixtureCount: orderAfter.records.length, pendingOrderIds: expectedOrder,
