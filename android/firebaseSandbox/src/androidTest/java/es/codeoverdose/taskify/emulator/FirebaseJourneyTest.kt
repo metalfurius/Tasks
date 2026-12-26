@@ -277,11 +277,6 @@ class FirebaseJourneyTest {
     ): String {
         click("date")
         waitFor(hasTestTag("calendar-picker"))
-        // This journey starts with an empty due date. At a month boundary, navigate
-        // forward rather than falling back to the already-selected default today.
-        if (day.month != LocalDate.now().month) {
-            compose.onNodeWithContentDescription("next month", substring = true, ignoreCase = true).assertIsDisplayed().assertIsEnabled().performClick()
-        }
         // AndroidX Material3 Day semantics expose the full localized date, not the painted
         // day number. Use its native accessible formatter to target the actual calendar cell.
         val description = checkNotNull(DatePickerDefaults.dateFormatter().formatDate(
@@ -289,6 +284,12 @@ class FirebaseJourneyTest {
         val cell = (hasText(description, substring = true) or hasContentDescription(description, substring = true)) and
             hasClickAction() and hasAnyAncestor(hasTestTag("calendar-picker"))
         try {
+            // At a month boundary, move forward only if the exact target isn't already
+            // present in the actual displayed month; never select the default today instead.
+            if (compose.onAllNodes(cell).fetchSemanticsNodes().isEmpty() && day.month != LocalDate.now().month) {
+                compose.onNodeWithContentDescription("next month", substring = true, ignoreCase = true).assertIsDisplayed().assertIsEnabled().performClick()
+            }
+            waitFor(cell)
             compose.onAllNodes(cell).assertCountEquals(1)
             compose.onNode(cell).assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
             compose.onNode(cell).assertIsSelected()
@@ -338,8 +339,24 @@ class FirebaseJourneyTest {
         waitFor(hasTestTag("apply-date") and isEnabled())
         compose.onNodeWithTag("apply-date").assertIsDisplayed().performClick()
         val canonical = TaskDatePolicy.pickerCivil(TaskDatePolicy.pickerDayMillis(day), hour, minute)
-        waitFor(hasTestTag("selected-date"))
-        assertDateSummary(TaskDatePolicy.summarize(canonical))
+        val expectedSummary = TaskDatePolicy.summarize(canonical)
+        try {
+            // The selected-date Text is a child of the OutlinedButton and is merged into
+            // that button for accessibility. Await the actual dialog closure plus the
+            // exact updated child summary in the unmerged tree, not merely an old tag.
+            compose.waitUntil(20000) {
+                compose.onAllNodesWithTag("apply-date").fetchSemanticsNodes().isEmpty() &&
+                    compose.onAllNodesWithTag("time-picker-dialog", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() &&
+                    compose.onAllNodesWithTag("editor-sheet").fetchSemanticsNodes().size == 1 &&
+                    compose.onAllNodes(hasTestTag("selected-date") and hasText(expectedSummary), useUnmergedTree = true)
+                        .fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithTag("date").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("selected-date", useUnmergedTree = true).assertIsDisplayed().assertTextEquals(expectedSummary)
+        } catch (failure: Throwable) {
+            runCatching { compose.onRoot(useUnmergedTree = true).printToLog("TaskifyDateApply") }
+            throw failure
+        }
         return canonical
     }
 

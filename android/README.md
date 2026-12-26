@@ -356,14 +356,15 @@ remain isolated.
 - Web MessageProvider welcome, workload, successful task action/achievement toasts: selected
   native text feedback now implemented. Upcoming/overdue reminder analysis and foreground messages
   remain to be integrated with actual dates and truthful permission/error states.
-- Web Light/Dark/Sepia/Midnight themes and persistent preference: native currently uses the
-  existing dark palette only; native theme preference and remaining modes are pending.
+- Web Light/Dark/Sepia/Midnight themes and persistent preference: AN-03b used the existing
+  dark palette only; AN-03c below now supplies all four and native local preference.
 - Actual web history/pending/all-data clear controls and service operations: native bulk cleanup is
   pending a separately reviewed destructive confirmation/progress/recovery design, never exercised
   on actual production records in tests. Foreground due/overdue warnings are not proof of existing
   Android system notification support; native system permissions/reminders/widgets are separate.
-- Web date entry and drag order: native date/time picker and richer gesture interaction remain;
-  current menus supply accessible neighbor ordering without introducing destructive swipes.
+- Web date entry and drag order: AN-03c below supplies the native date/time picker; richer
+  gesture interaction remains. Current menus supply accessible neighbor ordering without
+  introducing destructive swipes.
 - Calendar, Kanban, collaboration and complete translation modes remain web placeholders/backlog,
   not delivered web capabilities to pretend native already supports. See the root roadmap.
 - Actual Google/Firebase identity, stable private signing/updates, physical device and durable
