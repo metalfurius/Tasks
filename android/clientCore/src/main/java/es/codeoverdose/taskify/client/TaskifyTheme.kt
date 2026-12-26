@@ -6,6 +6,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
@@ -138,23 +139,33 @@ enum class TaskTheme(val id: String, val label: Int, val dark: Boolean, val pale
 object TaskThemePreferences {
     private const val FILE = "taskify_visual_v1"
     private const val KEY = "theme"
+    private const val TOUCH_KEY = "touch_feedback"
     fun read(context: Context): TaskTheme = TaskTheme.fromId(runCatching {
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getString(KEY, null)
     }.getOrNull())
     fun write(context: Context, theme: TaskTheme) {
         context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putString(KEY, theme.id).apply()
     }
+    // Enabled means defer to Android's touch feedback setting, not bypass it.
+    fun touchFeedback(context: Context): Boolean = runCatching {
+        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(TOUCH_KEY, true)
+    }.getOrDefault(false)
+    fun writeTouchFeedback(context: Context, enabled: Boolean) {
+        context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE).edit().putBoolean(TOUCH_KEY, enabled).apply()
+    }
 }
 
 @Composable
-internal fun TaskThemeDialog(theme: TaskTheme, onSelect: (TaskTheme) -> Unit, onClose: () -> Unit) {
+internal fun TaskThemeDialog(theme: TaskTheme, touchFeedback: Boolean, onTouchFeedback: (Boolean) -> Unit,
+    onSelect: (TaskTheme) -> Unit, onClose: () -> Unit) {
     AlertDialog(
         onDismissRequest = onClose,
         title = { Text(stringResource(R.string.appearance)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()).selectableGroup().testTag("theme-dialog"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).testTag("theme-dialog"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(stringResource(R.string.appearance_local), style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.selectableGroup()) {
                 for (choice in TaskTheme.entries) {
                     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .selectable(selected = choice == theme, onClick = { onSelect(choice) }, role = Role.RadioButton)
@@ -169,8 +180,23 @@ internal fun TaskThemeDialog(theme: TaskTheme, onSelect: (TaskTheme) -> Unit, on
                         }
                     }
                 }
+                }
+                HorizontalDivider(Modifier.padding(top = 6.dp, bottom = 2.dp))
+                Row(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .toggleable(value = touchFeedback, role = Role.Switch, onValueChange = onTouchFeedback)
+                    .testTag("touch-feedback"), verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f)) {
+                        Text(stringResource(R.string.touch_feedback), style = MaterialTheme.typography.bodyLarge)
+                        Text(stringResource(R.string.touch_feedback_detail), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    Switch(checked = touchFeedback, onCheckedChange = null)
+                }
+                Text(stringResource(R.string.motion_system), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
-        confirmButton = { TextButton(onClick = onClose) { Text(stringResource(R.string.close)) } },
+        confirmButton = { TextButton(onClick = onClose, modifier = Modifier.testTag("appearance-close")) { Text(stringResource(R.string.close)) } },
     )
 }

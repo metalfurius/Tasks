@@ -3,6 +3,7 @@ package es.codeoverdose.taskify.client
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -12,6 +13,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.State
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -19,7 +23,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
@@ -49,8 +55,9 @@ internal fun GravityMark(modifier: Modifier = Modifier, color: Color = MaterialT
 }
 
 @Composable
-internal fun GravityFocusCard(focus: GravityFocus, dueSummary: String?, pendingCount: Int, theme: TaskTheme, onOpen: (String) -> Unit) {
+internal fun GravityFocusCard(focus: GravityFocus, dueSummary: String?, pendingCount: Int, theme: TaskTheme, entrance: State<Float>, onOpen: (String) -> Unit) {
     val next = focus.next
+    val expandedText = LocalDensity.current.fontScale >= 1.3f
     val jumpLabel = stringResource(R.string.gravity_open_due)
     val modifier = if (next == null) Modifier else Modifier.clickable(
         onClickLabel = jumpLabel, role = Role.Button, onClick = { onOpen(next.id) },
@@ -81,7 +88,11 @@ internal fun GravityFocusCard(focus: GravityFocus, dueSummary: String?, pendingC
                     Text(stringResource(R.string.gravity_next_due), Modifier.weight(1f),
                         style = MaterialTheme.typography.labelSmall.copy(letterSpacing = 0.7.sp),
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (next != null) Canvas(Modifier.size(16.dp)) {
+                    if (next != null) Canvas(Modifier.size(16.dp).graphicsLayer {
+                        val progress = entrance.value
+                        translationX = (1f - progress) * (-3.dp.toPx())
+                        rotationZ = -12f * (1f - progress)
+                    }) {
                         val w = size.width
                         val stroke = 1.6.dp.toPx()
                         drawLine(orbit, Offset(w * 0.2f, w * 0.8f), Offset(w * 0.78f, w * 0.2f), stroke, StrokeCap.Round)
@@ -96,10 +107,16 @@ internal fun GravityFocusCard(focus: GravityFocus, dueSummary: String?, pendingC
                 }
                 Text(title, Modifier.fillMaxWidth().testTag("gravity-focus-title"),
                     style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    maxLines = if (next == null && expandedText) 2 else 1, overflow = TextOverflow.Ellipsis,
                     color = if (next == null && focus.overdue > 0) Color(theme.palette.due)
                     else MaterialTheme.colorScheme.onPrimaryContainer)
-                if (next != null && dueSummary != null) {
+                if (next != null && dueSummary != null && expandedText) {
+                    Text(dueSummary, Modifier.fillMaxWidth().testTag("gravity-focus-date"),
+                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                        color = Color(theme.palette.due))
+                    if (focus.overdue > 0) Text(pluralStringResource(R.plurals.gravity_overdue_count, focus.overdue, focus.overdue),
+                        color = Color(theme.palette.due), style = MaterialTheme.typography.labelSmall)
+                } else if (next != null && dueSummary != null) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(dueSummary, Modifier.weight(1f, fill = false).testTag("gravity-focus-date"),
                             style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
@@ -111,10 +128,40 @@ internal fun GravityFocusCard(focus: GravityFocus, dueSummary: String?, pendingC
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(stringResource(TaskPersonality.workload(pendingCount)), Modifier.testTag("personality-workload"),
                     style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    maxLines = if (expandedText) 2 else 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }
+}
+
+/** The selection is immediately truthful; only the decorative surface tint eases. */
+@Composable
+internal fun GravityFilter(label: String, tag: String, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val background by GravityMotion.selection(
+        if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.background, "gravity-filter-background")
+    val border by GravityMotion.selection(
+        if (selected) Color.Transparent else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), "gravity-filter-outline")
+    Surface(modifier.heightIn(min = 48.dp).testTag(tag)
+        .selectable(selected = selected, enabled = enabled, role = Role.RadioButton, onClick = onClick),
+        shape = RoundedCornerShape(16.dp), color = background, border = BorderStroke(1.dp, border)) {
+        Box(Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(horizontal = 16.dp, vertical = 4.dp),
+            contentAlignment = Alignment.CenterStart) {
+            Text(label, color = if (enabled && selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The real applied acknowledgment gets one decorative checkmark; no delayed text. */
+@Composable
+internal fun GravityReceiptMark(receipt: TaskFeedback, color: Color) {
+    val progress = GravityMotion.accent(receipt.lease to receipt.operationId)
+    GravityMark(Modifier.graphicsLayer {
+        val value = progress.value
+        scaleX = 0.82f + 0.18f * value
+        scaleY = scaleX
+        rotationZ = -12f * (1f - value)
+    }, color)
 }
 
 private enum class DockIcon { TASKS, HISTORY, ADD }
@@ -162,15 +209,18 @@ internal fun GravityDock(history: Boolean, canNavigate: Boolean, canAdd: Boolean
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     DockTab(stringResource(R.string.gravity_tasks), "dock-tasks", DockIcon.TASKS, !history, canNavigate, Modifier.weight(1f), onTasks)
                     val add = stringResource(R.string.draft_label)
+                    val addSource = remember { MutableInteractionSource() }
+                    val addScale = GravityMotion.pressed(addSource)
                     Surface(
-                        onClick = onAdd, enabled = canAdd,
+                        onClick = onAdd, enabled = canAdd, interactionSource = addSource,
                         modifier = Modifier.size(54.dp).testTag("add-task").semantics { contentDescription = add },
                         shape = CircleShape,
                         color = if (canAdd) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
                         contentColor = if (canAdd) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            GravityDockIcon(DockIcon.ADD, if (canAdd) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
+                            GravityDockIcon(DockIcon.ADD, if (canAdd) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                Modifier.graphicsLayer { scaleX = addScale.value; scaleY = addScale.value })
                         }
                     }
                     DockTab(stringResource(R.string.history), "history", DockIcon.HISTORY, history, canNavigate, Modifier.weight(1f), onHistory)
@@ -182,10 +232,12 @@ internal fun GravityDock(history: Boolean, canNavigate: Boolean, canAdd: Boolean
 
 @Composable
 private fun DockTab(label: String, tag: String, icon: DockIcon, selected: Boolean, enabled: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val background by GravityMotion.selection(
+        if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface, "gravity-dock-background")
     Surface(
         modifier = modifier.heightIn(min = 54.dp).testTag(tag)
             .selectable(selected = selected, enabled = enabled, role = Role.Tab, onClick = onClick),
-        color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        color = background,
         shape = RoundedCornerShape(18.dp),
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 3.dp, vertical = 4.dp),

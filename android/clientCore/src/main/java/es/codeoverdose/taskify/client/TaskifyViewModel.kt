@@ -22,6 +22,8 @@ data class TaskifyUiState(
     val historyLoading: Boolean = false, val historyError: Boolean = false, val historyStale: Boolean = false,
 )
 
+internal data class FeedbackMarker(val lease: Long, val operationId: Long)
+
 class TaskifyViewModel(
     val profile: ClientProfile,
     private val existingBackendFactory: ((SessionGate) -> ClientBackend?)? = null,
@@ -376,6 +378,27 @@ class TaskifyViewModel(
     fun clearEditorValidation() {
         if (mutableState.value.error == R.string.validation_error) mutableState.value = mutableState.value.copy(error = null)
     }
+
+    /** Read-only identifier of a currently accepted normal UI operation or its live receipt.
+     * Used only to arm one tactile acknowledgment from a deliberate foreground action. */
+    internal fun feedbackMarker(): FeedbackMarker? {
+        val ticket = gate.current() ?: return null
+        val clients = backend ?: return null
+        val current = mutableState.value
+        val operation = operationEpoch
+        if (current.uid != ticket.uid || current.sessionLease != ticket.lease ||
+            !gate.accepts(ticket, clients.session.current()) || mutableState.value != current || operationEpoch != operation) return null
+        val receipt = current.feedback
+        val matchingReceipt = receipt != null && receipt.lease == ticket.lease && receipt.operationId == operation &&
+            current.loaded && current.confirmed && !current.loading && !current.saving && !current.tasksStale && current.error == null
+        return if (current.saving || matchingReceipt) FeedbackMarker(ticket.lease, operation) else null
+    }
+
+    /** Check the exact live receipt and gateway lease again at the applied visual effect,
+     * not an earlier Compose snapshot. No haptic, write or acknowledgment state here. */
+    internal fun currentFeedback(receipt: TaskFeedback): Boolean =
+        mutableState.value.feedback == receipt && !mutableState.value.saving &&
+            feedbackMarker() == FeedbackMarker(receipt.lease, receipt.operationId)
 
     /** Retire only a receipt actually presented/dismissed by its still-accepted model lease. */
     fun retireFeedback(lease: Long, operationId: Long) {

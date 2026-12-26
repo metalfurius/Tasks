@@ -245,3 +245,14 @@ search/history and the established Google/Firestore fences are preserved. The de
 application and URL remain unchanged. [Gravity UI, accessibility, density and exact
 private template version gate](android/README.md#an-04a--task0s-gravity-native-visual-and-functional-identity).
 Motion/haptics and notifications remain separate scoped deliveries.
+
+
+### AN-04b — Gravity motion and optional tactile feedback
+
+Short, system-scaled decorative selection, pressure and confirmed-acknowledgment
+motion enhances the native UI without delaying actual task state, editor actions or
+navigation. The optional local tactile preference respects Android touch settings;
+only an exact current foreground task receipt requests a confirmation, never a
+stale, unknown, remote or replayed result. Larger text wraps key focus statuses.
+[Motion and accessibility acceptance, private template v3](android/README.md#an-04b--gravity-motion-and-confirmed-tactile-acknowledgment).
+Desktop code and real identity/data contracts remain unchanged.

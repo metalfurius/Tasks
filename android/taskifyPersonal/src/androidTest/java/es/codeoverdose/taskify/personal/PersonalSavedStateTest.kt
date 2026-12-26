@@ -123,6 +123,12 @@ class PersonalSavedStateTest {
             }
             compose.waitUntil(20_000) { compose.onAllNodes(hasTestTag("add-task") and isEnabled()).fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("app-header").assertTextEquals("Task0s").assertIsDisplayed()
+            val noDue = compose.onNodeWithTag("gravity-focus-title", useUnmergedTree = true)
+                .assertTextEquals("Sin próximos vencimientos").assertIsDisplayed().fetchSemanticsNode()
+            assertTrue("No-future status wraps rather than being visually shortened", noDue.boundsInRoot.height >= density * 42)
+            compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("personality-welcome"))
+            val welcome = compose.onNodeWithTag("personality-welcome").assertIsDisplayed().fetchSemanticsNode()
+            assertTrue("Welcome can wrap at enlarged text", welcome.boundsInRoot.height >= density * 30)
             fun touchTarget(tag: String) {
                 val node = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
                 val bounds = node.boundsInRoot
