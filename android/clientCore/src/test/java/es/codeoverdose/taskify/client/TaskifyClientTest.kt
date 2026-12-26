@@ -27,6 +27,8 @@ class TaskifyClientTest {
         val attempts = mutableListOf<Pair<String, CompletableDeferred<ClientIdentity>>>()
         var signouts = 0
         override fun current() = selected
+        override fun claim(): ClientIdentity? = selected?.let { it.copy(lease = it.lease + 100L) }?.also(::emit)
+        fun setWithoutNotify(identity: ClientIdentity?) { selected = identity }
         override fun observe(changed: (ClientIdentity?) -> Unit): ClientSubscription {
             observers.add(changed)
             changed(selected)
@@ -39,7 +41,10 @@ class TaskifyClientTest {
             attempts += key to outcome
             return outcome.await()
         }
-        override fun signOut() { signouts += 1; emit(null) }
+        override fun signOut(expected: ClientIdentity) {
+            if (selected != expected) return
+            signouts += 1; emit(null)
+        }
     }
     private class FakeRepository(private val gate: SessionGate, private val session: FakeSession) : ClientTaskRepository {
         val reads = mutableListOf<String>()
@@ -152,7 +157,10 @@ class TaskifyClientTest {
             session.emit(accountA); runCurrent()
             assertNull(model.state.value.uid)
             model.signOut()
-            assertNull(session.current())
+            // Unaccepted raw notifications do not authorize the model to sign out a process lease.
+            assertEquals(accountA, session.current())
+            assertEquals(0, session.signouts)
+            session.emit(null) // emulate provider cleanup of an unaccepted late SDK result
             assertTrue(repository.reads.isEmpty())
             model.login("A"); runCurrent()
             session.emit(accountB)
@@ -161,7 +169,9 @@ class TaskifyClientTest {
             assertTrue(repository.reads.isEmpty())
             assertFalse(model.state.value.loading)
             model.signOut()
-            assertNull(session.current())
+            assertEquals(accountB, session.current())
+            assertEquals(0, session.signouts)
+            session.emit(null)
         } finally { Dispatchers.resetMain() }
     }
 
@@ -226,6 +236,57 @@ class TaskifyClientTest {
             assertEquals(0, session.signouts)
             second.signOut()
             assertNull(session.current())
+        } finally { Dispatchers.resetMain() }
+    }
+
+    @Test fun newModelClaimsSingleWritableLeaseAndOldSignoutCannotRevokeIt() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val session = FakeSession()
+            lateinit var oldGate: SessionGate
+            lateinit var oldRepository: FakeRepository
+            val first = TaskifyViewModel(ClientProfile.EMULATOR) { gate ->
+                oldGate = gate
+                oldRepository = FakeRepository(gate, session)
+                ClientBackend(session, oldRepository)
+            }
+            first.login("A"); runCurrent()
+            session.emit(accountA); session.attempts.single().second.complete(accountA); runCurrent()
+            val original = checkNotNull(oldGate.current())
+            // A native gateway can queue a notification; the old button may still look signed in.
+            val newer = accountA.copy(lease = 10)
+            session.setWithoutNotify(newer)
+            first.create("Stale write must not run", ""); first.signOut(); runCurrent()
+            assertEquals(0, oldRepository.creates)
+            assertEquals(0, session.signouts)
+            assertEquals(newer, session.current())
+            assertNull(first.state.value.uid)
+            assertFalse(oldGate.accepts(original, newer))
+
+            lateinit var secondGate: SessionGate
+            val second = TaskifyViewModel(ClientProfile.EMULATOR) { gate ->
+                secondGate = gate; ClientBackend(session, FakeRepository(gate, session))
+            }
+            runCurrent()
+            val claimed = checkNotNull(session.current())
+            assertEquals(newer.uid, claimed.uid)
+            assertNotEquals(newer.lease, claimed.lease)
+            assertEquals(claimed.lease, second.state.value.sessionLease)
+            val secondTicket = checkNotNull(secondGate.current())
+            // Attach another model while the second one remains alive; only the new lease can write.
+            lateinit var latestGate: SessionGate
+            val latest = TaskifyViewModel(ClientProfile.EMULATOR) { gate ->
+                latestGate = gate; ClientBackend(session, FakeRepository(gate, session))
+            }
+            runCurrent()
+            val finalLease = checkNotNull(session.current())
+            assertNotEquals(claimed, finalLease)
+            assertFalse(secondGate.accepts(secondTicket, finalLease))
+            assertNull(second.state.value.uid)
+            assertTrue(latestGate.accepts(checkNotNull(latestGate.current()), finalLease))
+            latest.signOut()
+            assertNull(session.current())
+            assertEquals(1, session.signouts)
         } finally { Dispatchers.resetMain() }
     }
 

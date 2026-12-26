@@ -38,6 +38,7 @@ class TaskifyViewModel(
     private var acceptedIdentity: ClientIdentity? = null
     private var loginEpoch = 0L
     private var loginPending = false
+    private var loginJob: Job? = null
     private data class MutationRecovery(
         val ticket: SessionTicket,
         val onSaved: () -> Unit,
@@ -51,7 +52,7 @@ class TaskifyViewModel(
                 backend = clients
                 adapter = clients.tasks
                 // Only a gateway-provided, already established identity may survive reopening.
-                acceptedIdentity = clients.session.current()
+                acceptedIdentity = clients.session.claim()
                 publishIdentity(acceptedIdentity)
                 authListener = clients.session.observe { identity ->
                     if (identity != clients.session.current()) return@observe
@@ -96,7 +97,7 @@ class TaskifyViewModel(
         val attempt = ++loginEpoch
         loginPending = true
         mutableState.value = TaskifyUiState(loading = true)
-        viewModelScope.launch {
+        loginJob = viewModelScope.launch {
             try {
                 val identity = auth.login(account)
                 if (attempt != loginEpoch || !loginPending) {
@@ -126,11 +127,15 @@ class TaskifyViewModel(
         }
     }
     fun signOut() {
+        val lease = acceptedIdentity
         loginEpoch += 1
         loginPending = false
+        loginJob?.cancel()
+        loginJob = null
         acceptedIdentity = null
         publishIdentity(null)
-        backend?.session?.signOut()
+        // A queued callback can leave a stale sign-out button visible. Never revoke a newer lease.
+        if (lease != null) backend?.session?.signOut(lease)
     }
     private fun clearHistory() {
         historyEpoch += 1
@@ -309,6 +314,8 @@ class TaskifyViewModel(
     override fun onCleared() {
         loginEpoch += 1
         loginPending = false
+        loginJob?.cancel()
+        loginJob = null
         acceptedIdentity = null
         gate.change(null)
         subscriptionEpoch += 1

@@ -26,6 +26,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(coreVm, /if \(profile.configured\) \{/);
     assert.match(coreVm, /val clients = backendFactory\(gate\)/);
     assert.match(coreVm, /check\(identity.loginKey == account && identity == auth.current\(\)\)/);
+    assert.match(coreVm, /acceptedIdentity = clients.session.claim\(\)/);
+    assert.match(coreVm, /session\?\.signOut\(lease\)/);
     const candidate = await read('android/taskify/build.gradle.kts');
     assert.match(candidate, /applicationId = "es.codeoverdose.taskify"/);
     assert.match(candidate, /withBuildType\("release"\)\) \{ it.enable = false/);
@@ -55,11 +57,19 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(backend, /Build.HARDWARE == "ranchu"/);
     assert.match(backend, /auth.useEmulator\(HOST, AUTH_PORT\)/);
     assert.match(backend, /db.useEmulator\(HOST, FIRESTORE_PORT\)/);
+    assert.match(backend, /if \(current\(\) != expected\) return/);
+    assert.match(backend, /established.copy\(lease = \+\+epoch\)/);
     assert.doesNotMatch(backend, /System.getenv|intent|google-services.json|firebaseapp.com/);
     const adapter = await read('android/firebaseClient/src/main/java/es/codeoverdose/taskify/firebase/FirebaseTaskAdapter.kt');
     const create = adapter.split('suspend fun create(')[1]?.split('suspend fun edit(')[0];
     assert.ok(create);
     assert.match(adapter, /accepted.uid == auth.currentUser\?\.uid && gate.accepts\(ticket, accepted\)/);
+    assert.match(adapter, /writes.beginRead\(ticket.uid\)/);
+    assert.match(adapter, /writes.verifyRead\(receipt\)/);
+    assert.match(adapter, /return writes.recover\(read.second\)/);
+    const fence = await read('android/firebaseClient/src/main/java/es/codeoverdose/taskify/firebase/WriteFence.kt');
+    assert.match(fence, /if \(pending.containsKey\(uid\)\) throw WriteStillPendingException\(\)/);
+    assert.match(fence, /if \(generation\(token.uid\) != token.generation\) throw WriteStillPendingException\(\)/);
     assert.doesNotMatch(adapter, /10\.0\.2\.2|demo-taskify-native|FirebaseApp\.initializeApp|useEmulator|google-services/);
     assert.match(create, /db\.batch\(\)/);
     assert.doesNotMatch(create, /transaction\.get\(ref\)/);

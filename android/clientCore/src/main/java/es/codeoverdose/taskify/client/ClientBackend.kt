@@ -11,18 +11,21 @@ fun interface ClientSubscription { fun close() }
 
 interface ClientSession {
     fun current(): ClientIdentity?
+    /** Attach a new writable model by rotating an established process lease, without SDK login. */
+    fun claim(): ClientIdentity?
     /** Deliver identity changes on the UI thread; late notifications must not be trusted as a new request result. */
     fun observe(changed: (ClientIdentity?) -> Unit): ClientSubscription
     /** Return the exact confirmed UID and fresh process lease for this request. The gateway owns
      * cancellation and late SDK cleanup for its own attempt, never revoking a newer accepted lease. */
     suspend fun login(key: String): ClientIdentity
-    /** Immediately revoke local identity. A future provider port must also clear its credential state. */
-    fun signOut()
+    /** Revoke only the exact accepted lease. A future provider port also clears its credential state. */
+    fun signOut(expected: ClientIdentity)
 }
 
 /** Every operation is scoped to the same UID/generation ticket, including late-write recovery. */
 interface ClientTaskRepository {
     fun hasRecovery(ticket: SessionTicket): Boolean
+    /** Consume the original retained write only after the exact confirmed task read. */
     fun recover(ticket: SessionTicket): Boolean
     suspend fun list(ticket: SessionTicket): List<TaskRecord>
     fun watch(ticket: SessionTicket, changed: (List<TaskRecord>?, Exception?, Boolean) -> Unit): ClientSubscription

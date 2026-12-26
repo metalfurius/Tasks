@@ -244,12 +244,19 @@ Android client without weakening its safety boundary. It is not another independ
   an outstanding SDK login Task fenced until settlement, exposes only accepted identities, and
   signs out a later unaccepted SDK identity even when no Activity is observing. The real transport
   requires both raw SDK UID and the accepted gateway identity with a fresh process lease for
-  every ticket. A coalesced same-UID login cannot reuse the prior lease or saved UI drafts. Clearing
-  a ViewModel invalidates its original gate/epochs while preserving an established process session;
-  a different live model's accepted identity clears the old local view without signing out that
-  newer session. The gateway alone owns cleanup of its cancelled/stale SDK attempt. Synthetic JVM tests
-  exercise cancellation/error, same-key stale request, wrong UID/key, sign-out, old task/history
-  callbacks, cache gating and confirmed CRUD via injected ports. Real emulator journeys exercise the
+  every ticket. Attaching a new ViewModel claims a fresh lease for an established identity, so only
+  one writable model lease is valid at a time (Activity recreation retains the existing ViewModel).
+  A coalesced same-UID login or reattachment cannot reuse the previous lease or saved UI drafts.
+  Clearing a ViewModel invalidates its gate/epochs while preserving the established process session;
+  a new accepted lease clears the old local view. Even a stale explicit sign-out tap is lease-scoped
+  and cannot revoke the newer identity. The gateway alone owns cleanup of its cancelled/stale SDK
+  attempt. The per-owner process write fence retains completed writes until a confirmed read of
+  their exact generation, rejects a replacement write while any retained entry exists, and rejects
+  stale read/recovery receipts rather than consuming another operation. A new model can reconcile
+  a settled previous-lease write only as unknown intent, not claim its current success.
+  Synthetic JVM tests exercise cancellation/error, same-key stale request, wrong UID/key, lease
+  claim/sign-out, old task/history callbacks, cache gating, retained write generations and confirmed
+  CRUD via injected ports. Real emulator journeys exercise the
   same extracted ViewModel and transport, not a parallel test-only state machine.
 - `:taskify` proposes application ID `es.codeoverdose.taskify` (not a registered/final signing identity)
   and label **Taskify · Candidato**. It uses only `:clientCore` and the same UI, with explicit

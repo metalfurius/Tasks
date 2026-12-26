@@ -77,6 +77,15 @@ private class EmulatorSession(private val auth: FirebaseAuth) : ClientSession {
         identity != null && sdkIdentity != null && identity.uid == sdkIdentity.uid && identity.loginKey == sdkIdentity.loginKey
     @Synchronized override fun current(): ClientIdentity? = accepted?.takeIf { matchesRaw(it, raw()) }
 
+    override fun claim(): ClientIdentity? {
+        val claimed = synchronized(this) {
+            val established = current() ?: return null
+            established.copy(lease = ++epoch).also { accepted = it }
+        }
+        notifyObservers()
+        return claimed
+    }
+
     init {
         // Backend/SDK outlives Activities. In particular, clean up a late sign-in after its owner
         // timed out or signed out, even if no ViewModel is listening at that point.
@@ -146,8 +155,9 @@ private class EmulatorSession(private val auth: FirebaseAuth) : ClientSession {
             throw failure
         }
     }
-    override fun signOut() {
+    override fun signOut(expected: ClientIdentity) {
         synchronized(this) {
+            if (current() != expected) return
             epoch += 1
             active = false
             accepted = null

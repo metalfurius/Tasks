@@ -33,17 +33,21 @@ object FirebaseTaskProjection {
 }
 
 class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: FirebaseFirestore, private val gate: SessionGate, private val writes: WriteFence, private val acceptedIdentity: () -> ClientIdentity?) : ClientTaskRepository {
+    private var lastRead: Pair<SessionTicket, WriteFence.ReadToken>? = null
     override fun hasRecovery(ticket: SessionTicket): Boolean {
         checkSession(ticket)
         return writes.hasRecovery(ticket.uid)
     }
     override fun recover(ticket: SessionTicket): Boolean {
         checkSession(ticket)
-        return writes.recover(ticket.uid)
+        val read = checkNotNull(lastRead) { "Recovery requires a confirmed server read" }
+        check(read.first == ticket) { "Recovery read belongs to a different session" }
+        lastRead = null
+        return writes.recover(read.second)
     }
     private suspend fun <T> commit(ticket: SessionTicket, operation: () -> com.google.android.gms.tasks.Task<T>): T {
         checkSession(ticket)
-        val task = writes.start(ticket.uid, operation)
+        val task = writes.start(ticket.uid) { checkSession(ticket); operation() }
         val result = task.confirmed()
         // Retain even a successful write until a subsequent server read reconciles the UI.
         checkSession(ticket)
@@ -63,11 +67,15 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
     }
     override suspend fun list(ticket: SessionTicket): List<TaskRecord> {
         checkSession(ticket)
-        writes.ensureSettled(ticket.uid)
+        lastRead = null
+        val receipt = writes.beginRead(ticket.uid)
         val result = query(ticket).get(Source.SERVER).confirmed()
         checkSession(ticket)
         check(!result.metadata.isFromCache && !result.metadata.hasPendingWrites()) { "Unconfirmed task snapshot" }
-        return project(result.documents, ticket)
+        val rows = project(result.documents, ticket)
+        writes.verifyRead(receipt)
+        lastRead = ticket to receipt
+        return rows
     }
     override fun watch(ticket: SessionTicket, changed: (List<TaskRecord>?, Exception?, Boolean) -> Unit): ClientSubscription {
         checkSession(ticket)
@@ -100,11 +108,13 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
     }
     override suspend fun listHistory(ticket: SessionTicket, cutoff: TaskInstant): List<HistoryRecord> {
         checkSession(ticket)
-        writes.ensureSettled(ticket.uid)
+        val receipt = writes.beginRead(ticket.uid)
         val result = historyQuery(ticket, cutoff).get(Source.SERVER).confirmed()
         checkSession(ticket)
         check(!result.metadata.isFromCache && !result.metadata.hasPendingWrites()) { "Unconfirmed history snapshot" }
-        return projectHistory(result.documents, ticket, cutoff)
+        val rows = projectHistory(result.documents, ticket, cutoff)
+        writes.verifyRead(receipt)
+        return rows
     }
     override fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit): ClientSubscription {
         checkSession(ticket)
@@ -157,6 +167,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
             // Field-scoped updates preserve server extensions, created timestamp and identity.
             val updates = mutableMapOf<String, Any?>("text" to text.trim())
             if (changeDue) updates["dueDate"] = due?.let(FirebaseTaskProjection::timestamp)
+            checkSession(ticket)
             transaction.update(ref, updates)
             transaction.set(entry, history(ticket, "Task edited", text.trim()))
             null
@@ -175,6 +186,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         commit(ticket) { db.runTransaction { transaction ->
             checkSession(ticket)
             val current = FirebaseTaskProjection.read(transaction.get(ref), ticket.uid)
+            checkSession(ticket)
             if (current.completed != completed) {
                 transaction.update(ref, mapOf("completed" to completed, "order" to order))
                 transaction.set(entry, history(ticket, if (completed) "Task completed" else "Task marked incomplete", current.text))
@@ -227,6 +239,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         commit(ticket) { db.runTransaction { transaction ->
             checkSession(ticket)
             val current = FirebaseTaskProjection.read(transaction.get(ref), ticket.uid)
+            checkSession(ticket)
             transaction.delete(ref)
             transaction.set(entry, history(ticket, "Task deleted", current.text))
             null
