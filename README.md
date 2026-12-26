@@ -216,7 +216,7 @@ emulator contracts remain unchanged. No real Google sign-in or production APK is
 A separate Android personal app now includes a verified configuration/install boundary, explicit
 Google access, owner-scoped lazy Firebase transport and factual cleanup/retry UI. Public CI
 exercises a visibly synthetic no-network fixture using the same shared client; the actual release
-variant is disabled without explicit private external metadata and still has no signature or
-registered Android deployment. The previous unconfigured candidate, local emulator tests and
+variant is disabled without explicit private external metadata and has no private configured build or
+signature in this repository. The previous unconfigured candidate, local emulator tests and
 desktop runtime remain unchanged. [Private build contract and outstanding actual registration,
-signing and device acceptance](android/README.md#an-03e--personal-composition-still-no-registered-or-signed-app).
+signing and device acceptance](android/README.md#an-03e--personal-composition-no-real-configured-or-signed-artifact).

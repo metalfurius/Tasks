@@ -14,6 +14,8 @@
     "android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalRuntime.kt",
     "android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/GuardedLazyTasks.kt",
     "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalFixtureJourneyTest.kt",
-    ".github/workflows/android.yml"
+    ".github/workflows/android.yml",
+    "android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalApplication.kt",
+    "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalSavedStateTest.kt"
   ]
 }

@@ -120,6 +120,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.doesNotMatch(personal, /google-services|signingConfig|System.getenv|keystore/);
     const personalManifest = await read('android/taskifyPersonal/src/main/AndroidManifest.xml');
     assert.match(personalManifest, /android:allowBackup="false"/);
+    assert.match(personalManifest, /android:name="es.codeoverdose.taskify.personal.PersonalApplication"/);
     assert.match(personalManifest, /android:usesCleartextTraffic="false"/);
     assert.match(personalManifest, /com.google.firebase.provider.FirebaseInitProvider"[\s\S]*?tools:node="remove"/);
     assert.doesNotMatch(personalManifest, /android.permission.INTERNET/);
@@ -138,6 +139,12 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     const runtime = await read('android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalRuntime.kt');
     assert.match(runtime, /config.mode == PersonalMode.LIVE && context.packageName == PERSONAL_PACKAGE/);
     assert.match(runtime, /override fun existing\(gate: SessionGate\): ClientBackend\? = clients\?\.backend\(gate\)/);
+    assert.match(runtime, /context: Application/);
+    assert.match(runtime, /return application.liveRuntime\(verified\)/);
+    const application = await read('android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalApplication.kt');
+    assert.match(application, /class PersonalApplication : Application\(\)/);
+    assert.match(application, /private var runtime: Pair<PersonalConfiguration, AndroidPersonalRuntime>\?/);
+    assert.doesNotMatch(application, /FirebaseApp|FirebaseAuth|FirebaseFirestore|onCreate\(|companion object/);
     const opening = runtime.split('override fun open(gate: SessionGate): ClientBackend {')[1]?.split('private inner class LiveClients')[0];
     assert.ok(opening);
     assert.ok(opening.indexOf('config.verify(InstalledIdentity.read(context))') < opening.indexOf('FirebaseApp.initializeApp'));

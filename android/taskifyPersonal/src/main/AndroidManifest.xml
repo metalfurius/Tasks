@@ -1,6 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <application android:allowBackup="false" android:fullBackupContent="false"
+    <application android:name="es.codeoverdose.taskify.personal.PersonalApplication" android:allowBackup="false" android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:label="@string/personal_app_name" android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.NoActionBar">

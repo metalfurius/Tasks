@@ -1,6 +1,7 @@
 package es.codeoverdose.taskify.personal
 
 import android.app.Activity
+import android.app.Application
 import android.content.Context
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
@@ -26,7 +27,7 @@ internal interface PersonalRuntime {
 /** The real compiled composition. No constructor/attachment/observation creates Firebase
  * or requests a credential. Only open(), called by the user's explicit Google action,
  * can initialize the named FirebaseApp. No persistent Firestore cache in this slice. */
-internal class AndroidPersonalRuntime(private val context: Context, private val verified: VerifiedPersonalConfiguration) : PersonalRuntime {
+internal class AndroidPersonalRuntime(private val context: Application, private val verified: VerifiedPersonalConfiguration) : PersonalRuntime {
     private val config = verified.value
     private val host = GoogleLoginHost()
     private var clients: LiveClients? = null
@@ -102,18 +103,10 @@ private class ExplicitPersonalSession(private val google: GoogleIdentitySession)
 /** Actual personal variant calls this helper; it is compiled with the fixture too.
  * The absent/default payload must not construct the live runtime. */
 internal object LiveComposition {
-    private var runtime: AndroidPersonalRuntime? = null
-    private var configuration: PersonalConfiguration? = null
     fun obtain(context: Context, encoded: String): PersonalRuntime {
         val config = PersonalConfiguration.parsePersonal(encoded)
         val verified = config.verify(InstalledIdentity.read(context))
-        runtime?.let {
-            check(config == configuration)
-            return it
-        }
-        return AndroidPersonalRuntime(context.applicationContext, verified).also {
-            configuration = config
-            runtime = it
-        }
+        val application = context.applicationContext as? PersonalApplication ?: error("Personal application context required")
+        return application.liveRuntime(verified)
     }
 }

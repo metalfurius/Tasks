@@ -505,7 +505,7 @@ Official current references: [Firebase Android Google sign-in](https://firebase.
 [Google ID uniqueId property](https://developers.google.com/identity/android-credential-manager/android/reference/kotlin/com/google/android/libraries/identity/googleid/GoogleIdTokenCredential).
 
 
-## AN-03e — personal composition, still no registered or signed app
+## AN-03e — personal composition, no real configured or signed artifact
 
 The separate :taskifyPersonal application implements the first configured composition path using
 the real shared client, exact Google gateway and Firebase transport. The existing :taskify
@@ -549,15 +549,17 @@ existing Firestore security rules.
 On the real launcher the installed package and single current signing certificate must match the
 validated private config, before any SDK initialization or login controls. Invalid configuration
 shows a closed state; ordinary startup, Activity attach/recreation, observation and theme changes
-do not create Firebase or open Google. Only the explicit Google button can create the named
+do not create Firebase or open Google. The process Application owns the runtime, without retaining an Activity or constructing an SDK
+at Application startup. Only the explicit Google button can create the named
 FirebaseApp (no default app, FirebaseInitProvider removed) with exact configured options.
 An existing, already-confirmed process lease may be claimed without choosing a provider. A
 cold SDK-restored Auth user is never trusted; its app-local state and Credential Manager
 state must be cleaned before the explicitly requested chooser. Durable silent session restoration
 is not implemented; a new process requires explicit Google access. A fresh ViewModel has a
 unique non-saved composition namespace, so a restarted numeric lease cannot restore earlier
-editor/delete/feedback state; the same retained model still restores on Activity rotation. No account list, provider
-token or email is stored in application preferences or logs.
+editor/delete/feedback state; the same retained model still restores on Activity rotation. The wrapper stores no provider ID token, account list or email in its own preferences or logs.
+Firebase Auth maintains its own app-private session state; an SDK-restored raw user is not trusted
+and app-local sign-out clears the SDK session.
 
 Reject a Google subject other than the configured existing owner's **before** Firebase Auth
 exchange, then require the exact owner Firebase UID AND subject from Firebase's successful
@@ -578,11 +580,12 @@ Firestore instance is lazily initialized with **memory-only** cache. The existin
 adapter independently checks raw UID, confirmed server snapshots, task ownership, write
 settlement, recovery and exact intent. The personal UI and desktop share the existing documented
 document contracts; public CI's actual local emulator and Web SDK round trip remain mandatory.
-This does not prove connectivity/rules/indexes/quotas of the existing real project.
+This does not prove connectivity/rules/indexes/quotas of the existing real project; the bounded
+adapter still rejects lists above 200 tasks or 500 history records rather than silently truncating.
 
 Remaining acceptance before a private functional APK: verify actual Firebase admin access and
-existing authorized owner UID + stable Google provider subject, register the exact Android app
-and approved certificates at zero cost, validate Web OAuth client/app ID/API key, establish
+existing authorized owner UID + stable Google provider subject, verify the exact external Android registration
+and approved stable certificates at zero cost, validate Web OAuth client/app ID/API key, establish
 durable owner-recoverable private signing custody and private build/delivery, then test a signed
 install and explicit physical Google consent and same UID. A real task read/write must be
 separately authorized and verified, not simulated by the fixture. APK update reliability, safe

@@ -133,7 +133,7 @@
     <string name="personal_cancelled">Inicio de sesión cancelado.</string>
     <string name="personal_no_account">No hay una cuenta disponible para iniciar sesión.</string>
     <string name="personal_provider_unavailable">El proveedor de credenciales no está disponible.</string>
-    <string name="personal_wrong_account">Selecciona la cuenta de Google autorizada para esta aplicación.</string>
+    <string name="personal_wrong_account">La identidad no coincide con la cuenta autorizada. Selecciona la cuenta correcta o revisa su vinculación.</string>
     <string name="personal_auth_deadline">No se pudo confirmar la identidad a tiempo.</string>
     <string name="personal_auth_error">No se pudo confirmar la cuenta de Google. Vuelve a intentarlo.</string>
     <string name="personal_connection_error">No se pudo establecer una conexión verificada. La web sigue disponible.</string>

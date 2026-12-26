@@ -22,6 +22,7 @@ class PersonalFixtureJourneyTest {
     @Suppress("DEPRECATION")
     private fun assertIsolation(context: Context) {
         assertEquals(PackageManager.PERMISSION_DENIED, context.checkSelfPermission(Manifest.permission.INTERNET))
+        assertEquals(PackageManager.PERMISSION_DENIED, context.packageManager.checkPermission(Manifest.permission.INTERNET, context.packageName))
         val providers = context.packageManager.getPackageInfo(context.packageName, PackageManager.GET_PROVIDERS).providers.orEmpty()
         assertFalse(providers.any { it.name == "com.google.firebase.provider.FirebaseInitProvider" })
     }
@@ -70,7 +71,7 @@ class PersonalFixtureJourneyTest {
             capture(context, "personal-fixture-signed-out.png")
             compose.onNodeWithTag("login-google").performClick()
             ready("login-google")
-            compose.onNodeWithTag("personal-auth-status").assertTextEquals("Selecciona la cuenta de Google autorizada para esta aplicación.")
+            compose.onNodeWithTag("personal-auth-status").assertTextEquals("La identidad no coincide con la cuenta autorizada. Selecciona la cuenta correcta o revisa su vinculación.")
             compose.onNodeWithTag("add-task").assertDoesNotExist()
             compose.runOnIdle {
                 assertEquals(1, FixtureProof.opened)
