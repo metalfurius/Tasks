@@ -46,7 +46,7 @@ try {
         storeSdk.connectFirestoreEmulator(db, '127.0.0.1', 8080);
         window.testClient = { auth, db, authSdk, storeSdk, password };
         const ids = {};
-        for (const account of ['A', 'B', 'C', 'D']) {
+        for (const account of ['A', 'B', 'C', 'D', 'E']) {
             const user = await authSdk.createUserWithEmailAndPassword(auth, 'taskify-test-' + account.toLowerCase() + '@example.invalid', password);
             ids[account] = user.user.uid;
             await authSdk.signOut(auth);
@@ -149,7 +149,7 @@ try {
     ], { stdio: 'inherit', timeout: 600000, env: { ...process.env, JAVA_HOME: process.env.TASKIFY_GRADLE_JAVA_HOME } });
     const nativePassed = result.status === 0;
     if (!nativePassed) console.log('Collecting available synthetic screenshots from failed suite; no passing receipt will be written.');
-    for (const nativeEvidence of ['firebase-history-paging-contract.json', 'firebase-capacity-contract.json', 'firebase-calendar-contract.json', 'firebase-calendar-stale.png', 'firebase-read-continuity-draft.png', 'firebase-read-continuity-contract.json', 'firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png', 'firebase-native-feedback.png', 'firebase-native-home-density.json', 'firebase-native-focus-target.png', 'firebase-native-gravity-empty.png', 'firebase-native-gravity-error.png', 'firebase-native-date-picker.png', 'firebase-native-time-picker.png', 'firebase-native-date-selected.png', 'firebase-native-date-contract.json', 'firebase-native-theme-light.png', 'firebase-native-theme-sepia.png', 'firebase-native-theme-midnight.png', 'firebase-native-theme-midnight-restored.png', 'firebase-native-theme-dark.png', 'firebase-native-theme-contract.json']) {
+    for (const nativeEvidence of ['firebase-kanban-contract.json', 'firebase-kanban.png', 'firebase-history-paging-contract.json', 'firebase-capacity-contract.json', 'firebase-calendar-contract.json', 'firebase-calendar-stale.png', 'firebase-read-continuity-draft.png', 'firebase-read-continuity-contract.json', 'firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png', 'firebase-native-feedback.png', 'firebase-native-home-density.json', 'firebase-native-focus-target.png', 'firebase-native-gravity-empty.png', 'firebase-native-gravity-error.png', 'firebase-native-date-picker.png', 'firebase-native-time-picker.png', 'firebase-native-date-selected.png', 'firebase-native-date-contract.json', 'firebase-native-theme-light.png', 'firebase-native-theme-sepia.png', 'firebase-native-theme-midnight.png', 'firebase-native-theme-midnight-restored.png', 'firebase-native-theme-dark.png', 'firebase-native-theme-contract.json']) {
         const pull = spawnSync('adb', [
             'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/' + nativeEvidence,
             path.join(root, evidence, nativeEvidence),
@@ -262,6 +262,60 @@ try {
     assert.deepEqual(capacityContract, { actualSdk:true, isolatedSyntheticOwner:true, tasksBeforeCreate:199, tasksFull:200, fullCreateNoWrite:true, existingMutationsAtFull:true, taskOverflowAtLeast:201, taskWatchNoPartial:true, historyFull:500, historyOverflowAtLeast:501, historyWatchNoPartial:true, historyCutoffInclusive:true, taskFixturesCleaned:true, productionData:false });
     const calendarAgenda = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-calendar-contract.json'), 'utf8'));
     assert.deepEqual(calendarAgenda, { actualSdkMonthProjection: true, pastImportedVisible: true, localDayExact: true, navigationWritesZero: true, historicalMonthRetainedOffline: true, readOnlyOffline: true, explicitServerRetry: true, sameMonthRecovered: true, sharedEditorPreservesDueNanos: true, taskDataRestored: true, productionData: false });
+    const kanbanContract = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-kanban-contract.json'), 'utf8'));
+    assert.deepEqual(kanbanContract, { actualSdkOwner:'E', foreignReadDenied:true, actualBoardBothLanes:true,
+        literalSearchBothLanes:true, navigationWritesZero:true, physicalCompleteAndReopen:true, exactServerProjection:true,
+        canonicalCompletionOrder:true, unchangedTaskFields:true, historyExactlyTwo:true, productionData:false });
+    // Independent actual WebSDK read of the isolated E owner's final board
+    // movement, without changing the unchanged desktop application or any
+    // shared A/B/C/D fixture. All synthetic timestamps keep their full nanos.
+    const kanbanWeb = await page.evaluate(async () => {
+        const {auth,db,authSdk,storeSdk,password} = window.testClient;
+        const user = await authSdk.signInWithEmailAndPassword(auth,'taskify-test-e@example.invalid',password);
+        const owner = user.user.uid;
+        const stamp = value => {
+            if(!(value instanceof storeSdk.Timestamp)) throw Error('Missing exact synthetic board timestamp');
+            return {seconds:value.seconds,nanoseconds:value.nanoseconds};
+        };
+        const owned = async name => {
+            const snap = await storeSdk.getDocsFromServer(storeSdk.query(storeSdk.collection(db,name),storeSdk.where('userId','==',owner)));
+            if(snap.metadata.fromCache || snap.metadata.hasPendingWrites || snap.docs.some(doc => doc.data().userId !== owner)) throw Error('Unconfirmed or foreign board data');
+            return snap.docs;
+        };
+        try {
+            const tasks = (await owned('tasks')).map(doc => {
+                const data = doc.data();
+                return {id:doc.id,keys:Object.keys(data).sort(),text:data.text,completed:data.completed,order:data.order,
+                    timestamp:stamp(data.timestamp),dueDate:data.dueDate === null ? null : stamp(data.dueDate),priority:data.priority};
+            }).sort((a,b) => a.id.localeCompare(b.id));
+            const history = (await owned('history')).map(doc => {
+                const data = doc.data();
+                return {id:doc.id,keys:Object.keys(data).sort(),action:data.action,taskText:data.taskText,timestamp:stamp(data.timestamp)};
+            }).sort((a,b) => a.action.localeCompare(b.action));
+            let foreignReadDenied = false;
+            try { await storeSdk.getDocFromServer(storeSdk.doc(db,'tasks','fixture-2')); }
+            catch(error) { if(error.code === 'permission-denied') foreignReadDenied = true; else throw error; }
+            return {tasks,history,foreignReadDenied};
+        } finally { await authSdk.signOut(auth); }
+    });
+    const kanbanKeys = ['completed','dueDate','order','priority','text','timestamp','userId'];
+    const kanbanStamp = {seconds:1798196400,nanoseconds:123456000};
+    assert.deepEqual(kanbanWeb.tasks,[
+        {id:'kanban-e-done',keys:kanbanKeys,text:'Kanban E terminada A+B',completed:true,order:30,timestamp:kanbanStamp,dueDate:null,priority:'none'},
+        {id:'kanban-e-move',keys:kanbanKeys,text:'Kanban E mover A+B <b>literal</b>',completed:false,order:19,timestamp:kanbanStamp,dueDate:{seconds:1799999900,nanoseconds:654321000},priority:'none'},
+        {id:'kanban-e-pending',keys:kanbanKeys,text:'Kanban E restante',completed:false,order:20,timestamp:kanbanStamp,dueDate:null,priority:'none'}
+    ]);
+    assert.equal(kanbanWeb.foreignReadDenied,true);
+    assert.equal(kanbanWeb.history.length,2); assert.equal(new Set(kanbanWeb.history.map(row => row.id)).size,2);
+    assert.deepEqual(kanbanWeb.history.map(row => row.action),['Task completed','Task marked incomplete']);
+    for(const row of kanbanWeb.history) {
+        assert.deepEqual(row.keys,['action','taskText','timestamp','userId']);
+        assert.equal(row.taskText,'Kanban E mover A+B <b>literal</b>');
+        assert.ok(Number.isInteger(row.timestamp.seconds) && Number.isInteger(row.timestamp.nanoseconds));
+    }
+    await fs.writeFile(path.join(evidence,'web-kanban-oracle.json'),JSON.stringify({
+        syntheticOwnerE:true,productionData:false,sourceSha:process.env.SOURCE_SHA,...kanbanWeb
+    },null,2)+'\n');
     const nativeThemes = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-native-theme-contract.json'), 'utf8'));
     assert.deepEqual(nativeThemes, { modes: ['light','sepia','midnight','dark'], restored: 'midnight', sameTasks: true, privateDiskPreference: true, renderedBarContrast: true });
     assert.ok(typeof nativeDate.id === 'string' && nativeDate.id.length > 0 && Number.isInteger(nativeDate.seconds) && nativeDate.nanoseconds === 0);
@@ -369,7 +423,7 @@ try {
         status: 'passed', project, production: false, googleSignIn: false, physicalAndroid: false,
         androidRuntimeApi: 36, taskCount: roundtrip.records.length, nativeWebSdkRoundTrip: true, nativeHomeVisibleRows,
         nativeDatePickerCivil: true, nativeDatePickerDuePrecision: true, nativePersistedDateClear: true, nativeProvisionalDateRotation: true, nativeLocalThemes: nativeThemes.modes, nativeThemeRestored: nativeThemes.restored, nativeThemePrivateDiskPreference: true, nativeThemeRenderedBarContrast: true,
-        realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda, nativeCapacity: capacityContract, nativeHistoryPaging: historyProof, historyCrossClientFullRawRecordsVerified:true, historyAndroidRawCursorOrderVerified:true, historyAndroidStableSyntheticRows:finalIds.length, historyWeb923UnicodeCursorKnownDefect:knownWebUnicodeCursorDefect, historyWebUnicodePaginatedCompleteness:false, historyCanonicalAsciiOrderVerified:true,
+        realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda, nativeKanban:kanbanContract, nativeKanbanExactWebSdkReadback:true, nativeCapacity: capacityContract, nativeHistoryPaging: historyProof, historyCrossClientFullRawRecordsVerified:true, historyAndroidRawCursorOrderVerified:true, historyAndroidStableSyntheticRows:finalIds.length, historyWeb923UnicodeCursorKnownDefect:knownWebUnicodeCursorDefect, historyWebUnicodePaginatedCompleteness:false, historyCanonicalAsciiOrderVerified:true,
         historyReadOnly30DayWindow: true, historyConfirmedLiveChange: true, historyExplicitRefresh: true, historyFixtureCount: roundtrip.recentFixtureIds.length,
         unicodeLiteralTaskSearch: true, historyForeignReadDenied: true,
         nativeWebSdkPendingOrder: true, orderFixtureCount: orderAfter.records.length, pendingOrderIds: expectedOrder,

@@ -187,6 +187,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     var tab by rememberSaveable { mutableStateOf("pending") }
     var viewMode by rememberSaveable { mutableStateOf("list") }
     val calendarView = viewMode == "calendar" && tab != "history"
+    val kanbanView = viewMode == "kanban" && tab != "history"
     val calendarClock = rememberCalendarClock(calendarTime, calendarView)
     var calendarMonth by rememberSaveable { mutableStateOf(YearMonth.from(calendarClock.value.today).toString()) }
     var calendarUndated by rememberSaveable { mutableStateOf(false) }
@@ -280,7 +281,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     // A focus preview is a read-only current projection, never a stale/cached task
     // or an item outside the full pending list. Search/history own their own space.
     val currentProjection = state.uid != null && state.loaded && !state.loading && !state.tasksStale && state.error == null
-    val showFocus = currentProjection && tab == "pending" && !showSearch && !orderMode && !calendarView
+    val showFocus = currentProjection && tab == "pending" && !showSearch && !orderMode && !calendarView && !kanbanView
     var focusTick by remember { mutableLongStateOf(0L) }
     val previewNow = remember(focusTick, showFocus, state.tasks) { Instant.now() }
     val gravityFocus = if (showFocus) TaskifyViews.gravityFocus(state.tasks, checkNotNull(state.uid), previewNow) else null
@@ -323,8 +324,9 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     val featuredTask = gravityLayout?.featured
     val displayedRows = gravityLayout?.rows.orEmpty()
     val fullPendingIds = state.uid?.let { TaskifyViews.tasks(state.tasks, it, false, "").map { row -> row.id } }.orEmpty()
-    val orderView = orderMode && tab == "pending" && search.isBlank() && state.loaded && !state.tasksStale && !calendarView
+    val orderView = orderMode && tab == "pending" && search.isBlank() && state.loaded && !state.tasksStale && !calendarView && !kanbanView
     val displayedIds = if (orderView) fullPendingIds else emptyList()
+    val kanban = if (kanbanView) state.uid?.let { TaskifyViews.kanban(state.tasks, it, search) } else null
     val calendar = state.uid?.let { TaskifyViews.calendar(state.tasks, it, tab == "completed", search, selectedMonth, calendarClock.value.zone) }
     val calendarRange = state.uid?.let { TaskifyViews.calendarRange(state.tasks, it, calendarClock.value.today, calendarClock.value.zone) }
     val knownTasks = state.loaded || (state.tasksStale && state.lastConfirmedAt != null)
@@ -340,7 +342,12 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
             GravityCompletion(task.completed, label, enabled,
                 color = if (featured) heroInk else Color(theme.gravityPalette().secondaryInk),
                 checkedColor = if (featured) Color(theme.gravityPalette().heroStart) else MaterialTheme.colorScheme.surface,
-                onChecked = { checked -> dismissIme(); retireShownFeedback(); performTaskAction { model.setCompleted(task.id, checked) } })
+                onChecked = { checked ->
+                    dismissIme(); retireShownFeedback(); performTaskAction {
+                        if (kanbanView) model.moveBoardTask(task, checked, state.sessionLease, state.readInvalidationEpoch)
+                        else model.setCompleted(task.id, checked)
+                    }
+                })
             Box {
                 val menuLabel = stringResource(R.string.task_actions, task.text)
                 IconButton(onClick = {
@@ -373,6 +380,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         Box(Modifier.fillMaxWidth().testTag("task-" + task.id)) {
             if (featured) GravityHero(task, TaskDatePolicy.relativeSummary(dateText(task), previewNow), theme,
                 enabled = enabled, updating = state.saving, onEdit = { openEditor(task) }, actions = controls)
+            else if (kanbanView) GravityKanbanCard(task, task.dueDate?.let { TaskDatePolicy.summarize(dateText(task)) },
+                theme, enabled = enabled, onEdit = { openEditor(task) }, actions = controls)
             else GravityTaskPill(task, task.dueDate?.let { TaskDatePolicy.summarize(dateText(task, if (calendarView) calendarClock.value.zone else ZoneId.systemDefault())) }, theme,
                 first = first, last = last, enabled = enabled,
                 onEdit = { openEditor(task) }, actions = controls)
@@ -432,7 +441,11 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     val windowWidth = with(LocalDensity.current) { windowWidthPx.toDp() }
     val expandedHeader = fontScale >= 1.3f || windowWidth < 360.dp
     val inlineViews = !expandedHeader && state.uid != null
-    val canOrder = state.loaded && tab == "pending" && search.isBlank() && currentProjection && shownTasks.size > 1
+    // A real two-column board at comfortable width. Compact/enlarged Android
+    // keeps both lanes in one virtualized list, with the selected dock lane
+    // first instead of squeezing text or introducing nested vertical scrollers.
+    val wideKanban = windowWidth >= 640.dp && fontScale < 1.3f
+    val canOrder = state.loaded && tab == "pending" && search.isBlank() && currentProjection && shownTasks.size > 1 && !kanbanView
     val viewsButton: @Composable () -> Unit = {
         Box {
             TextButton(onClick = { dismissIme(); retireShownFeedback(); viewMenu = true },
@@ -453,6 +466,9 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         viewMenu = false; viewMode = "calendar"; orderMode = false; retireShownFeedback(); scope.launch { listState.scrollToItem(0) }
                     },
                     modifier = Modifier.heightIn(min = 48.dp).testTag("view-calendar").semantics { selected = viewMode == "calendar" })
+                DropdownMenuItem(text = { Text(stringResource(R.string.view_kanban)) },
+                    onClick = { viewMenu = false; viewMode = "kanban"; orderMode = false; retireShownFeedback(); scope.launch { listState.scrollToItem(0) } },
+                    modifier = Modifier.heightIn(min = 48.dp).testTag("view-kanban").semantics { selected = viewMode == "kanban" })
                 DropdownMenuItem(text = { Text(stringResource(if (orderMode) R.string.gravity_order_done else R.string.gravity_order)) },
                     enabled = canOrder,
                     onClick = { viewMenu = false; orderMode = if (viewMode == "list") !orderMode else true; viewMode = "list"; retireShownFeedback(); scope.launch { listState.scrollToItem(0) } },
@@ -557,7 +573,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                 val displayedFeedback = visibleFeedback?.takeIf {
                     eligibleFeedback && it == feedback && it.lease == state.sessionLease
                 }
-                if (currentProjection && (displayedFeedback != null || (!expandedHeader && !showSearch && tab != "history" && !calendarView))) {
+                if (currentProjection && (displayedFeedback != null || (!expandedHeader && !showSearch && tab != "history" && !calendarView && !kanbanView))) {
                     val pending = state.tasks.count { it.userId == state.uid && !it.completed }
                     Box(Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
                         .then(if (displayedFeedback != null) Modifier.testTag("personality-feedback")
@@ -777,7 +793,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         }
                     }
                 } else {
-                    val shown = if (calendarView) {
+                    val shown = if (kanbanView) kanban?.let { it.pending + it.completed }.orEmpty()
+                    else if (calendarView) {
                         if (calendarUndated) calendar?.undated.orEmpty() else calendar?.days.orEmpty().flatMap { it.tasks }
                     } else shownTasks
                     if (!knownTasks && !inlineViews) item(key = "task-view-selector") {
@@ -803,10 +820,67 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         }
                         if (orderView) Text(stringResource(R.string.gravity_order_detail), Modifier.testTag("order-hint"),
                             style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        if (!calendarView && tab == "pending" && search.isNotBlank() && !state.tasksStale) Text(stringResource(R.string.order_filter_hint),
+                        if (!calendarView && !kanbanView && tab == "pending" && search.isNotBlank() && !state.tasksStale) Text(stringResource(R.string.order_filter_hint),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    if (calendarView && calendar != null && calendarRange != null) {
+                    if (kanbanView) {
+                        item(key = "kanban-summary") {
+                            Column(Modifier.fillMaxWidth().testTag(if (wideKanban) "kanban-layout-wide" else "kanban-layout-compact"),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(stringResource(R.string.kanban_title), Modifier.testTag("kanban-title").semantics { heading() },
+                                    style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+                                if (knownTasks && enabled) Text(stringResource(R.string.kanban_move_hint),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        if (!knownTasks || kanban == null) item(key = "kanban-unavailable") {
+                            Text(stringResource(R.string.kanban_unavailable), Modifier.testTag("kanban-unavailable"),
+                                style = MaterialTheme.typography.bodyMedium)
+                        } else {
+                            val emptyLane: @Composable (String) -> Unit = { lane ->
+                                Text(stringResource(if (state.tasksStale) R.string.kanban_lane_last_empty
+                                    else if (search.isBlank()) R.string.kanban_lane_empty else R.string.kanban_lane_no_matches),
+                                    Modifier.fillMaxWidth().padding(vertical = 9.dp).testTag("kanban-empty-$lane"),
+                                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (wideKanban) {
+                                item(key = "kanban-columns") {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                                        Box(Modifier.weight(1f)) { KanbanLaneHeader(false, kanban.pending.size, tab == "pending") }
+                                        Box(Modifier.weight(1f)) { KanbanLaneHeader(true, kanban.completed.size, tab == "completed") }
+                                    }
+                                }
+                                // Virtualized pairs keep both real columns aligned and bounded,
+                                // rather than composing up to 200 cards in one unbounded item.
+                                items(maxOf(1, kanban.pending.size, kanban.completed.size), key = { index -> "kanban-pair:$index" }) { index ->
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.Top) {
+                                        Box(Modifier.weight(1f)) {
+                                            val task = kanban.pending.getOrNull(index)
+                                            if (task != null) key(task.id, false) { renderTask(task, false, index == 0, index == kanban.pending.lastIndex) }
+                                            else if (index == 0) emptyLane("pending")
+                                        }
+                                        Box(Modifier.weight(1f)) {
+                                            val task = kanban.completed.getOrNull(index)
+                                            if (task != null) key(task.id, true) { renderTask(task, false, index == 0, index == kanban.completed.lastIndex) }
+                                            else if (index == 0) emptyLane("completed")
+                                        }
+                                    }
+                                }
+                            } else {
+                                val lanes = if (tab == "completed") listOf(true, false) else listOf(false, true)
+                                for (completed in lanes) {
+                                    val lane = if (completed) "completed" else "pending"
+                                    val rows = if (completed) kanban.completed else kanban.pending
+                                    item(key = "kanban-lane:$lane") { KanbanLaneHeader(completed, rows.size, completed == (tab == "completed")) }
+                                    if (rows.isEmpty()) item(key = "kanban-empty:$lane") { emptyLane(lane) }
+                                    itemsIndexed(rows, key = { _, task -> "kanban:$lane:" + task.id }) { index, task ->
+                                        renderTask(task, false, index == 0, index == rows.lastIndex)
+                                    }
+                                }
+                            }
+                        }
+                    } else if (calendarView && calendar != null && calendarRange != null) {
                         item(key = "calendar-controls") {
                             Text(stringResource(R.string.calendar_agenda), Modifier.testTag("calendar-title").semantics { heading() },
                                 style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)

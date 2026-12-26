@@ -572,6 +572,18 @@ class TaskifyViewModel(
     fun setCompleted(id: String, completed: Boolean) = mutate({ ticket, repository -> repository.setCompleted(ticket, id, completed) },
         feedbackKind = if (completed) TaskFeedbackKind.COMPLETED else TaskFeedbackKind.REOPENED,
         verifyAfter = { tasks -> tasks.any { it.id == id && it.completed == completed } })
+    /** A board card's queued input must still refer to the exact visible owner,
+     * read generation and record. In particular a stale/fresh conflation or
+     * replacement lease cannot turn an older move into a new write. Admission
+     * then uses the same setCompleted/read-back/recovery/ACK path as List. */
+    internal fun moveBoardTask(visible: TaskRecord, completed: Boolean, expectedLease: Long?, expectedReadEpoch: Long): Boolean {
+        val current = mutableState.value
+        if (expectedLease == null || current.sessionLease != expectedLease || current.uid != visible.userId ||
+            current.readInvalidationEpoch != expectedReadEpoch || !current.loaded || current.loading || current.saving ||
+            current.tasksStale || completed == visible.completed || current.tasks.singleOrNull { it.id == visible.id } != visible) return false
+        return setCompleted(visible.id, completed)
+    }
+
     fun delete(id: String, expectedReadEpoch: Long? = null) {
         // An old dialog callback must not become valid again if stale→fresh is
         // conflated before Compose renders the intermediate unavailable state.

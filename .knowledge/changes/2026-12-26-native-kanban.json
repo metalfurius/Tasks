@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-kanban",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Add the native two-state Kanban board as an exact owner-scoped read projection and admit confirmed movements through the existing completion/reopen contract, with adaptive real lane layout and isolated synthetic SDK proof.",
+  "documents": ["README.md"],
+  "evidence": ["android/README.md", "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViews.kt", "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyScreen.kt", "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyViewModel.kt", "android/clientCore/src/test/java/es/codeoverdose/taskify/client/TaskKanbanTest.kt", "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalKanbanJourneyTest.kt", "android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseKanbanJourneyTest.kt"]
+}

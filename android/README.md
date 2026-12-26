@@ -1066,3 +1066,38 @@ legacy SDK contracts, 200 task capacity/create admission/WriteFence and prior UI
 No writes, retention changes, production data, paid services, new privileges or Web changes.
 Candidate10 (0.9.4-history), actual synthetic upgrade11; independent exact proof and private signing
 required separately.
+
+
+### TF-04b — Native two-lane board
+
+The board partitions the exact current or last confirmed owner task projection into
+Pending and Completed using the existing canonical ordering and literal filtering.
+It is not a new backend query or status. The compact Vistas menu selects Kanban without
+adding header/dock clutter. At <640dp or enlarged font (>=1.3), the selected dock lane
+appears first and the other remains reachable in one lazy scroll; at >=640dp normal font
+the fixed two side-by-side columns use lazy paired rows. Card titles and due text receive
+their own width, with separate real 48dp completion/menu targets and the calm Gravity
+palette. No new drag/drop or ordering behavior is implied; board order controls remain
+disabled. Task actions/edit/delete use the existing canonical task routes.
+
+Each board move is admitted against the exact captured TaskRecord, owner session lease
+and read invalidation epoch, and requires a different desired status. It calls the same
+existing setCompleted path, including its verified read-back, WriteFence, explicit
+recovery and consumed confirmed feedback. Stale, unavailable or replacing projections
+cannot admit an old queued action. Cards never move optimistically; known historical rows
+are read-only and stale counts/empty messages refer to the prior confirmation. First
+unavailable data is distinct from actual empty or no matching tasks. There is no extra
+hero/idle workload or additional feedback effect. Calendar, List, History, capacity and
+owner/lease restoration remain unchanged.
+
+Pure tests cover canonical lane ordering and literal search, supported 200-task bound,
+exact accepted movement and refusal, same-frame stale/fresh and replacement lease,
+and postcommit failed read/no-replay. Personal fixture tests exercise real 320dp/150%
+and wide 720dp layouts, 48dp move/menu targets, two confirmed physical moves, held ACK,
+same-lease restore and owner/stale fences. Dedicated local synthetic E SDK data tests
+exact movement/reopening and unchanged task fields, history exactly two entries,
+owner denial and zero navigation writes; independent Web SDK final raw read confirms
+the same synthetic data. No A/B/C/D fixture or desktop runtime changes, no new backend
+rules, persistence, permissions or paid services. Candidate versionCode 11 / 0.9.5-kanban,
+with separately compiled offline synthetic same-signer upgrade12. The private configured
+signed release, physical device and actual Google consent remain separate acceptance.

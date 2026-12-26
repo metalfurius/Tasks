@@ -1,5 +1,6 @@
 package es.codeoverdose.taskify.client
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,6 +37,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -218,6 +221,46 @@ internal fun GravityTaskPill(task: TaskRecord, date: String?, theme: TaskTheme, 
                     style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             actions()
+        }
+    }
+}
+
+/** Quiet board card. Unlike the timeline pill, its text receives the full
+ * available lane width; date and unchanged 48dp controls never squeeze it. */
+@Composable
+internal fun GravityKanbanCard(task: TaskRecord, date: String?, theme: TaskTheme,
+    enabled: Boolean, onEdit: () -> Unit, actions: @Composable () -> Unit) {
+    val lane = if (task.completed) "completed" else "pending"
+    Surface(Modifier.fillMaxWidth().testTag("kanban-card-$lane-" + task.id),
+        shape = RoundedCornerShape(16.dp), color = Color(theme.gravityPalette().rowStart),
+        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.10f))) {
+        Column(Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 4.dp)) {
+            Column(Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                .clickable(enabled = enabled, role = Role.Button, onClickLabel = stringResource(R.string.edit), onClick = onEdit)
+                .padding(end = 8.dp, top = 4.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(task.text, style = MaterialTheme.typography.bodyLarge.copy(fontSize = 17.sp, lineHeight = 21.sp),
+                    color = MaterialTheme.colorScheme.onSurface, maxLines = if (LocalDensity.current.fontScale >= 1.3f) 4 else 3,
+                    overflow = TextOverflow.Ellipsis, textDecoration = if (task.completed) TextDecoration.LineThrough else null)
+                if (date != null) Text(date, color = if (task.completed) MaterialTheme.colorScheme.onSurfaceVariant else Color(theme.palette.due),
+                    style = MaterialTheme.typography.labelSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End, verticalAlignment = Alignment.CenterVertically) { actions() }
+        }
+    }
+}
+
+@Composable
+internal fun KanbanLaneHeader(completed: Boolean, count: Int, active: Boolean) {
+    val lane = if (completed) "completed" else "pending"
+    Row(Modifier.fillMaxWidth().padding(top = 9.dp, bottom = 3.dp)
+        .testTag("kanban-lane-$lane").semantics { heading(); selected = active },
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text(stringResource(if (completed) R.string.completed else R.string.pending), Modifier.weight(1f),
+            color = if (active) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.surfaceVariant) {
+            Text(count.toString(), Modifier.padding(horizontal = 11.dp, vertical = 4.dp).testTag("kanban-count-$lane"),
+                color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
         }
     }
 }

@@ -18,12 +18,15 @@ current product or a migration destination. Read [the native contract](android/R
 for identity, uncertainty, signing, reminder and privacy limits. Desktop web remains available
 at [codeoverdose.es/Tasks](https://codeoverdose.es/Tasks/), with unchanged published assets.
 
-**The next release is a prerelease, not stable 1.0.** History is now a bounded, read-only
-segmented feed rather than rejecting more than 500 recent entries. Each explicit load reads
-and verifies one current segment (50 to 250 ordered entries, one extra lookahead). At 250,
-“Mostrar tramo anterior” advances from the last displayed exact server cursor and replaces
-the retained segment; no cumulative full-history claim or hidden 500 stop. The independent
-200-total-task limit, safe create refusal and task read/write recovery remain unchanged.
+**The next release is a prerelease, not stable 1.0.** The native Kanban candidate adds
+the two existing task lanes (Pendientes and Completadas) through the compact Vistas menu.
+Both lanes show the same confirmed owner projection and literal search, with moves through
+the existing completion/reopen route and no optimistic success. Compact/enlarged screens keep
+both lanes in one readable list with the selected dock lane first; sufficiently wide normal-font
+screens show two actual side-by-side columns. The previously delivered History remains a
+bounded read-only segmented feed (50 to 250 entries plus one lookahead; explicit older segment),
+with no full-history claim or hidden 500 stop. The Calendar/agenda, 200-total-task limit,
+safe create refusal and read/write recovery remain unchanged.
 
 ### Gates toward a real 1.0
 
@@ -81,8 +84,9 @@ This is the single ordered roadmap and delivery queue, not a list of already-shi
 | AN-01 | Kotlin/Compose local sandbox and shared fixtures | Historical accepted test foundation; preserve isolation |
 | AN-02a | Native Firebase adapter and WebSDK compatibility | Synthetic SDK/CRUD regression delivered; retain all gates |
 | AN-02b | Supported Android Google identity and exact-owner personal composition | Client/configuration/signing implemented under scoped approval; physical Google consent not certified |
-| AN-03 | Signing/upgrades and recovery | Stable private signing/upgrades delivered; same-process read continuity next; durable offline/cold recovery still separate design gate |
-| TF-04a / TF-04b | Native calendar and Kanban, compatible desktop task operations | Planned after native core and data/identity validation |
+| AN-03 | Signing/upgrades and recovery | Stable private signing/upgrades and same-process read continuity delivered; durable offline/cold recovery still separate design gate |
+| TF-04a | Native Calendar/agenda with existing task operations | Delivered; preserve exact date/owner/read-continuity contract |
+| TF-04b | Native two-state Kanban with existing completion/reopen operations | Current bounded prerelease candidate; exact evidence, reviews and private release still required |
 | TF-04c | Actual EN/ES/FR localization across supported core clients | Planned |
 | TF-04d | Desktop History cutoff and imported Unicode document-key cursor integrity | Planned separate desktop compatibility slice; native paging is independent |
 | TF-03 | Per-account durable data, conflicts/replay/deletion and honest pending state | Native-first; separate retention/backend gates where applicable |
@@ -479,3 +483,37 @@ bounded but free quota is not a guarantee of unlimited reads. The candidate is v
 / 0.9.4-history, with compiled synthetic same-signer upgrade 11. Actual UI/SDK tests and two
 independent exact reviews, green main and private signature remain required; no stable1.0 or
 physical Google/device claim.
+
+
+## TF-04b — Native two-state Kanban board
+
+Kanban is a native **read projection of exactly the existing pending/completed states**,
+not a new database status, task copy, query, drag/drop protocol or separate write service.
+The owner-filtered canonical order and literal Unicode search are identical to List in each lane.
+At compact width or text scale at least 1.3, both lanes remain in the same virtualized
+scroll and the selected dock lane appears first; at width at least 640dp and normal font,
+the two fixed Pending/Completed columns use virtualized paired rows. Quiet Gravity cards
+give titles/dates their own width and reuse the existing 48dp completion/menu controls.
+The Vistas menu retains reachable controls; Order is unavailable from the board and remains
+the full canonical Pending List operation. Calendar and History routes remain independent.
+
+A board movement is a deliberate accessible checkbox action with exact visible record,
+owner lease and read-invalidation generation admission. It then calls the existing
+completion/reopen operation with verified read-back and ambiguity/no-replay recovery.
+No optimistic card movement or new ACK is introduced; a confirmed concurrent outcome can
+converge through the same existing operation, without inventing a separate history entry.
+The last confirmed board stays historical and read-only on stale/reload/error; unknown
+initial data has no fabricated empty lanes. Confirmed empty, filtered no-match and stale
+empty are distinct. Owner/lease/cold model transitions discard the previous composition.
+The actual feedback capsule remains available for a valid receipt; idle focus/hero and
+workload are not duplicated on the board.
+
+Acceptance includes pure lane/order/filter/capacity and guarded movement/read-recovery
+tests, actual 320dp/150% and wide personal fixture routes, held-write and owner/stale action
+fences, and an isolated synthetic E Firebase owner with two real physical moves verified by
+both native and the pinned Web SDK, plus unchanged history/task data and no extra navigation
+writes. The user-facing candidate is versionCode **11** / **0.9.5-kanban** with a separate
+compiled synthetic same-signer upgrade to 12. Exact hosted evidence, two independent
+reviews, green main and private delivery are required; no stable 1.0 claim or physical
+Google/device acceptance. No new permission, infrastructure, billing, production rule,
+data model, or deployed Web change.
