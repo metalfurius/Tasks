@@ -95,16 +95,18 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         val entry = db.collection("history").document()
         val next = TaskOperations.add(before, ticket.uid, ref.id, text, TaskInstant.now()).single { it.id == ref.id }
         checkSession(ticket)
-        commit(ticket) { db.runTransaction { transaction ->
-            checkSession(ticket)
-            check(!transaction.get(ref).exists())
-            transaction.set(ref, mapOf(
-                "text" to next.text, "completed" to false, "userId" to ticket.uid, "order" to next.order,
-                "timestamp" to FieldValue.serverTimestamp(), "dueDate" to due?.let(FirebaseTaskProjection::timestamp), "priority" to "none",
-            ))
-            transaction.set(entry, history(ticket, "Task created", next.text))
-            ref.id
-        } }
+        commit(ticket) {
+            // A new random document is not readable under owner-only rules before it exists.
+            // Like the web addDoc path, do not require a read of that nonexistent document.
+            // Keep the task and its compatible history entry atomic, with IDs allocated only once.
+            db.batch().apply {
+                set(ref, mapOf(
+                    "text" to next.text, "completed" to false, "userId" to ticket.uid, "order" to next.order,
+                    "timestamp" to FieldValue.serverTimestamp(), "dueDate" to due?.let(FirebaseTaskProjection::timestamp), "priority" to "none",
+                ))
+                set(entry, history(ticket, "Task created", next.text))
+            }.commit()
+        }
         checkSession(ticket)
         return ref.id
     }

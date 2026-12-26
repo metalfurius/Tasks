@@ -72,7 +72,9 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
             consumedDeleteReset = state.deleteReset
         }
     }
-    val enabled = state.loaded && !state.loading && !state.saving
+    // Do not accept fresh input while the current composition still owes a save acknowledgement.
+    val acknowledged = consumedFormReset == state.formReset && consumedDeleteReset == state.deleteReset
+    val enabled = state.loaded && !state.loading && !state.saving && acknowledged
     val selectedDelete = state.tasks.singleOrNull { it.id == deleteId }
     if (selectedDelete != null) AlertDialog(
         onDismissRequest = { if (!state.saving) deleteId = null },

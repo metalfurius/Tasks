@@ -31,6 +31,11 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(backend, /auth.useEmulator\(HOST, AUTH_PORT\)/);
     assert.match(backend, /db.useEmulator\(HOST, FIRESTORE_PORT\)/);
     assert.doesNotMatch(backend, /System.getenv|intent|google-services.json|firebaseapp.com/);
+    const adapter = await read('android/firebaseSandbox/src/main/java/es/codeoverdose/taskify/emulator/FirebaseTaskAdapter.kt');
+    const create = adapter.split('suspend fun create(')[1]?.split('suspend fun edit(')[0];
+    assert.ok(create);
+    assert.match(create, /db\.batch\(\)/);
+    assert.doesNotMatch(create, /transaction\.get\(ref\)/);
     const config = JSON.parse(await read('android/firebaseSandbox/emulators/firebase.json'));
     assert.deepEqual(config.emulators.auth, { host: '127.0.0.1', port: 9099 });
     assert.deepEqual(config.emulators.firestore, { host: '127.0.0.1', port: 8080 });

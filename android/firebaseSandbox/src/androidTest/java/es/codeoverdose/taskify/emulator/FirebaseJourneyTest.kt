@@ -72,10 +72,18 @@ class FirebaseJourneyTest {
             compose.onNodeWithTag("error").assertIsDisplayed()
             val title = "<b>Android Firebase sintético</b>"
             type("draft", title)
+            assertEquals(title, compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertEquals("", compose.onNodeWithTag("date").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            compose.onNodeWithTag("save").assertTextEquals("Añadir tarea")
             click("save")
             // Recreate immediately, while the asynchronous SDK transaction/confirmation may still be pending.
             scenario.recreate()
-            compose.waitUntil(20000) { list().any { it.getString("text") == title } }
+            try {
+                compose.waitUntil(20000) { list().any { it.getString("text") == title } }
+            } catch (failure: Exception) {
+                compose.onRoot(useUnmergedTree = true).printToLog("TaskifyNativeFailure")
+                throw failure
+            }
             ready()
             assertEquals("", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             type("draft", "Borrador nuevo sin enviar")
@@ -156,6 +164,14 @@ class FirebaseJourneyTest {
             try {
                 clients.db.collection("tasks").document("fixture-foreign").update("text", "Forbidden foreign edit").confirmed()
                 fail("Foreign update must be denied by local rules")
+            } catch (denied: com.google.firebase.firestore.FirebaseFirestoreException) {
+                assertEquals(com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED, denied.code)
+            }
+            // Owner-only rules intentionally reveal nothing about a not-yet-created document.
+            // Native create must therefore write atomically without reading that missing path first.
+            try {
+                clients.db.collection("tasks").document("never-created-owner-only").get(Source.SERVER).confirmed()
+                fail("Missing-document read must not bypass owner-only rules")
             } catch (denied: com.google.firebase.firestore.FirebaseFirestoreException) {
                 assertEquals(com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED, denied.code)
             }
