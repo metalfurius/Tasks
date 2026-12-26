@@ -326,7 +326,9 @@ Normal successful CRUD/reorder feedback adapts its create/completion/reopen/edit
 categories: short original Spanish wording, no third-party assets/voice or imaginary performance
 statistics. An event is bound to the accepted lease and unique operation ID after the confirmed
 server read-back matches the requested result; a saveable presentation receipt consumes it before
-showing a snackbar. An SDK-acknowledged but superseded result consumes the submitted draft to
+showing a compact dismissible feedback strip. A transient stale snapshot hides that receipt; a
+fresh confirmed snapshot must still match the exact intent before any first presentation. The
+strip does not reappear on recreation, and superseded/unverified status scrolls into view. An SDK-acknowledged but superseded result consumes the submitted draft to
 avoid replay, displays the current server list with explicit neutral status and does not claim a
 current confirmation. Recovery retains the same intent verifier; a create whose generated ID was
 not returned before deadline is honestly unverified, never an invented confirmation. Old/uncertain/

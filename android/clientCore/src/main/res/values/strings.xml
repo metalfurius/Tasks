@@ -74,6 +74,7 @@
     <string name="move_down_short">Bajar</string>
     <string name="editor_task_label">¿Qué hay que hacer?</string>
     <string name="clear_date">Quitar fecha</string>
+    <string name="dismiss_feedback">Cerrar mensaje</string>
     <string name="personality_welcome">De vuelta. Tus tareas te echaron de menos. Probablemente.</string>
     <string name="personality_empty">Sin tareas pendientes. Intrigante.</string>
     <string name="personality_few">Una carga manejable. Por ahora.</string>

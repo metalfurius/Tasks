@@ -379,7 +379,15 @@ class TaskifyClientTest {
             assertEquals(TaskFeedbackKind.CREATED, event.kind)
             assertEquals(accountA.lease, event.lease)
             repository.watchers.last()(null, null, true)
+            assertTrue(model.state.value.tasksStale)
+            assertEquals(event, model.state.value.feedback) // historical receipt, not eligible UI feedback
+            repository.watchers.last()(repository.rows(accountA.uid), null, false)
+            assertFalse(model.state.value.tasksStale)
+            assertEquals(event, model.state.value.feedback) // same operation, never a new receipt
+            repository.watchers.last()(repository.rows(accountA.uid).filterNot { it.text == "One confirmed matching task" }, null, false)
             assertNull(model.state.value.feedback)
+            assertFalse(model.state.value.confirmed)
+            assertEquals(R.string.operation_superseded, model.state.value.error)
             model.signOut()
             assertNull(model.state.value.feedback)
         } finally { Dispatchers.resetMain() }

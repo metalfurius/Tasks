@@ -118,14 +118,14 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
     var consumedFormReset by rememberSaveable { mutableLongStateOf(0L) }
     var consumedDeleteReset by rememberSaveable { mutableLongStateOf(0L) }
     var consumedFeedback by rememberSaveable { mutableLongStateOf(0L) }
-    val snackbar = remember { SnackbarHostState() }
+    var visibleFeedback by remember { mutableStateOf<TaskFeedback?>(null) }
 
     fun closeEditor() {
         dismissIme(); model.clearEditorValidation()
         editorOpen = false; submitted = false; editId = null; draft = ""; date = ""; originalDate = ""; originalText = ""
     }
     fun openEditor(task: TaskRecord? = null) {
-        dismissIme(); model.clearEditorValidation()
+        dismissIme(); model.clearEditorValidation(); visibleFeedback = null
         editId = task?.id; draft = task?.text.orEmpty(); date = task?.let(::dateText).orEmpty()
         originalDate = date; originalText = draft; submitted = false; editorOpen = true
     }
@@ -148,15 +148,19 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
     val acknowledged = consumedFormReset == state.formReset && consumedDeleteReset == state.deleteReset
     val enabled = state.loaded && !state.loading && !state.saving && !state.tasksStale && acknowledged
     val feedback = state.feedback
-    val feedbackText = feedback?.let { stringResource(it.kind.message) }
-    LaunchedEffect(feedback?.operationId, editorOpen, state.tasksStale, state.error, state.saving) {
-        if (state.tasksStale || state.error != null || state.saving) snackbar.currentSnackbarData?.dismiss()
-        if (!editorOpen && feedback != null && feedback.lease == state.sessionLease && feedback.operationId > consumedFeedback) {
-            // The saveable receipt is consumed before presentation, so recreation cannot replay a toast.
+    val eligibleFeedback = !editorOpen && state.confirmed && !state.tasksStale && state.error == null && !state.saving
+    LaunchedEffect(feedback?.operationId, eligibleFeedback) {
+        if (!eligibleFeedback || feedback == null) visibleFeedback = null
+        if (eligibleFeedback && feedback != null && feedback.lease == state.sessionLease && feedback.operationId > consumedFeedback) {
+            // Consume only when the actual confirmed-current presentation is eligible. The
+            // displayed strip is ephemeral; its saveable receipt prevents recreation/replay.
             consumedFeedback = feedback.operationId
-            if (state.confirmed && !state.tasksStale && state.error == null && !state.saving && feedbackText != null) {
-                snackbar.showSnackbar(feedbackText, duration = SnackbarDuration.Short)
-            }
+            visibleFeedback = feedback
+        }
+    }
+    LaunchedEffect(state.error) {
+        if (state.error != null && state.error in setOf(R.string.operation_superseded, R.string.operation_unverified, R.string.order_changed_after, R.string.recovered_unknown)) {
+            listState.scrollToItem(0)
         }
     }
 
@@ -177,6 +181,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
         modifier = Modifier.fillMaxSize(),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
+          Column {
             TopAppBar(
                 title = {
                     Column {
@@ -197,6 +202,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                         val searchLabel = stringResource(R.string.search)
                         IconButton(
                             onClick = {
+                                visibleFeedback = null
                                 if (search.isNotEmpty()) searchExpanded = true else searchExpanded = !searchExpanded
                                 if (!searchExpanded) dismissIme()
                                 else { focusSearch = true; scope.launch { listState.scrollToItem(0) } }
@@ -206,7 +212,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                         ) { TaskGlyph(Glyph.SEARCH, if (search.isNotBlank()) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface) }
                         Box {
                             val accountLabel = stringResource(R.string.account_menu)
-                            IconButton(onClick = { dismissIme(); accountMenu = true }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            IconButton(onClick = { dismissIme(); visibleFeedback = null; accountMenu = true }, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 .testTag("account-menu").semantics { contentDescription = accountLabel }) {
                                 Surface(shape = CircleShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.size(34.dp)) {
                                     Box(contentAlignment = Alignment.Center) {
@@ -226,6 +232,22 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                     }
                 },
             )
+            val displayedFeedback = visibleFeedback
+            if (eligibleFeedback && displayedFeedback != null) {
+                Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).testTag("personality-feedback")
+                    .semantics { liveRegion = LiveRegionMode.Polite }, shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer) {
+                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(stringResource(displayedFeedback.kind.message), Modifier.weight(1f).padding(vertical = 6.dp),
+                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                        val dismiss = stringResource(R.string.dismiss_feedback)
+                        IconButton(onClick = { visibleFeedback = null }, modifier = Modifier.semantics { contentDescription = dismiss }) {
+                            TaskGlyph(Glyph.CLOSE, MaterialTheme.colorScheme.onPrimaryContainer)
+                        }
+                    }
+                }
+            }
+          }
         },
         floatingActionButton = {
             if (state.uid != null && tab != "history") {
@@ -242,12 +264,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                 ) { Box(contentAlignment = Alignment.Center) { TaskGlyph(Glyph.ADD, MaterialTheme.colorScheme.onSurfaceVariant) } }
             }
         },
-        snackbarHost = {
-            SnackbarHost(snackbar) { data ->
-                Snackbar(modifier = Modifier.testTag("personality-feedback")) { Text(data.visuals.message) }
-            }
-        },
-    ) { inner ->
+     ) { inner ->
         LazyColumn(
             Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding().testTag("firebase-list"), state = listState,
             contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 88.dp),
@@ -304,7 +321,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                 item {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                         for ((name, label) in listOf("pending" to R.string.pending, "completed" to R.string.completed, "history" to R.string.history)) {
-                            FilterChip(selected = tab == name, onClick = { dismissIme(); tab = name; scope.launch { listState.scrollToItem(0) } },
+                            FilterChip(selected = tab == name, onClick = { dismissIme(); visibleFeedback = null; tab = name; scope.launch { listState.scrollToItem(0) } },
                                 label = { Text(stringResource(label), style = MaterialTheme.typography.labelMedium, maxLines = 2) },
                                 enabled = !state.saving, modifier = Modifier.weight(1f).heightIn(min = 48.dp).testTag(name))
                         }
@@ -319,14 +336,14 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                             focusSearch = false
                         }
                     }
-                    OutlinedTextField(search, { search = it }, label = { Text(stringResource(R.string.search)) },
+                    OutlinedTextField(search, { search = it; visibleFeedback = null }, label = { Text(stringResource(R.string.search)) },
                         modifier = Modifier.fillMaxWidth().focusRequester(searchRequester).testTag("search"), singleLine = true,
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { dismissIme() }),
                         trailingIcon = {
                             if (search.isNotEmpty()) {
                                 val clear = stringResource(R.string.clear_search)
-                                IconButton(onClick = { search = ""; searchExpanded = false; focusSearch = false; dismissIme() },
+                                IconButton(onClick = { search = ""; searchExpanded = false; focusSearch = false; visibleFeedback = null; dismissIme() },
                                     modifier = Modifier.testTag("clear-search").semantics { contentDescription = clear }) { TaskGlyph(Glyph.CLOSE) }
                             }
                         })
@@ -335,7 +352,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.history_window), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            TextButton(onClick = model::openHistory, enabled = !state.historyLoading, modifier = Modifier.heightIn(min = 48.dp).testTag("history-retry")) {
+                            TextButton(onClick = { visibleFeedback = null; model.openHistory() }, enabled = !state.historyLoading, modifier = Modifier.heightIn(min = 48.dp).testTag("history-retry")) {
                                 Text(stringResource(R.string.refresh))
                             }
                         }
@@ -396,9 +413,10 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                         ) {
                             Row(Modifier.fillMaxWidth().heightIn(min = 60.dp).padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
                                 val label = stringResource(if (task.completed) R.string.reopen_task else R.string.complete_task, task.text)
-                                Checkbox(task.completed, { dismissIme(); model.setCompleted(task.id, it) }, enabled = enabled,
+                                Checkbox(task.completed, { dismissIme(); visibleFeedback = null; model.setCompleted(task.id, it) }, enabled = enabled,
                                     modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = label })
-                                Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, onClick = { openEditor(task) })
+                                val editAction = stringResource(R.string.edit)
+                                Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, onClickLabel = editAction, onClick = { openEditor(task) })
                                     .padding(vertical = 8.dp, horizontal = 2.dp)) {
                                     Text(task.text, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                         textDecoration = if (task.completed) TextDecoration.LineThrough else null)
@@ -409,7 +427,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                                     val menuLabel = stringResource(R.string.task_actions, task.text)
                                     IconButton(
                                         onClick = {
-                                            dismissIme(); menuOrder = state.tasks; menuIds = displayedIds; menuSearch = search; menuIndex = index; menuOpen = true
+                                            dismissIme(); visibleFeedback = null; menuOrder = state.tasks; menuIds = displayedIds; menuSearch = search; menuIndex = index; menuOpen = true
                                         },
                                         enabled = enabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("task-menu-" + task.id)
                                             .semantics { contentDescription = menuLabel },

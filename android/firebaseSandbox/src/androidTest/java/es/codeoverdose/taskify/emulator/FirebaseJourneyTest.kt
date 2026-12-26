@@ -127,13 +127,18 @@ class FirebaseJourneyTest {
             click("save")
             compose.waitUntil(20000) { list().single { it.id == "fixture-2" }.getString("text") == "Tarea vencida editada sin perder precisión" }
             ready()
-            assertEquals(overdue, list().single { it.id == "fixture-2" }.getTimestamp("dueDate"))
-            waitFor(hasTestTag("personality-feedback"))
-            compose.onNodeWithText("Tarea actualizada. Ajustar expectativas es un arte.").assertIsDisplayed()
+            try {
+                waitFor(hasTestTag("personality-feedback"))
+                compose.onNodeWithText("Tarea actualizada. Ajustar expectativas es un arte.").assertIsDisplayed()
+            } catch (failure: Throwable) {
+                compose.onRoot(useUnmergedTree = true).printToLog("TaskifyFeedbackFailure")
+                throw failure
+            }
             val feedbackEvidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
             val feedbackBitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
             File(feedbackEvidence, "firebase-native-feedback.png").outputStream().use { feedbackBitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             feedbackBitmap.recycle()
+            assertEquals(overdue, list().single { it.id == "fixture-2" }.getTimestamp("dueDate"))
             // A confirmed action appears once; recreating the current screen must not replay it.
             scenario.recreate()
             ready()
