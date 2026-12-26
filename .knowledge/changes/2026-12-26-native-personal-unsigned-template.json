@@ -1,0 +1,21 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-personal-unsigned-template",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Replace the private Gradle metadata route with an exact unsigned unconfigured public template, strict bounded fixed-asset runtime verification, offline ZIP injection and aligned/signed content checks; prove closed/ready and compiled synthetic upgrade without real Google or configuration.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "android/taskifyPersonal/build.gradle.kts",
+    "android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalConfiguration.kt",
+    "android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/StrictPersonalJson.kt",
+    "android/scripts/personal-template.py",
+    "android/scripts/test-personal-template.py",
+    "android/scripts/prepare-personal-template.sh",
+    "android/scripts/check-personal-template.sh",
+    ".github/workflows/android.yml"
+  ]
+}

@@ -53,7 +53,7 @@ class PersonalFixtureJourneyTest {
         assertIsolation(context)
         assertIsolation(InstrumentationRegistry.getInstrumentation().context)
         assertTrue(FirebaseApp.getApps(context).isEmpty())
-        assertThrows(IllegalArgumentException::class.java) { LiveComposition.obtain(context, "") }
+        assertThrows(IllegalArgumentException::class.java) { LiveComposition.obtain(context) }
         assertEquals(0, FixtureProof.opened)
         ActivityScenario.launch(PersonalActivity::class.java).use { scenario ->
             ready("login-google")

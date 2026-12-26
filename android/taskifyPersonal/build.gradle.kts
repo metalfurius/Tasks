@@ -1,51 +1,26 @@
-import groovy.json.JsonOutput
-import groovy.json.JsonSlurper
-import java.io.File
-import java.util.Base64
-
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
-// No real configuration is read by ordinary public CI. A private release build must
-// explicitly opt in and supply a validated file outside the whole checkout.
-val enablePersonal = providers.gradleProperty("taskifyPersonalEnable").orNull == "true"
-val suppliedPath = providers.gradleProperty("taskifyPersonalConfigFile").orNull
-check(enablePersonal == (suppliedPath != null)) { "Personal release requires explicit enable and external private configuration" }
-check(!enablePersonal || (providers.environmentVariable("GITHUB_ACTIONS").orNull != "true" &&
-    providers.environmentVariable("CI").orNull.isNullOrBlank())) {
-    "Private personal configuration is unavailable in CI"
+// The public release is a deliberately UNCONFIGURED, unsigned template only.
+// No private file, build property, environment variable or secret can configure it.
+val enableTemplate = providers.gradleProperty("taskifyPersonalTemplate").orNull == "true"
+val upgradeProbe = providers.gradleProperty("taskifyPersonalTemplateUpgradeProbe").orNull
+check(upgradeProbe == null || (enableTemplate && upgradeProbe == "2" &&
+    providers.environmentVariable("GITHUB_ACTIONS").orNull == "true")) {
+    "Only the public synthetic upgrade probe may compile version 2"
 }
-val personalJson = if (enablePersonal) {
-    val file = File(checkNotNull(suppliedPath))
-    require(file.isAbsolute && file.isFile && file.length() in 1L..16_384L) { "Invalid external personal configuration" }
-    val canonical = file.canonicalFile
-    require(!canonical.toPath().startsWith(rootProject.rootDir.parentFile.canonicalFile.toPath())) {
-        "Personal configuration must be outside the repository"
+check(!providers.gradleProperty("taskifyPersonalEnable").isPresent &&
+    !providers.gradleProperty("taskifyPersonalConfigFile").isPresent) {
+    "Private metadata is not accepted by the template build"
+}
+val fixedAsset = "assets/task0s/personal-config-v1.json"
+for (sourceSet in listOf("main", "personal", "release", "personalRelease", "fixture", "debug", "fixtureDebug")) {
+    check(!file("src/" + sourceSet + "/" + fixedAsset).exists()) {
+        "The unsigned template must not contain personal configuration"
     }
-    // Malformed parser diagnostics may quote the private JSON. Never propagate them.
-    val values = try { JsonSlurper().parseText(canonical.readText()) as? Map<*, *> }
-        catch (_: Exception) { null } ?: error("Invalid personal configuration")
-    val fields = setOf("schemaVersion", "applicationId", "projectId", "projectNumber", "firebaseApplicationId",
-        "webOAuthClientId", "apiKey", "ownerFirebaseUid", "ownerGoogleSubject", "signingSha256")
-    require(values.keys == fields && values["schemaVersion"] == 1) { "Invalid personal configuration schema" }
-    fun field(key: String): String = (values[key] as? String)?.takeIf { it.isNotBlank() && it.none(Char::isISOControl) }
-        ?: error("Invalid personal configuration field")
-    val project = field("projectId")
-    val number = field("projectNumber")
-    require(field("applicationId") == "es.codeoverdose.taskify" &&
-        project.matches(Regex("[a-z][a-z0-9-]{4,28}[a-z0-9]")) && !project.startsWith("demo-") &&
-        number.matches(Regex("[0-9]{1,30}")) &&
-        field("firebaseApplicationId").matches(Regex("1:" + number + ":android:[A-Za-z0-9]+")) &&
-        field("webOAuthClientId").matches(Regex(number + "-[A-Za-z0-9_-]+\\.apps\\.googleusercontent\\.com")) &&
-        field("apiKey").length in 20..256 && field("apiKey").none(Char::isWhitespace) &&
-        field("ownerFirebaseUid").length <= 128 && field("ownerGoogleSubject").length <= 256 &&
-        field("signingSha256").matches(Regex("[a-fA-F0-9]{64}"))
-    ) { "Personal configuration identity fields do not match registration contract" }
-    // Client metadata is injected only into a local authorised build, never printed or committed.
-    JsonOutput.toJson(values)
-} else ""
+}
 
 android {
     namespace = "es.codeoverdose.taskify.personal"
@@ -55,7 +30,7 @@ android {
         applicationId = "es.codeoverdose.taskify"
         minSdk = 26
         targetSdk = 37
-        versionCode = 1
+        versionCode = if (upgradeProbe == "2") 2 else 1
         versionName = "0.4-personal"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -65,12 +40,18 @@ android {
             dimension = "connection"
             applicationIdSuffix = ".personalfixture"
             buildConfigField("boolean", "PERSONAL_LIVE", "false")
-            buildConfigField("String", "PERSONAL_CONFIGURATION", "\"\"")
         }
         create("personal") {
             dimension = "connection"
             buildConfigField("boolean", "PERSONAL_LIVE", "true")
-            buildConfigField("String", "PERSONAL_CONFIGURATION", JsonOutput.toJson(Base64.getEncoder().encodeToString(personalJson.toByteArray(Charsets.UTF_8))))
+        }
+    }
+    buildTypes {
+        getByName("release") {
+            isDebuggable = false
+            isMinifyEnabled = false
+            // No signingConfig. Never substitute a debug key for this template.
+            signingConfig = null
         }
     }
     buildFeatures { compose = true; buildConfig = true }
@@ -85,9 +66,10 @@ android {
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
 androidComponents {
     beforeVariants(selector().withFlavor("connection" to "fixture")) { if (it.buildType != "debug") it.enable = false }
-    // Release is deliberately unsigned. Actual stable signing/custody is a separate private gate.
+    // A monolithic unconfigured release is explicitly enabled only for the public template.
+    // AGP release has no signing configuration; the owner signs offline after asset injection.
     beforeVariants(selector().withFlavor("connection" to "personal")) {
-        if (!enablePersonal || it.buildType != "release") it.enable = false
+        if (!enableTemplate || it.buildType != "release") it.enable = false
     }
 }
 dependencies {

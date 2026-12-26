@@ -103,8 +103,8 @@ private class ExplicitPersonalSession(private val google: GoogleIdentitySession)
 /** Actual personal variant calls this helper; it is compiled with the fixture too.
  * The absent/default payload must not construct the live runtime. */
 internal object LiveComposition {
-    fun obtain(context: Context, encoded: String): PersonalRuntime {
-        val config = PersonalConfiguration.parsePersonal(encoded)
+    fun obtain(context: Context): PersonalRuntime {
+        val config = PersonalConfiguration.readAsset(context)
         val verified = config.verify(InstalledIdentity.read(context))
         val application = context.applicationContext as? PersonalApplication ?: error("Personal application context required")
         return application.liveRuntime(verified)
