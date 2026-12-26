@@ -193,9 +193,13 @@ scrolls into view. No dependency, endpoint, permission, production login or desk
   membership at that moment; the transaction cannot exclude a new document inserted subsequently
   outside the known set. Compatible new task creation appends at order ≥1000, above the normalized
   0..199 positions. After commit the full server read verifies the intended known order/status/IDs
-  and permits appended pending tasks only; any other concurrent change shows the actual server
+  and permits only new pending records at order ≥1000 after the expected prefix; unknown completed
+  or low/tied/fractional suffix records also count as conflicts. Any other concurrent change shows the actual server
   order with an explicit message rather than claiming the requested order is current. This is not
   a serializable global list lock, production pagination, cross-client lock or crash-durable retry.
+  If a previous successful SDK write survived a ViewModel or session change but its exact operation
+  intent did not, reload confirms the current server data and unlocks edits without claiming that
+  lost ordering intent is current. Same-session recovery still checks the captured order plan.
 - The familiar keyboard is now dismissed when switching tabs, clearing search, submitting or
   cancelling/editing a task, reordering and signing out. The history evidence asserts the header,
   history-window title and hidden keyboard at capture; the order screenshot shows controls.
@@ -203,7 +207,9 @@ scrolls into view. No dependency, endpoint, permission, production login or desk
   then Android moves two neighbors and the Web SDK checks the exact final query order, no dropped
   records/history and all non-order fields. Android also runs the actual transaction after a
   deliberate out-of-band completion change following successful preflight, checks no partial
-  changes, rejects replay/foreign/stale-session/filtered/boundary operations, and keeps all earlier
+  changes, checks a real new compatible append after preflight remains untouched (then restores the
+  test fixture by reversing the move and removing only its synthetic extra), rejects replay/foreign/
+  stale-session/filtered/boundary operations, and keeps all earlier
   CRUD/search/history/owner/offline tests. Unit coverage verifies 200/201 bounds, tie handling,
   post-read concurrent changes and exact minimal updates.
 - Date entry remains the existing validated local date/time text input. A future native calendar/time

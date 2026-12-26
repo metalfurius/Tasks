@@ -42,6 +42,10 @@ class PendingOrderPlan private constructor(val expected: OrderSnapshot, val orde
         // New legitimate creates have order >= 1000, so they may append after this 200-item plan.
         // Anything else that changes the known membership/order is shown as a later server change.
         if (actual.pendingIds.take(orderedIds.size) != orderedIds) return false
+        val expectedIds = expected.members.map { it.id }.toSet()
+        // Only a compatible pending create may be an extra: completed or arbitrarily positioned
+        // documents signal concurrent membership/order changes, even when sorted after our prefix.
+        if (actual.members.any { it.id !in expectedIds && (it.completed || it.order < 1000.0) }) return false
         return expected.members.all { before ->
             val after = byId[before.id] ?: return@all false
             if (before.completed) after == before

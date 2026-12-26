@@ -169,10 +169,15 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
                 if (gate.accepts(ticket, clients.auth.currentUser?.uid) && loading == operationEpoch) {
                     val savedAfterDeadline = repository.recover(ticket)
                     val prior = recovery?.takeIf { it.ticket == ticket }
-                    val currentPlanMatches = !savedAfterDeadline || prior?.verifyAfter?.invoke(tasks) != false
+                    val presentation = RecoveryPresentation.choose(savedAfterDeadline, prior != null,
+                        if (savedAfterDeadline) prior?.verifyAfter?.invoke(tasks) else null)
                     mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false,
-                        error = if (currentPlanMatches) null else R.string.order_changed_after,
-                        confirmed = savedAfterDeadline && currentPlanMatches, tasksStale = false)
+                        error = when (presentation) {
+                            RecoveryPresentation.SUPERSEDED -> R.string.order_changed_after
+                            RecoveryPresentation.UNKNOWN_INTENT -> R.string.recovered_unknown
+                            else -> null
+                        },
+                        confirmed = presentation == RecoveryPresentation.CONFIRMED, tasksStale = false)
                     if (savedAfterDeadline) prior?.onSaved?.invoke()
                     recovery = null
                     listener = repository.watch(ticket) { tasks, error, stale ->
@@ -183,7 +188,7 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
                             mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, error = R.string.load_error, confirmed = false, tasksStale = false)
                         } else {
                             mutableState.value.copy(tasks = tasks, loaded = true, loading = false,
-                                error = mutableState.value.error?.takeIf { it == R.string.order_changed_after }, tasksStale = false)
+                                error = mutableState.value.error?.takeIf { it == R.string.order_changed_after || it == R.string.recovered_unknown }, tasksStale = false)
                         }
                     }
                 }

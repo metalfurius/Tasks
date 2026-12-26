@@ -9,6 +9,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ConfirmationTest {
+    @Test fun retainedSuccessWithoutSessionIntentDoesNotClaimCurrentOrderConfirmation() {
+        assertEquals(RecoveryPresentation.NONE, RecoveryPresentation.choose(false, true, true))
+        assertEquals(RecoveryPresentation.UNKNOWN_INTENT, RecoveryPresentation.choose(true, false, null))
+        assertEquals(RecoveryPresentation.UNKNOWN_INTENT, RecoveryPresentation.choose(true, false, true))
+        assertEquals(RecoveryPresentation.SUPERSEDED, RecoveryPresentation.choose(true, true, false))
+        assertEquals(RecoveryPresentation.CONFIRMED, RecoveryPresentation.choose(true, true, true))
+        assertEquals(RecoveryPresentation.CONFIRMED, RecoveryPresentation.choose(true, true, null))
+    }
     @Test fun deadlineIsAnExpectedFailureAndLateCompletionDoesNotReplay() = runBlocking {
         val source = TaskCompletionSource<String>()
         val writes = WriteFence()

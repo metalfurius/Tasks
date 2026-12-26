@@ -395,6 +395,8 @@ class FirebaseJourneyTest {
         val plan = PendingOrderPlan.move(snapshot, snapshot.pendingIds, "reorder-b-3", -1, "")
         val last = clients.db.collection("tasks").document("reorder-b-3")
         val done = clients.db.collection("tasks").document("reorder-b-done")
+        val appended = clients.db.collection("tasks").document("reorder-b-late")
+        var appendCreated = false
         try {
             // Membership changes known before the transaction abort before enqueuing any write.
             last.update("order", 50L).confirmed()
@@ -427,6 +429,30 @@ class FirebaseJourneyTest {
             } catch (_: IllegalStateException) { }
             assertFalse(adapter.hasRecovery(ticket))
 
+            // A new compatible append appearing after preflight is outside the transaction's known
+            // read set. It must remain untouched, and the confirmed read-back must still match.
+            val appendPrepared = adapter.prepareReorder(ticket, plan)
+            appended.set(mapOf(
+                "text" to "Alta concurrente sintética", "userId" to ticket.uid, "completed" to false,
+                "order" to 1000L, "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
+                "dueDate" to null, "priority" to "none",
+            )).confirmed()
+            appendCreated = true
+            appendPrepared()
+            val withAppend = adapter.list(ticket)
+            assertTrue(plan.matchesApplied(withAppend))
+            assertEquals(1000L, appended.get(Source.SERVER).confirmed().getLong("order"))
+            assertTrue(adapter.recover(ticket))
+            // Reverse the movement through the same adapter, now including the full appended list.
+            val withAppendSnapshot = OrderSnapshot.capture(withAppend, ticket.uid)
+            val inverse = PendingOrderPlan.move(withAppendSnapshot, withAppendSnapshot.pendingIds, "reorder-b-3", 1, "")
+            adapter.reorder(ticket, inverse)
+            assertTrue(inverse.matchesApplied(adapter.list(ticket)))
+            assertTrue(adapter.recover(ticket))
+            appended.delete().confirmed()
+            appendCreated = false
+            assertEquals(finalOrder, OrderSnapshot.capture(adapter.list(ticket), ticket.uid).pendingIds)
+
             // The prepared intent remains bound to the original authenticated session generation.
             val stale = adapter.prepareReorder(ticket, plan)
             clients.auth.signOut()
@@ -442,6 +468,7 @@ class FirebaseJourneyTest {
             assertEquals(finalOrder, OrderSnapshot.capture(adapter.list(newTicket), newTicket.uid).pendingIds)
         } finally {
             if (clients.auth.currentUser?.uid == ticket.uid) {
+                if (appendCreated) appended.delete().confirmed()
                 last.update("order", 3L).confirmed()
                 done.update("completed", true).confirmed()
                 clients.writes.recover(ticket.uid)
@@ -542,6 +569,18 @@ class FirebaseJourneyTest {
             replacement.list(ticket)
             assertTrue(replacement.recover(ticket))
             assertFalse(original.hasRecovery(ticket))
+            // A new ViewModel has no captured mutation intent, even if the process-retained SDK
+            // write succeeded. Reconcile actual server state without a current-order confirmation.
+            val unknown = com.google.android.gms.tasks.TaskCompletionSource<String>()
+            clients.writes.start(uid) { unknown.task }
+            unknown.setResult("retained successful SDK result")
+            ActivityScenario.launch(EmulatorActivity::class.java).use {
+                ready()
+                waitVisible("error")
+                compose.onNodeWithText("Se ha leído el estado actual del servidor. No se puede verificar la intención de una operación de la sesión anterior.").assertIsDisplayed()
+                compose.onNodeWithTag("confirmed").assertDoesNotExist()
+                assertFalse(clients.writes.hasRecovery(uid))
+            }
         } finally {
             if (!pending.task.isComplete) pending.setException(IllegalStateException("synthetic cleanup"))
             clients.writes.recover(uid)
