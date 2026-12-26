@@ -11,6 +11,7 @@ import android.view.KeyEvent
 import android.view.Choreographer
 import androidx.compose.ui.test.*
 import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -830,13 +831,56 @@ class FirebaseJourneyTest {
             compose.onAllNodesWithText("Actualización en vivo").assertCountEquals(0)
             click("history-retry"); waitHistoryReady()
             type("search", "actualización en vivo")
-            compose.waitUntil(20000) {
-                try {
-                    scroll(hasTestTag("history-history-live-proof"))
-                    compose.onAllNodesWithText("Actualización en vivo").fetchSemanticsNodes().isNotEmpty()
-                } catch (_: AssertionError) { false }
+            // The legitimate IME Search action retains the query and dismisses
+            // the keyboard. A matching semantics node alone is not proof that
+            // its row is visible while the actual viewport is animating.
+            compose.onNodeWithTag("search").performImeAction()
+            fun fullyHiddenIme(): Boolean {
+                var hidden = false
+                scenario.onActivity { activity ->
+                    val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                    hidden = insets != null && !insets.isVisible(WindowInsetsCompat.Type.ime()) &&
+                        insets.getInsets(WindowInsetsCompat.Type.ime()).bottom == 0
+                }
+                return hidden
             }
-            compose.onNodeWithText("Actualización en vivo").assertIsDisplayed()
+            compose.waitUntil(20000) { fullyHiddenIme() }
+            assertEquals("actualización en vivo", compose.onNodeWithTag("search")
+                .fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            val liveRow = hasTestTag("history-history-live-proof")
+            fun displayedGeometry(): Pair<Rect, Rect>? {
+                if (!fullyHiddenIme()) return null
+                val viewport = compose.onNodeWithTag("firebase-list").fetchSemanticsNode().boundsInRoot
+                val row = compose.onNode(liveRow).assertIsDisplayed().fetchSemanticsNode()
+                val bounds = row.boundsInRoot
+                val dock = compose.onAllNodesWithTag("gravity-dock").fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+                compose.onNodeWithText("Actualización en vivo").assertIsDisplayed()
+                return if (bounds.height >= row.size.height - 1f && bounds.width >= row.size.width - 1f &&
+                    bounds.left >= viewport.left - 1f && bounds.right <= viewport.right + 1f &&
+                    bounds.top >= viewport.top - 1f && bounds.bottom <= viewport.bottom + 1f &&
+                    (dock == null || bounds.bottom <= dock.top || bounds.top >= dock.bottom)) viewport to bounds
+                else null
+            }
+            var settled: Pair<Rect, Rect>? = null
+            try {
+                compose.waitUntil(20000) {
+                    try {
+                        scroll(liveRow)
+                        compose.waitForIdle()
+                        val current = displayedGeometry()
+                        val stable = current != null && current == settled
+                        settled = current
+                        stable
+                    } catch (_: AssertionError) { settled = null; false }
+                }
+                compose.waitForIdle()
+                assertNotNull(settled)
+                assertEquals(settled, displayedGeometry())
+                compose.onNodeWithText("Actualización en vivo").assertIsDisplayed()
+            } catch (failure: Throwable) {
+                compose.onRoot(useUnmergedTree = true).printToLog("TaskifyLiveHistoryDisplayFailure")
+                throw failure
+            }
             click("clear-search")
             waitImeHidden(scenario)
             scroll(hasTestTag("history-view-history-a-7"))
