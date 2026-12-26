@@ -507,6 +507,9 @@ Official current references: [Firebase Android Google sign-in](https://firebase.
 
 ## AN-03e — personal composition, no real configured or signed artifact
 
+> Historical composition cut. The original private BuildConfig metadata route described in this
+> section was superseded by AN-03f below; do not use the old properties or configure a public build.
+
 The separate :taskifyPersonal application implements the first configured composition path using
 the real shared client, exact Google gateway and Firebase transport. The existing :taskify
 candidate retains its unconfigured, no-network entry; :firebaseSandbox retains its fixed local
@@ -592,3 +595,81 @@ separately authorized and verified, not simulated by the fixture. APK update rel
 cold-session restoration, production rules/index compatibility, Android notifications, offline
 policy and Gravity design remain subsequent concrete slices. No real Google sign-in, private
 signed APK, production data access or complete native parity is claimed here.
+
+
+## AN-03f — unconfigured unsigned APK template and offline personal provisioning
+
+The release pathway is now split deliberately: publicly reviewed source and CI create a
+monolithic, **nondebuggable, unconfigured and unsigned** Android APK; the owner-controlled
+private step adds exactly one verified asset to its ZIP, aligns and signs it using the
+previously registered stable certificate. No actual project metadata, owner UID or provider
+subject, signing secret, Firebase credential or signed personal APK enters public CI.
+Use only a successfully reviewed **merged main** run's exact template artifact, never the
+PR artifact or an APK from another revision. Nothing is published to Google Play or Pages.
+
+- The default Gradle variant list still contains fixtureDebug only, and both obsolete private
+  metadata properties are explicitly rejected. The fixed personalRelease variant is enabled
+  only by taskifyPersonalTemplate=true and contains no config asset, no BuildConfig
+  metadata field, no signing configuration and no debug key. CI checks the actual unsigned
+  APK package es.codeoverdose.taskify, versionCode 1/versionName 0.4-personal, absent
+  FirebaseInitProvider and absent config/signature, the exact source SHA and SHA-256.
+  Public upload is limited to the verified original version-1 unsigned template and
+  provenance. CI's separately compiled synthetic version-2 upgrade probe is never uploaded
+  as a delivery template. Future real releases must explicitly increment versionCode in
+  reviewed source, not patch the manifest or reuse versionCode with changed content.
+- The configured personal launcher reads only the fixed asset
+  assets/task0s/personal-config-v1.json, using a 16 KiB+1 bound before strict UTF-8
+  decoding. The flat JSON grammar rejects duplicate/escaped-duplicate keys, trailing
+  content, malformed bytes, invalid string escapes/control characters, incorrect types,
+  numeric coercion, extra keys and mismatched identity fields. The same exact schema and
+  package/signer verification from AN-03e applies. No default config, file path parameter,
+  external directory, network fallback or auto-init provider. Absence, malformed metadata
+  or wrong installed certificate leaves the launcher closed before any SDK object or
+  Google action. Only a valid matching config provides the explicit Google button; its
+  owner-subject and post-exchange UID/provider gates, lazy FirebaseApp/Firestore,
+  memory-only task cache and existing process fences remain unchanged.
+- Matching metadata is not enough to authenticate a user, prove real Firebase rules,
+  provider linkage or signature registration. The real existing registration and exact
+  stable owner certificate, project IDs/Web OAuth client/public-client API key and owner
+  UID/provider subject remain separately verified private facts. The asset is extractable
+  from the resulting APK: never put a service-account key, refresh token, signing password
+  or keystore in it, and never publish the configured personal APK. Only the intended
+  owner receives the privately signed artifact.
+- The offline helper android/scripts/personal-template.py accepts an exact SHA-256 of
+  the original verified unsigned archive, requires a pristine conventional bounded ZIP
+  (consistent central/local headers/names/flags/method/CRC/size/descriptors, canonical printable
+  ASCII raw paths/no duplicate names or Unicode path overrides; direct bounded raw DEFLATE
+  must reach exact EOF without unused/unconsumed bytes, extra output or trailing streams.
+  No unsafe paths, symlinks, unreferenced records, ZIP64, v1 files or existing APK
+  signing block/config). It validates the private JSON in memory without printing it,
+  appends only the fixed STORED asset to a new mode-0600 file, checks unchanged original
+  raw local records and every original path, method and uncompressed SHA-256. It refuses
+  overwrite, malformed configuration and an unexpected template digest. The verification
+  command checks the same entry invariants after zipalign and signing, allowing only a
+  structurally valid v2/v3 signing block for signed verification. The helper does not
+  replace Android's cryptographic apksigner verification.
+- The owner-controlled local sequence, using exact paths, a verified mode-0700 private directory
+  outside the checkout and umask 077 for every intermediate, no private data in stdout:
+  verify-template against downloaded merged artifact/provenance; inject with the expected
+  template SHA-256 and private JSON into a new private APK; zipalign -P 16 -f 4; verify
+  the aligned archive against the same original and JSON; then apksigner sign with the
+  protected stable keystore/password files and v1 disabled/v2+v3 enabled/v4 disabled
+  (minSdk26); verify signed archive structurally with the helper and cryptographically
+  via apksigner verify --verbose --print-certs; zipalign -c -P 16 4 and inspect the
+  binary manifest/version/package. Compare the actual signer SHA-256 to the registered
+  owner fingerprint. No secret printed, no signed artifact placed in a public build output.
+
+Actual CI first runs synthetic ZIP corruption/duplicate/path/signature/changed-content/config
+regressions, normal fixture/Google SDK/candidate and existing emulator↔WebSDK checks. It then
+uses a temporary **throwaway CI signer**, offline API36 emulator, nondebuggable template
+and synthetic config only: absent asset, malformed asset and wrong signer launch closed;
+matching synthetic signer/config exposes the Google button but it is **never clicked**.
+The same signed package is then updated from compiled version 1 to compiled version 2
+with the same throwaway signer and same synthetic asset, without uninstalling, and checks
+the installed version and unchanged first-install timestamp. No preference or actual
+account/task persistence claim in this nondebuggable signed-out probe; the separate
+AN-01 upgrade still verifies persistent local task data. No production network call,
+actual provider chooser, account, key, credentials or config in CI. The personal template
+is structurally and cryptographically verified with the public synthetic signer only;
+real private injection/signing, initial physical install/consent, same UID and actual
+account-safe read/write/update remain distinct acceptance gates.

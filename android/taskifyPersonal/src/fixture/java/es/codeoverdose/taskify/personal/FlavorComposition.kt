@@ -10,7 +10,7 @@ import es.codeoverdose.taskify.demo.*
 internal object FlavorComposition {
     private var runtime: FixtureRuntime? = null
     fun obtain(context: Context): PersonalRuntime {
-        check(!BuildConfig.PERSONAL_LIVE && BuildConfig.PERSONAL_CONFIGURATION.isEmpty())
+        check(!BuildConfig.PERSONAL_LIVE)
         val installed = InstalledIdentity.read(context)
         val config = PersonalConfiguration.fixture(installed).verify(installed)
         return runtime ?: FixtureRuntime(config).also { runtime = it }

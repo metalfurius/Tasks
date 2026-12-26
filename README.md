@@ -220,3 +220,16 @@ variant is disabled without explicit private external metadata and has no privat
 signature in this repository. The previous unconfigured candidate, local emulator tests and
 desktop runtime remain unchanged. [Private build contract and outstanding actual registration,
 signing and device acceptance](android/README.md#an-03e--personal-composition-no-real-configured-or-signed-artifact).
+
+
+### AN-03f — separate unconfigured template and private signed delivery
+
+Public CI produces only an exact unsigned, nondebuggable, unconfigured monolithic personal
+APK template. A bounded offline helper verifies its SHA-256 and ZIP structure, appends the
+single strict configuration asset locally, and verifies unchanged original payloads before
+and after alignment/signing. The runtime verifies the installed certificate and configuration
+before offering explicit Google access. Real offline API36 tests with a throwaway signer cover
+closed missing/malformed/wrong-signer configurations, matching synthetic readiness without
+provider invocation, and same-package/signer version1→2 replacement. Actual account metadata,
+the stable signing material and configured personal APK remain private and outside CI.
+[Template verification, private provisioning and remaining physical gates](android/README.md#an-03f--unconfigured-unsigned-apk-template-and-offline-personal-provisioning).

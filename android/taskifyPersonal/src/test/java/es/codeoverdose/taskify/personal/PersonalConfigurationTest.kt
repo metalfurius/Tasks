@@ -4,7 +4,6 @@ import es.codeoverdose.taskify.client.*
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
-import java.util.Base64
 
 class PersonalConfigurationTest {
     private val signer = "ab".repeat(32)
@@ -18,7 +17,7 @@ class PersonalConfigurationTest {
         .put("ownerFirebaseUid", "synthetic-uid").put("ownerGoogleSubject", "synthetic-subject")
         .put("signingSha256", signer)
     private fun parse(fields: JSONObject = json()) =
-        PersonalConfiguration.parsePersonal(Base64.getEncoder().encodeToString(fields.toString().toByteArray(Charsets.UTF_8)))
+        PersonalConfiguration.parsePersonal(fields.toString().toByteArray(Charsets.UTF_8))
 
     @Test fun fullRegistrationMetadataAndExactInstalledSignerAreRequired() {
         val config = parse()
@@ -32,7 +31,7 @@ class PersonalConfigurationTest {
     }
 
     @Test fun absentMixedOrMismatchingMetadataNeverCreatesALiveConfiguration() {
-        assertThrows(IllegalArgumentException::class.java) { PersonalConfiguration.parsePersonal("") }
+        assertThrows(IllegalArgumentException::class.java) { PersonalConfiguration.parsePersonal(ByteArray(0)) }
         listOf(
             json().put("applicationId", FIXTURE_PACKAGE),
             json().put("projectId", "demo-synthetic"),
@@ -47,6 +46,37 @@ class PersonalConfigurationTest {
         val fixture = PersonalConfiguration.fixture(InstalledIdentity(FIXTURE_PACKAGE, signer))
         assertEquals(PersonalMode.FIXTURE, fixture.verify(InstalledIdentity(FIXTURE_PACKAGE, signer)).value.mode)
         assertThrows(IllegalStateException::class.java) { fixture.verify(installed) }
+    }
+
+    @Test fun strictFlatJsonRejectsDuplicateTrailingMalformedAndWrongTypesWithoutEchoing() {
+        val valid = json().toString()
+        val cases = listOf(
+            valid.dropLast(1) + ",\"projectId\":\"synthetic-other\"}",
+            valid.dropLast(1) + ",\"pr\\u006fjectId\":\"synthetic-other\"}",
+            valid + "{}",
+            valid.replace("\"schemaVersion\":1", "\"schemaVersion\":1.0"),
+            valid.replace("\"schemaVersion\":1", "\"schemaVersion\":\"1\""),
+            valid.replace("\"schemaVersion\":1", "\"schemaVersion\":true"),
+            valid.replace("\"projectId\":", "projectId:"),
+            valid.replace("synthetic-test-project", "synthetic\nproject"),
+            valid.replace("synthetic-test-project", "\\uD800"),
+            valid.dropLast(1) + ",}",
+            "\uFEFF" + valid,
+        )
+        for (raw in cases) {
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                PersonalConfiguration.parsePersonal(raw.toByteArray(Charsets.UTF_8))
+            }
+            assertFalse(failure.toString().contains("synthetic"))
+            assertNull(failure.cause)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PersonalConfiguration.parsePersonal(byteArrayOf(0xC0.toByte(), 0xAF.toByte()))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PersonalConfiguration.parsePersonal(ByteArray(16_385) { 32 })
+        }
+        assertEquals(parse(), PersonalConfiguration.parsePersonal((" \\n" + valid + "\t").replace("\\n", "\n").toByteArray(Charsets.UTF_8)))
     }
 
     @Test fun transportFactoryIsNeverCalledForWrongOwnerOrWrongLease() {

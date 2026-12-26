@@ -1,12 +1,11 @@
 package es.codeoverdose.taskify.personal
 
 import android.content.Context
+import android.content.res.AssetManager
 import android.content.pm.PackageManager
 import android.os.Build
 import es.codeoverdose.taskify.googleidentity.GoogleOwnerPolicy
-import org.json.JSONObject
 import java.security.MessageDigest
-import java.util.Base64
 import java.util.Locale
 
 internal const val PERSONAL_PACKAGE = "es.codeoverdose.taskify"
@@ -63,14 +62,38 @@ internal data class PersonalConfiguration private constructor(
     companion object {
         private val fields = setOf("schemaVersion", "applicationId", "projectId", "projectNumber",
             "firebaseApplicationId", "webOAuthClientId", "apiKey", "ownerFirebaseUid", "ownerGoogleSubject", "signingSha256")
-        fun parsePersonal(encoded: String): PersonalConfiguration {
-            require(encoded.length in 1..24_000) { "Invalid private configuration" }
-            val decoded = Base64.getDecoder().decode(encoded).toString(Charsets.UTF_8)
-            require(decoded.length in 1..16_384)
-            val value = JSONObject(decoded)
-            require(value.keys().asSequence().toSet() == fields && value.opt("schemaVersion") == 1) { "Invalid private configuration schema" }
-            fun field(key: String): String = (value.opt(key) as? String)?.takeIf { it.isNotBlank() && it.none(Char::isISOControl) }
-                ?: error("Invalid private configuration field")
+        const val ASSET = "task0s/personal-config-v1.json"
+        const val MAX_BYTES = 16_384
+
+        /** No alternate asset path, BuildConfig field, preferences, network or external file.
+         * A missing/invalid asset is a closed installation, not a default account. */
+        fun readAsset(context: Context): PersonalConfiguration {
+            val bytes = try {
+                context.assets.open(ASSET, AssetManager.ACCESS_STREAMING).use { stream ->
+                    val bounded = ByteArray(MAX_BYTES + 1)
+                    var used = 0
+                    while (used < bounded.size) {
+                        val count = stream.read(bounded, used, bounded.size - used)
+                        if (count < 0) break
+                        require(count > 0) { "Invalid personal configuration" }
+                        used += count
+                    }
+                    require(used in 1..MAX_BYTES) { "Invalid personal configuration size" }
+                    bounded.copyOf(used)
+                }
+            } catch (_: Exception) {
+                throw IllegalArgumentException("Personal configuration unavailable")
+            }
+            return parsePersonal(bytes)
+        }
+
+        fun parsePersonal(bytes: ByteArray): PersonalConfiguration {
+            require(bytes.size in 1..MAX_BYTES) { "Invalid private configuration" }
+            val value = StrictPersonalJson.parse(bytes)
+            require(value.keys == fields && value["schemaVersion"] == 1) { "Invalid private configuration schema" }
+            fun field(key: String): String = (value[key] as? String)?.takeIf {
+                it.isNotBlank() && it.all { char -> char in '!'..'~' }
+            } ?: error("Invalid private configuration field")
             val project = field("projectId")
             val number = field("projectNumber")
             val app = field("firebaseApplicationId")
@@ -82,7 +105,7 @@ internal data class PersonalConfiguration private constructor(
                 number.matches(Regex("[0-9]{1,30}")) &&
                 app.matches(Regex("1:" + number + ":android:[A-Za-z0-9]+")) &&
                 oauth.matches(Regex(number + "-[A-Za-z0-9_-]+\\.apps\\.googleusercontent\\.com")) &&
-                apiKey.length in 20..256 && apiKey.none(Char::isWhitespace) &&
+                apiKey.matches(Regex("[A-Za-z0-9_-]{20,256}")) &&
                 sha.matches(Regex("[a-f0-9]{64}"))) { "Private registration fields do not match" }
             return PersonalConfiguration(PersonalMode.LIVE, PERSONAL_PACKAGE, project, number, app, oauth,
                 apiKey, GoogleOwnerPolicy(field("ownerFirebaseUid"), field("ownerGoogleSubject")), sha)
