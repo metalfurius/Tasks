@@ -193,6 +193,5 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
     override fun onCleared() {
         listener?.remove()
         authListener?.let { backend?.auth?.removeAuthStateListener(it) }
-        super.onCleared()
     }
 }

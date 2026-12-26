@@ -58,8 +58,8 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
     var originalDate by rememberSaveable { mutableStateOf("") }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
-    var consumedFormReset by rememberSaveable { mutableStateOf(0L) }
-    var consumedDeleteReset by rememberSaveable { mutableStateOf(0L) }
+    var consumedFormReset by rememberSaveable { mutableLongStateOf(0L) }
+    var consumedDeleteReset by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(state.formReset) {
         if (consumedFormReset != state.formReset) {
             draft = ""; date = ""; editId = null

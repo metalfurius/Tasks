@@ -12,6 +12,18 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(sandbox, /applicationId = "es.codeoverdose.taskify.emulator"/);
     assert.match(sandbox, /withBuildType\("release"\)\) \{ it.enable = false/);
     assert.doesNotMatch(sandbox, /google-services/);
+    const manifest = await read('android/firebaseSandbox/src/main/AndroidManifest.xml');
+    assert.match(manifest, /android:allowBackup="false"/);
+    assert.match(manifest, /android:fullBackupContent="false"/);
+    assert.match(manifest, /android:dataExtractionRules="@xml\/data_extraction_rules"/);
+    const extraction = await read('android/firebaseSandbox/src/main/res/xml/data_extraction_rules.xml');
+    for (const section of ['cloud-backup', 'device-transfer']) {
+        const content = extraction.split('<' + section + '>')[1]?.split('</' + section + '>')[0];
+        assert.ok(content, section + ' exclusions missing');
+        for (const domain of ['root', 'file', 'database', 'sharedpref', 'external']) {
+            assert.ok(content.includes('<exclude domain="' + domain + '" path="." />'), section + ' ' + domain);
+        }
+    }
     const backend = await read('android/firebaseSandbox/src/main/java/es/codeoverdose/taskify/emulator/EmulatorBackend.kt');
     assert.match(backend, /PROJECT = "demo-taskify-native"/);
     assert.match(backend, /HOST = "10\.0\.2\.2"/);
