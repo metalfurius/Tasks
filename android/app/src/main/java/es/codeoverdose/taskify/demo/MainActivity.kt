@@ -14,6 +14,8 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -52,6 +54,18 @@ private fun TaskifyDemo(
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
     var showCompleted by rememberSaveable { mutableStateOf(false) }
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    var persistedCreateAck by remember { mutableIntStateOf(0) }
+    // Only a successfully persisted create closes the real input. The effect
+    // runs in the current Composition, not a detached Activity callback, and
+    // failed validation/writes never trigger this dismissal or draft reset.
+    LaunchedEffect(persistedCreateAck) {
+        if (persistedCreateAck > 0) {
+            focusManager.clearFocus(force = true)
+            keyboardController?.hide()
+        }
+    }
     val displayed = state.tasks.filter { it.completed == showCompleted }
     LazyColumn(
         modifier = Modifier.fillMaxSize().safeDrawingPadding().imePadding().testTag("task-list"),
@@ -92,7 +106,7 @@ private fun TaskifyDemo(
                     }
                 }
                 Button(
-                    onClick = { create(draft) { draft = "" } },
+                    onClick = { create(draft) { draft = ""; persistedCreateAck++ } },
                     enabled = state.loaded && !state.busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("add"),
                 ) { Text(stringResource(R.string.add)) }

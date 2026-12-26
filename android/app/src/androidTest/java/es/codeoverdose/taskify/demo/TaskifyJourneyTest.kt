@@ -3,13 +3,11 @@ package es.codeoverdose.taskify.demo
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.core.view.ViewCompat
-import androidx.core.view.WindowCompat
 import androidx.compose.ui.geometry.Rect
 import androidx.core.view.WindowInsetsCompat
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.compose.ui.test.*
-import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -40,34 +38,18 @@ class TaskifyJourneyTest {
         }
         return hidden
     }
-    private fun hideImeForCheckbox(scenario: ActivityScenario<MainActivity>, label: String) {
-        // Android decor focus is not the Compose focus owner: the actual draft
-        // can keep requesting IME after decor.requestFocus(). Transfer focus to
-        // the real non-text checkbox, without invoking its click/toggle action.
-        scrollTo(hasContentDescription(label))
-        compose.onNodeWithContentDescription(label).assertIsDisplayed().assertIsEnabled()
-            .performSemanticsAction(SemanticsActions.RequestFocus) { request -> assertTrue(request()) }
+    private fun logImeFailure(scenario: ActivityScenario<MainActivity>) {
+        compose.onRoot(useUnmergedTree = true).printToLog("NativeDemoImeFocusFailure")
         scenario.onActivity { activity ->
-            WindowCompat.getInsetsController(activity.window, activity.window.decorView)
-                .hide(WindowInsetsCompat.Type.ime())
-        }
-        try {
-            compose.waitUntil(10000) { imeHidden(scenario) }
-        } catch (failure: Throwable) {
-            compose.onRoot(useUnmergedTree = true).printToLog("NativeDemoImeFocusFailure")
-            scenario.onActivity { activity ->
-                val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
-                android.util.Log.e("NativeDemoImeFocusFailure", "imeVisible=" +
-                    insets?.isVisible(WindowInsetsCompat.Type.ime()) + " imeBottom=" +
-                    insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom)
-            }
-            throw failure
+            val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+            android.util.Log.e("NativeDemoImeFocusFailure", "imeVisible=" +
+                insets?.isVisible(WindowInsetsCompat.Type.ime()) + " imeBottom=" +
+                insets?.getInsets(WindowInsetsCompat.Type.ime())?.bottom)
         }
     }
 
     private fun tapPersistedCheckbox(scenario: ActivityScenario<MainActivity>, label: String) {
-        val beforeFocus = DemoRepository(AtomicTaskStore(context.filesDir)).list().single()
-        hideImeForCheckbox(scenario, label)
+        val beforeTap = DemoRepository(AtomicTaskStore(context.filesDir)).list().single()
         val matcher = hasContentDescription(label)
         fun geometry(): Pair<Rect, Rect>? {
             if (!imeHidden(scenario)) return null
@@ -94,7 +76,7 @@ class TaskifyJourneyTest {
         compose.waitForIdle()
         assertNotNull(settled)
         assertEquals(settled, geometry())
-        assertEquals(beforeFocus, DemoRepository(AtomicTaskStore(context.filesDir)).list().single())
+        assertEquals(beforeTap, DemoRepository(AtomicTaskStore(context.filesDir)).list().single())
         compose.onNodeWithContentDescription(label).performTouchInput { click(center) }
     }
 
@@ -115,6 +97,8 @@ class TaskifyJourneyTest {
             waitFor("error")
             compose.onNodeWithTag("error").assertIsDisplayed()
             scrollTo(hasTestTag("draft"))
+            assertEquals("ab", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertTrue(DemoRepository(AtomicTaskStore(context.filesDir)).list().isEmpty())
             compose.onNodeWithTag("draft").performTextClearance()
             val title = "<b>Tarea sintética Android</b>"
             compose.onNodeWithTag("draft").performTextInput(title)
@@ -122,14 +106,20 @@ class TaskifyJourneyTest {
             compose.onNodeWithTag("add").performClick()
             compose.waitUntil(10000) { DemoRepository(AtomicTaskStore(context.filesDir)).list().size == 1 }
             val createdTag = "task-" + DemoRepository(AtomicTaskStore(context.filesDir)).list().single().id
-            // A persisted record can precede the Compose acknowledgement clearing the draft.
-            // Require that actual acknowledgement before scrolling to the saved row, never a
-            // transient editable field with the same text.
-            compose.waitUntil(10000) {
-                try {
-                    scrollTo(hasTestTag("draft"))
-                    compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isEmpty()
-                } catch (_: AssertionError) { false }
+            // The actual UI ACK must clear the input and dismiss the IME on
+            // persisted success. No test focus manipulation or keyboard hide.
+            try {
+                compose.waitUntil(10000) {
+                    try {
+                        scrollTo(hasTestTag("draft"))
+                        compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text.isEmpty() &&
+                            compose.onAllNodes(hasTestTag("draft") and isFocused()).fetchSemanticsNodes().isEmpty() &&
+                            imeHidden(scenario)
+                    } catch (_: AssertionError) { false }
+                }
+            } catch (failure: Throwable) {
+                logImeFailure(scenario)
+                throw failure
             }
             compose.waitUntil(10000) {
                 try {
@@ -140,8 +130,8 @@ class TaskifyJourneyTest {
             }
             compose.onNodeWithTag(createdTag).assertIsDisplayed()
             compose.onNodeWithText(title).assertIsDisplayed()
-            // The create field can still own the soft keyboard after its ACK. Hide the
-            // actual IME and wait for a fully laid-out enabled checkbox before the pointer tap.
+            // Confirm the real ACK left an available, fully laid-out target;
+            // completion and reopen each use exactly one physical pointer tap.
             tapPersistedCheckbox(scenario, "Completar tarea: " + title)
             try {
                 compose.waitUntil(10000) { DemoRepository(AtomicTaskStore(context.filesDir)).list().single().completed }

@@ -34,7 +34,12 @@ CI uploads only the debug APK, public provenance/checksum and synthetic test evi
 ## Data contract and safety
 See [the shared field contract](../contracts/README.md). Tests preserve IDs, owner, order, literal task text, null dates, nanoseconds and local date boundaries. This proves compatible **synthetic projections**, not network synchronization. The Android sandbox cannot connect to the web/Firebase and cannot change an existing account.
 
-The repository serializes across instances and confirms exact persisted content before reporting a successful save. AtomicFile is finalized before a separate byte-for-byte read-back (outside the rollback path); the repository also verifies its store contract. A discarded write or failed post-commit read is **unconfirmed**, never described as a guaranteed rollback. Mutations are fenced until an explicit successful local reload; the draft and last confirmed view remain, with no automatic create replay. Corrupt/foreign/duplicate data is an error, not silently cleared or described as empty. Backup and transfer are disabled for the sandbox. Retry does not overwrite a failed load.
+The repository serializes across instances and confirms exact persisted content before reporting a successful save. AtomicFile is finalized before a separate byte-for-byte read-back (outside the rollback path); the repository also verifies its store contract. A discarded write or failed post-commit read is **unconfirmed**, never described as a guaranteed rollback. Mutations are fenced until an explicit successful local reload; the draft and last confirmed view remain, with no automatic create replay. Corrupt/foreign/duplicate data is an error, not silently cleared or described as empty. Backup and transfer are disabled for the sandbox. Retry does not overwrite a failed load. The demo's successful persisted create
+acknowledgement clears the draft and dismisses the real Compose input/IME, so the list remains
+available for physical completion/reopen. Failed validation or writes do not trigger that
+dismissal or reset. The actual entry test checks invalid draft preservation, no invalid write,
+successful acknowledgement and hidden real IME, stable visible checkbox bounds, one physical
+tap for each transition, persisted state and recreation. This is separate from the personal app.
 
 ## Next independently reviewed slices
 1. Supported Android Google authentication and Firebase adapter **designed first**: confirm same project/UID, app registration/certificate configuration, owner isolation, concurrent writes/history/deletion semantics, schema compatibility and bounded free quotas. No production configuration, rules or real-data writes without scoped authorization.

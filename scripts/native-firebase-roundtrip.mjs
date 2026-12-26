@@ -250,6 +250,14 @@ try {
         assert.deepEqual(byId.get(id),{id,seconds:1600000000,nanoseconds},'Exact unequal sub-millisecond timestamp');
     }
     assert.ok(webRawIds.indexOf('paging-d-nano-high') < webRawIds.indexOf('paging-d-nano-low'));
+    // Raw synthetic proof retained for independent review of exact equality
+    // and the one known-negative Web omission; no UID/account metadata.
+    await fs.writeFile(path.join(evidence,'web-history-paging-oracle.json'),JSON.stringify({
+        pinnedWebSdk:'9.23.0', syntheticOwnerD:true, productionData:false,
+        sourceSha:process.env.SOURCE_SHA, rawRecords:webHistory.raw,
+        paged50:webHistory.paged50, paged250:webHistory.paged250,
+        knownUnicodeCursorDefect:knownWebUnicodeCursorDefect
+    },null,2)+'\n');
     const capacityContract = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-capacity-contract.json'), 'utf8'));
     assert.deepEqual(capacityContract, { actualSdk:true, isolatedSyntheticOwner:true, tasksBeforeCreate:199, tasksFull:200, fullCreateNoWrite:true, existingMutationsAtFull:true, taskOverflowAtLeast:201, taskWatchNoPartial:true, historyFull:500, historyOverflowAtLeast:501, historyWatchNoPartial:true, historyCutoffInclusive:true, taskFixturesCleaned:true, productionData:false });
     const calendarAgenda = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-calendar-contract.json'), 'utf8'));
