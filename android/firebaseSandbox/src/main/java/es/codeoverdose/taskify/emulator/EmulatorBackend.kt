@@ -18,6 +18,8 @@ import kotlin.coroutines.resumeWithException
 
 /** No production constructor/configuration/host override exists in this test APK. */
 class EmulatorBackend private constructor(val auth: FirebaseAuth, val db: FirebaseFirestore) {
+    // The SDK can outlive an Activity/ViewModel, so pending writes must have the same process lifetime.
+    val writes = WriteFence()
     companion object {
         const val PROJECT = "demo-taskify-native"
         const val HOST = "10.0.2.2"

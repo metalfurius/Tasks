@@ -45,8 +45,7 @@ object FirebaseTaskProjection {
     }
 }
 
-class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: FirebaseFirestore, private val gate: SessionGate) {
-    private val writes = WriteFence()
+class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: FirebaseFirestore, private val gate: SessionGate, private val writes: WriteFence) {
     fun hasRecovery(ticket: SessionTicket): Boolean = writes.hasRecovery(ticket.uid)
     fun recover(ticket: SessionTicket): Boolean {
         checkSession(ticket)
@@ -56,7 +55,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         checkSession(ticket)
         val task = writes.start(ticket.uid, operation)
         val result = task.confirmed()
-        writes.confirmed(ticket.uid, task)
+        // Retain even a successful write until a subsequent server read reconciles the UI.
         checkSession(ticket)
         return result
     }

@@ -111,5 +111,15 @@ when the user has not changed it, preserving overdue timestamps, seconds/nanosec
 server changes rather than reparsing a minute-formatted display.
 
 The SDK-neutral TaskRecord/TaskCodec source now lives once in `android/shared/src/main/kotlin`; both
-native modules add that directory through AGP 9.5's supported `java.directories` DSL. No copied or
+native modules add that directory through AGP 9.5's supported `kotlin.directories` DSL. No copied or
 generated divergent model is versioned, and neither module imports the other module's UI/storage.
+
+The per-UID WriteFence belongs to the singleton emulator backend, not a screen/adapter instance:
+finishing and relaunching an Activity cannot lose an unfinished SDK Task within the same process.
+A successful commit is retained until its following server read reconciles the UI; read failure
+must not leave an acknowledged creation's draft ready for duplicate submission.
+
+Form/reset acknowledgements are monotonic ViewModel events consumed by the current composition, not
+callbacks holding an obsolete remembered draft. The consumed event generation is itself saveable:
+rotation during an acknowledgement clears the correct draft, while rotation after a completed save
+does not erase a newly typed draft.

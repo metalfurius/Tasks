@@ -41,6 +41,17 @@ class ConfirmationTest {
         nullable.setResult(null)
         assertNull(nullable.task.confirmed(1000))
     }
+    @Test fun acknowledgedWriteIsRetainedUntilServerReadRecovery() {
+        val writes = WriteFence()
+        val source = TaskCompletionSource<String>()
+        writes.start("owner-a") { source.task }
+        source.setResult("committed")
+        // A following server read may fail: do not consume this known success in the commit callback.
+        writes.ensureSettled("owner-a")
+        assertTrue(writes.hasRecovery("owner-a"))
+        assertTrue(writes.recover("owner-a"))
+        assertFalse(writes.hasRecovery("owner-a"))
+    }
     @Test fun failedWriteAndOtherOwnerDoNotBecomeSuccessfulRecovery() {
         val writes = WriteFence()
         val a = TaskCompletionSource<String>()

@@ -3,6 +3,7 @@ package es.codeoverdose.taskify.emulator
 import android.content.Context
 import android.graphics.Bitmap
 import androidx.compose.ui.test.*
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -22,9 +23,12 @@ class FirebaseJourneyTest {
     private fun waitFor(matcher: SemanticsMatcher) = compose.waitUntil(20000) {
         compose.onAllNodes(matcher).fetchSemanticsNodes().isNotEmpty()
     }
-    private fun ready() {
-        scroll(hasTestTag("draft"))
-        waitFor(hasTestTag("draft") and isEnabled())
+    private fun ready() = compose.waitUntil(20000) {
+        // Login/reload is asynchronous; the form may not be composed yet.
+        try {
+            scroll(hasTestTag("draft"))
+            compose.onAllNodes(hasTestTag("draft") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        } catch (_: AssertionError) { false }
     }
     private fun click(tag: String) { scroll(hasTestTag(tag)); compose.onNodeWithTag(tag).performClick() }
     private fun type(tag: String, text: String) {
@@ -44,6 +48,8 @@ class FirebaseJourneyTest {
             waitFor(hasTestTag("login-A") and isEnabled())
             click("login-A")
             ready()
+            scroll(hasText("Tarea web compatible"))
+            compose.onNodeWithText("Tarea web compatible").assertIsDisplayed()
             // Listener is not limited to the original five-item web pagination.
             compose.waitUntil(20000) { list().size == 7 }
             scroll(hasText("<b>Texto literal</b>"))
@@ -65,8 +71,16 @@ class FirebaseJourneyTest {
             val title = "<b>Android Firebase sintético</b>"
             type("draft", title)
             click("save")
+            // Recreate immediately, while the asynchronous SDK transaction/confirmation may still be pending.
+            scenario.recreate()
             compose.waitUntil(20000) { list().any { it.getString("text") == title } }
             ready()
+            assertEquals("", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            type("draft", "Borrador nuevo sin enviar")
+            scenario.recreate()
+            ready()
+            assertEquals("Borrador nuevo sin enviar", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            type("draft", "")
             val created = list().single { it.getString("text") == title }
             assertNull(created.get("dueDate"))
             assertNotNull(created.getTimestamp("timestamp"))
@@ -129,7 +143,7 @@ class FirebaseJourneyTest {
         clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
         val gate = SessionGate()
         val ticket = checkNotNull(gate.change(clients.auth.currentUser?.uid))
-        val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate)
+        val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
         try {
             try {
                 clients.db.collection("tasks").document("fixture-foreign").get(Source.SERVER).confirmed()
@@ -176,6 +190,32 @@ class FirebaseJourneyTest {
             }
         } finally {
             clients.db.enableNetwork().confirmed()
+            clients.auth.signOut()
+        }
+    }
+    @Test fun pendingWriteIsSharedAcrossReplacementAdaptersWithinTheProcess() = runBlocking {
+        val clients = EmulatorBackend.get(context)
+        clients.auth.signOut()
+        clients.auth.signInWithEmailAndPassword(EmulatorBackend.email("A"), EmulatorBackend.TEST_PASSWORD).confirmed()
+        val uid = checkNotNull(clients.auth.currentUser?.uid)
+        val gate = SessionGate()
+        val ticket = checkNotNull(gate.change(uid))
+        val original = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+        val replacement = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+        val pending = com.google.android.gms.tasks.TaskCompletionSource<String>()
+        clients.writes.start(uid) { pending.task }
+        try {
+            assertTrue(original.hasRecovery(ticket))
+            assertTrue(replacement.hasRecovery(ticket))
+            try { replacement.list(ticket); fail("Replacement adapter lost pending write fence") }
+            catch (_: WriteStillPendingException) { }
+            pending.setResult("synthetic late acknowledgement")
+            replacement.list(ticket)
+            assertTrue(replacement.recover(ticket))
+            assertFalse(original.hasRecovery(ticket))
+        } finally {
+            if (!pending.task.isComplete) pending.setException(IllegalStateException("synthetic cleanup"))
+            clients.writes.recover(uid)
             clients.auth.signOut()
         }
     }

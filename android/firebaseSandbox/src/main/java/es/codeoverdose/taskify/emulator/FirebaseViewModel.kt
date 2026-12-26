@@ -16,6 +16,7 @@ data class FirebaseUiState(
     val uid: String? = null, val account: String? = null, val tasks: List<TaskRecord> = emptyList(),
     val loaded: Boolean = false, val loading: Boolean = false, val saving: Boolean = false,
     val error: Int? = null, val confirmed: Boolean = false,
+    val formReset: Long = 0, val deleteReset: Long = 0,
 )
 
 class FirebaseViewModel(application: Application) : AndroidViewModel(application) {
@@ -35,7 +36,7 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
         try {
             val clients = EmulatorBackend.get(application)
             backend = clients
-            adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate)
+            adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
             requestedEmail = clients.auth.currentUser?.email
             authListener = FirebaseAuth.AuthStateListener { auth ->
                 val emailNow = auth.currentUser?.email
@@ -133,23 +134,26 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
             }
         }
     }
-    fun create(text: String, date: String, onSaved: () -> Unit) {
+    private fun resetForm() { mutableState.value = mutableState.value.copy(formReset = mutableState.value.formReset + 1) }
+    fun create(text: String, date: String) {
         try {
             require(text.trim().length in 3..500)
             val due = FirebaseTaskProjection.parseDue(date)
-            mutate({ ticket, repository -> repository.create(ticket, text, due) }, onSaved)
+            mutate({ ticket, repository -> repository.create(ticket, text, due) }, ::resetForm)
         } catch (_: Exception) { invalid() }
     }
-    fun edit(id: String, text: String, date: String, originalDate: String, onSaved: () -> Unit) {
+    fun edit(id: String, text: String, date: String, originalDate: String) {
         try {
             require(text.trim().length in 3..500)
             val changeDue = date != originalDate
             val due = if (changeDue) FirebaseTaskProjection.parseDue(date) else null
-            mutate({ ticket, repository -> repository.edit(ticket, id, text, due, changeDue) }, onSaved)
+            mutate({ ticket, repository -> repository.edit(ticket, id, text, due, changeDue) }, ::resetForm)
         } catch (_: Exception) { invalid() }
     }
     fun setCompleted(id: String, completed: Boolean) = mutate({ ticket, repository -> repository.setCompleted(ticket, id, completed) })
-    fun delete(id: String, onSaved: () -> Unit) = mutate({ ticket, repository -> repository.delete(ticket, id) }, onSaved)
+    fun delete(id: String) = mutate({ ticket, repository -> repository.delete(ticket, id) }) {
+        mutableState.value = mutableState.value.copy(deleteReset = mutableState.value.deleteReset + 1)
+    }
     private fun invalid() {
         mutableState.value = mutableState.value.copy(error = R.string.validation_error, confirmed = false)
     }
@@ -168,6 +172,7 @@ class FirebaseViewModel(application: Application) : AndroidViewModel(application
                 operation(ticket, repository)
                 val tasks = repository.list(ticket)
                 if (gate.accepts(ticket, clients.auth.currentUser?.uid) && operationId == operationEpoch) {
+                    repository.recover(ticket)
                     mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, saving = false, error = null, confirmed = true)
                     onSaved()
                 }

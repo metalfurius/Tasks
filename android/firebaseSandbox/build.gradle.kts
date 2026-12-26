@@ -20,7 +20,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     // One source directory shared by both native clients, using the supported AGP 9.5 DSL.
-    sourceSets.getByName("main").java.directories.add("../shared/src/main/kotlin")
+    sourceSets.getByName("main").kotlin.directories.add("../shared/src/main/kotlin")
     testOptions { animationsDisabled = true }
     lint { abortOnError = true; warningsAsErrors = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }

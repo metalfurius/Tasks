@@ -58,6 +58,20 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
     var originalDate by rememberSaveable { mutableStateOf("") }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
+    var consumedFormReset by rememberSaveable { mutableStateOf(0L) }
+    var consumedDeleteReset by rememberSaveable { mutableStateOf(0L) }
+    LaunchedEffect(state.formReset) {
+        if (consumedFormReset != state.formReset) {
+            draft = ""; date = ""; editId = null
+            consumedFormReset = state.formReset
+        }
+    }
+    LaunchedEffect(state.deleteReset) {
+        if (consumedDeleteReset != state.deleteReset) {
+            deleteId = null
+            consumedDeleteReset = state.deleteReset
+        }
+    }
     val enabled = state.loaded && !state.loading && !state.saving
     val selectedDelete = state.tasks.singleOrNull { it.id == deleteId }
     if (selectedDelete != null) AlertDialog(
@@ -67,7 +81,7 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
         confirmButton = {
             TextButton(
                 enabled = enabled,
-                onClick = { model.delete(selectedDelete.id) { deleteId = null } },
+                onClick = { model.delete(selectedDelete.id) },
                 modifier = Modifier.testTag("confirm-delete"),
             ) { Text(stringResource(R.string.delete)) }
         },
@@ -124,8 +138,7 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
                     Button(
                         onClick = {
                             val id = editId
-                            val saved = { draft = ""; date = ""; editId = null }
-                            if (id == null) model.create(draft, date, saved) else model.edit(id, draft, date, originalDate, saved)
+                            if (id == null) model.create(draft, date) else model.edit(id, draft, date, originalDate)
                         }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save"),
                     ) { Text(stringResource(if (editId == null) R.string.add else R.string.save_edit)) }
                     if (editId != null) TextButton(
