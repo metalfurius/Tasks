@@ -213,11 +213,11 @@
     <plurals name="calendar_month_count"><item quantity="one">%1$d tarea en este mes</item><item quantity="other">%1$d tareas en este mes</item></plurals>
     <plurals name="calendar_no_date_count"><item quantity="one">%1$d tarea sin fecha</item><item quantity="other">%1$d tareas sin fecha</item></plurals>
     <plurals name="calendar_old_count"><item quantity="one">%1$d tarea en la última lectura</item><item quantity="other">%1$d tareas en la última lectura</item></plurals>
-    <string name="task_capacity_full">Límite de tareas de Android: %1$d en total (pendientes y completadas). Para añadir otra, elimina una; completar no libera espacio.</string>
-    <string name="task_capacity_overflow">Se han confirmado al menos %1$d tareas; Android admite %2$d en total. No se ha cargado una lista completa. Gestiona tareas en la web y reintenta aquí.</string>
+    <plurals name="task_capacity_full"><item quantity="one">Límite de tareas de Android: %1$d en total (pendientes y completadas). Para añadir otra, elimina una; completar no libera espacio.</item><item quantity="other">Límite de tareas de Android: %1$d en total (pendientes y completadas). Para añadir otra, elimina una; completar no libera espacio.</item></plurals>
+    <plurals name="task_capacity_overflow"><item quantity="one">Se ha confirmado al menos %1$d tarea; Android admite %2$d en total. No se ha cargado una lista completa. Gestiona tareas en la web y reintenta aquí.</item><item quantity="other">Se han confirmado al menos %1$d tareas; Android admite %2$d en total. No se ha cargado una lista completa. Gestiona tareas en la web y reintenta aquí.</item></plurals>
     <string name="capacity_web">Web para PC · codeoverdose.es/Tasks/</string>
-    <string name="history_capacity_overflow">Se han confirmado al menos %1$d registros en esta ventana; Android admite %2$d. No se ha cargado un historial completo.</string>
-    <string name="history_capacity_full">%1$d registros confirmados en esta ventana: límite de lectura del historial. No afecta al límite de tareas.</string>
+    <plurals name="history_capacity_overflow"><item quantity="one">Se ha confirmado al menos %1$d registro en esta ventana; Android admite %2$d. No se ha cargado un historial completo.</item><item quantity="other">Se han confirmado al menos %1$d registros en esta ventana; Android admite %2$d. No se ha cargado un historial completo.</item></plurals>
+    <plurals name="history_capacity_full"><item quantity="one">%1$d registro confirmado en esta ventana: límite de lectura del historial. No afecta al límite de tareas.</item><item quantity="other">%1$d registros confirmados en esta ventana: límite de lectura del historial. No afecta al límite de tareas.</item></plurals>
     <string name="history_fixed_cutoff">Desde %1$s (30 días al abrir esta vista).</string>
     <string name="history_last_confirmed">Última lectura del historial: %1$s. Los resultados son históricos.</string>
     <string name="history_last_known_empty">No había coincidencias en la última lectura de esta ventana. El estado actual no está disponible.</string>

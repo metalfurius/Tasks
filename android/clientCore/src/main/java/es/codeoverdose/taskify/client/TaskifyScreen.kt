@@ -719,11 +719,11 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         Text(stringResource(taskCopy.historyError), Modifier.testTag("history-error").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
                     }
                     state.historyOverflowAtLeast?.let { lowerBound -> item(key = "history-capacity-overflow") {
-                        Text(stringResource(R.string.history_capacity_overflow, lowerBound, MAX_HISTORY_ITEMS),
+                        Text(pluralStringResource(R.plurals.history_capacity_overflow, lowerBound, lowerBound, MAX_HISTORY_ITEMS),
                             Modifier.testTag("history-capacity-overflow").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
                     } }
                     if (state.historyCapacityFull) item(key = "history-capacity-full") {
-                        Text(stringResource(R.string.history_capacity_full, MAX_HISTORY_ITEMS), Modifier.testTag("history-capacity-full"),
+                        Text(pluralStringResource(R.plurals.history_capacity_full, MAX_HISTORY_ITEMS, MAX_HISTORY_ITEMS), Modifier.testTag("history-capacity-full"),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     if (state.historyStale) state.historyLastConfirmedAt?.let { stamp -> item(key = "history-last-confirmed") {
@@ -943,11 +943,11 @@ private fun CapacityWebLink(tag: String) {
 private fun TaskCapacityStatus(state: TaskifyUiState, prefix: String, editing: Boolean) {
     val lowerBound = state.taskOverflowAtLeast
     if (lowerBound != null) {
-        Text(stringResource(R.string.task_capacity_overflow, lowerBound, es.codeoverdose.taskify.demo.MAX_DEMO_TASKS),
+        Text(pluralStringResource(R.plurals.task_capacity_overflow, lowerBound, lowerBound, es.codeoverdose.taskify.demo.MAX_DEMO_TASKS),
             Modifier.testTag(prefix + "-capacity-overflow").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
         CapacityWebLink(prefix + "-capacity-web")
     } else if (state.taskCapacityFull && !editing) {
-        Text(stringResource(R.string.task_capacity_full, es.codeoverdose.taskify.demo.MAX_DEMO_TASKS),
+        Text(pluralStringResource(R.plurals.task_capacity_full, es.codeoverdose.taskify.demo.MAX_DEMO_TASKS, es.codeoverdose.taskify.demo.MAX_DEMO_TASKS),
             Modifier.testTag(prefix + "-capacity-full").semantics { liveRegion = LiveRegionMode.Polite },
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
