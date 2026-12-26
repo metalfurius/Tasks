@@ -4,6 +4,8 @@ Taskify is now **Android-first with a maintained desktop web client**. The owner
 
 The first native slice is an isolated [local Android sandbox](android/README.md): native list/create/complete/reopen with atomic local persistence, shared synthetic field-contract tests and emulator/build evidence. **It has no account, network, Firebase production connection or web synchronization.** Its separate package and visible demonstration label prevent confusion with the current web product. Do not treat a debug APK as the complete app or move real tasks into it.
 
+A second [emulator-only native Firebase SDK screen](android/README.md#an-02a--real-firebase-sdks-isolated-local-emulators-only) now prepares account/session and interoperable CRUD against local Auth/Firestore test services. It is not Google login or production synchronization. The no-network local demo remains isolated.
+
 The intended production clients will share Firebase identity, documents and compatible task behavior, not necessarily UI code or every device-specific feature. Adding actual Android authentication/configuration, production synchronization, signing ownership and account-safe offline behavior are subsequent scoped acceptance gates.
 
 ## Published source baseline reviewed 2026-12-24
@@ -44,7 +46,8 @@ This is the single ordered roadmap and delivery queue, not a list of already-shi
 | TF-00 | Truthful knowledge, roadmap and cross-client contracts | Maintained with each slice |
 | TF-01a / TF-01c | Existing web installation controls and reliable canonical delivery | Preserve existing source and evidence; not Android-native acceptance |
 | AN-01 | Kotlin/Compose local list/create/complete/reopen sandbox, atomic local save, shared fixtures, build/emulator checks | Current first bounded native slice; no real account or sync |
-| AN-02 | Supported Android Google identity and compatible Firebase adapter | Design/authorization gate for production app registration/configuration; emulator-first |
+| AN-02a | Native account/session and compatible Firebase task adapter against isolated local emulators | Current bounded SDK/CRUD/Web SDK compatibility slice; no real Google account or production connection |
+| AN-02b | Supported Android Google identity, existing UID and production Firebase adapter configuration | Separate design/authorization gate for registration/certificate/configuration; emulator evidence first |
 | AN-03 | Stable native signing, two-APK upgrades, account-safe offline/sync and recovery | Planned in separately testable slices; never expose signing material |
 | TF-04a / TF-04b | Native calendar and Kanban, compatible desktop task operations | Planned after native core and data/identity validation |
 | TF-04c | Actual EN/ES/FR localization across supported core clients | Planned |

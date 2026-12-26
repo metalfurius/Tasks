@@ -1,0 +1,154 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import http from 'node:http';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { chromium } from 'playwright';
+import { Validator } from '../src/utils/validation.js';
+import { applySnapshotChanges } from '../src/utils/taskState.js';
+
+const project = 'demo-taskify-native';
+assert.equal(process.env.FIRESTORE_EMULATOR_HOST, '127.0.0.1:8080');
+assert.equal(process.env.FIREBASE_AUTH_EMULATOR_HOST, '127.0.0.1:9099');
+assert.ok(process.env.TASKIFY_GRADLE_JAVA_HOME, 'JDK 21 must be selected for Gradle');
+const host = 'http://127.0.0.1:8080';
+const documents = host + '/v1/projects/' + project + '/databases/(default)/documents';
+const password = 'Local-emulator-only-36!';
+const root = process.cwd();
+const fixture = JSON.parse(await fs.readFile('contracts/task-v1-fixtures.json', 'utf8'));
+// Firestore persists microseconds, not arbitrary nanoseconds; retain a non-millisecond fraction.
+const originalOverdue = { seconds: 1577836800, nanoseconds: 123456000 };
+assert.notEqual(originalOverdue.nanoseconds % 1000000, 0);
+const evidence = 'android/firebaseSandbox/build/evidence';
+await fs.mkdir(evidence, { recursive: true });
+const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (url.pathname === '/') {
+        res.writeHead(200, { 'content-type': 'text/html' });
+        res.end('<!doctype html><title>Taskify synthetic web client</title>');
+    } else { res.writeHead(404); res.end(); }
+});
+await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+let browser;
+try {
+    browser = await chromium.launch({ headless: true });
+    const page = await browser.newPage();
+    await page.goto('http://127.0.0.1:' + server.address().port);
+    // Use the same pinned Web SDK version as the published client, not production configuration.
+    const owners = await page.evaluate(async ({ project, password }) => {
+        const appSdk = await import('https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js');
+        const authSdk = await import('https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js');
+        const storeSdk = await import('https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js');
+        const app = appSdk.initializeApp({ projectId: project, apiKey: 'fake-emulator-api-key', appId: '1:1234567890:web:emulator' });
+        const auth = authSdk.getAuth(app);
+        authSdk.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+        const db = storeSdk.getFirestore(app);
+        storeSdk.connectFirestoreEmulator(db, '127.0.0.1', 8080);
+        window.testClient = { auth, db, authSdk, storeSdk, password };
+        const ids = {};
+        for (const account of ['A', 'B']) {
+            const user = await authSdk.createUserWithEmailAndPassword(auth, 'taskify-test-' + account.toLowerCase() + '@example.invalid', password);
+            ids[account] = user.user.uid;
+            await authSdk.signOut(auth);
+        }
+        return ids;
+    }, { project, password });
+    // Admin bypass is available only on this isolated local emulator; never issue this request elsewhere.
+    const fields = data => Object.fromEntries(Object.entries(data).map(([key, value]) => {
+        let encoded;
+        if (value === null) encoded = { nullValue: null };
+        else if (typeof value === 'boolean') encoded = { booleanValue: value };
+        else if (typeof value === 'number') encoded = { doubleValue: value };
+        else if (typeof value === 'string') encoded = { stringValue: value };
+        else if (Number.isInteger(value.seconds) && Number.isInteger(value.nanoseconds)) {
+            const base = new Date(value.seconds * 1000).toISOString().slice(0, 19);
+            encoded = { timestampValue: base + '.' + String(value.nanoseconds).padStart(9, '0') + 'Z' };
+        } else throw new Error('Unexpected synthetic field');
+        return [key, encoded];
+    }));
+    for (const task of fixture.tasks) {
+        const { id, ...data } = task;
+        data.userId = task.userId === fixture.owner ? owners.A : owners.B;
+        if (id === 'fixture-7') data.extensionMarker = 'preserve-me';
+        if (id === 'fixture-2') data.dueDate = { ...originalOverdue };
+        const response = await fetch(documents + '/tasks/' + id, {
+            method: 'PATCH', headers: { authorization: 'Bearer owner', 'content-type': 'application/json' },
+            body: JSON.stringify({ fields: fields(data) }),
+        });
+        assert.equal(response.status, 200, 'Local fixture seed failed');
+    }
+    // Web SDK reads and updates actual emulator documents before native login.
+    const overduePrecisionBefore = await page.evaluate(async () => {
+        const { auth, db, authSdk, storeSdk, password } = window.testClient;
+        await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-a@example.invalid', password);
+        await storeSdk.updateDoc(storeSdk.doc(db, 'tasks', 'fixture-1'), { text: 'Tarea web compatible' });
+        const due = (await storeSdk.getDocFromServer(storeSdk.doc(db, 'tasks', 'fixture-2'))).data().dueDate;
+        await authSdk.signOut(auth);
+        return { seconds: due.seconds, nanoseconds: due.nanoseconds };
+    });
+    assert.deepEqual(overduePrecisionBefore, originalOverdue, 'Seed must retain supported sub-millisecond precision');
+    const result = spawnSync('gradle', [
+        '-p', 'android', '--no-daemon', ':firebaseSandbox:connectedDebugAndroidTest',
+        '-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true',
+    ], { stdio: 'inherit', timeout: 600000, env: { ...process.env, JAVA_HOME: process.env.TASKIFY_GRADLE_JAVA_HOME } });
+    assert.equal(result.status, 0, 'Actual Android Firebase UI/integration suite failed');
+    for (const screenshot of ['firebase-native-journey.png', 'firebase-native-entry.png']) {
+        const pull = spawnSync('adb', [
+            'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/' + screenshot,
+            path.join(root, evidence, screenshot),
+        ], { stdio: 'inherit', timeout: 30000 });
+        assert.equal(pull.status, 0, 'Missing actual emulator screenshot: ' + screenshot);
+    }
+    const roundtrip = await page.evaluate(async () => {
+        const { auth, db, authSdk, storeSdk, password } = window.testClient;
+        const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-a@example.invalid', password);
+        const q = storeSdk.query(storeSdk.collection(db, 'tasks'), storeSdk.where('userId', '==', user.user.uid));
+        const snapshot = await storeSdk.getDocsFromServer(q);
+        const records = snapshot.docs.map(doc => {
+            const data = doc.data();
+            return { id: doc.id, ...data, timestamp: data.timestamp.toDate().toISOString(), dueDate: data.dueDate?.toDate().toISOString() ?? null,
+                duePrecision: data.dueDate ? { seconds: data.dueDate.seconds, nanoseconds: data.dueDate.nanoseconds } : null };
+        });
+        const history = await storeSdk.getDocsFromServer(storeSdk.query(storeSdk.collection(db, 'history'), storeSdk.where('userId', '==', user.user.uid)));
+        let foreignDenied = false;
+        try { await storeSdk.getDocFromServer(storeSdk.doc(db, 'tasks', 'fixture-foreign')); }
+        catch (error) { foreignDenied = error.code === 'permission-denied'; }
+        await authSdk.signOut(auth);
+        return { records, actions: history.docs.map(doc => doc.data().action), foreignDenied };
+    });
+    assert.equal(roundtrip.foreignDenied, true);
+    assert.equal(roundtrip.records.length, 8, 'Seven fixture tasks plus one retained native task');
+    assert.equal(roundtrip.records.filter(task => task.text === 'Android round trip retained').length, 1);
+    assert.equal(roundtrip.records.filter(task => task.text === '<b>Android Firebase sintético</b>').length, 0);
+    const boundary = roundtrip.records.find(task => task.id === 'fixture-7');
+    assert.equal(boundary.extensionMarker, 'preserve-me');
+    assert.equal(boundary.dueDate, '2026-12-31T23:15:00.000Z');
+    const overdue = roundtrip.records.find(task => task.id === 'fixture-2');
+    assert.equal(overdue.text, 'Tarea vencida editada sin perder precisión');
+    assert.deepEqual(overdue.duePrecision, overduePrecisionBefore, 'Native text edit must preserve the exact stored instant');
+    for (const action of ['Task created', 'Task edited', 'Task completed', 'Task marked incomplete', 'Task deleted']) {
+        assert.ok(roundtrip.actions.includes(action), 'Compatible history action absent: ' + action);
+    }
+    const hydrated = roundtrip.records.map(task => ({
+        ...task, timestamp: new Date(task.timestamp), dueDate: task.dueDate ? new Date(task.dueDate) : null,
+    }));
+    for (const task of hydrated) Validator.task(task);
+    const changes = hydrated.map(task => ({ type: 'added', id: task.id, data: task }));
+    const owned = applySnapshotChanges([], changes, owners.A);
+    assert.equal(owned.tasks.length, hydrated.length);
+    assert.ok(owned.tasks.every(task => task.userId === owners.A));
+    const foreignChanges = [{ type: 'added', id: 'foreign-view', data: { ...hydrated[0], userId: owners.B } }];
+    assert.equal(applySnapshotChanges(owned.tasks, foreignChanges, owners.A).tasks.length, owned.tasks.length);
+    const receipt = {
+        status: 'passed', project, production: false, googleSignIn: false, physicalAndroid: false,
+        androidRuntimeApi: 36, taskCount: roundtrip.records.length, nativeWebSdkRoundTrip: true,
+        realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true,
+        foreignReadDeniedBothClients: true, accountSwitch: 'A to B to A', historyActions: [...new Set(roundtrip.actions)].sort(),
+        sourceSha: process.env.SOURCE_SHA, workflowRunUrl: process.env.WORKFLOW_RUN_URL,
+    };
+    await fs.writeFile(path.join(evidence, 'firebase-roundtrip.json'), JSON.stringify(receipt, null, 2) + '\n');
+    console.log('Native Firebase emulator and pinned Web SDK round trip passed; no real accounts or production data.');
+} finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+}

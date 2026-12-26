@@ -1,0 +1,38 @@
+rules_version = '2';
+// LOCAL SYNTHETIC TEST RULES ONLY. Never deployed or evidence of production rule configuration.
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function owned() { return signedIn() && resource.data.userId == request.auth.uid; }
+    function validTask() {
+      return request.resource.data.text is string
+        && request.resource.data.text.size() >= 3 && request.resource.data.text.size() <= 500
+        && request.resource.data.completed is bool
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.order is number
+        && request.resource.data.timestamp is timestamp
+        && (request.resource.data.dueDate == null || request.resource.data.dueDate is timestamp)
+        && request.resource.data.priority in ['none', 'low', 'medium', 'high'];
+    }
+    match /tasks/{id} {
+      allow read: if owned();
+      allow create: if signedIn() && validTask()
+        && request.resource.data.keys().hasOnly(['text','completed','userId','order','timestamp','dueDate','priority']);
+      allow update: if owned() && validTask()
+        && request.resource.data.userId == resource.data.userId
+        && request.resource.data.timestamp == resource.data.timestamp
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['text','completed','order','dueDate','priority']);
+      allow delete: if owned();
+    }
+    match /history/{id} {
+      allow read: if owned();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(['action','taskText','userId','timestamp'])
+        && request.resource.data.userId == request.auth.uid
+        && request.resource.data.taskText is string && request.resource.data.taskText.size() <= 500
+        && request.resource.data.timestamp is timestamp
+        && request.resource.data.action in ['Task created','Task completed','Task edited','Task deleted','Task marked incomplete'];
+      allow update, delete: if false;
+    }
+  }
+}

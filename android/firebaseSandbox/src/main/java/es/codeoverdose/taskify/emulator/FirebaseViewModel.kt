@@ -1,0 +1,197 @@
+package es.codeoverdose.taskify.emulator
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.ListenerRegistration
+import es.codeoverdose.taskify.demo.TaskRecord
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+
+data class FirebaseUiState(
+    val uid: String? = null, val account: String? = null, val tasks: List<TaskRecord> = emptyList(),
+    val loaded: Boolean = false, val loading: Boolean = false, val saving: Boolean = false,
+    val error: Int? = null, val confirmed: Boolean = false,
+    val formReset: Long = 0, val deleteReset: Long = 0,
+)
+
+class FirebaseViewModel(application: Application) : AndroidViewModel(application) {
+    private val mutableState = MutableStateFlow(FirebaseUiState())
+    val state = mutableState.asStateFlow()
+    private val gate = SessionGate()
+    private var backend: EmulatorBackend? = null
+    private var adapter: FirebaseTaskAdapter? = null
+    private var listener: ListenerRegistration? = null
+    private var authListener: FirebaseAuth.AuthStateListener? = null
+    private var loadingJob: Job? = null
+    private var subscriptionEpoch = 0L
+    private var operationEpoch = 0L
+    private var requestedEmail: String? = null
+    private var recovery: Pair<SessionTicket, () -> Unit>? = null
+    init {
+        try {
+            val clients = EmulatorBackend.get(application)
+            backend = clients
+            adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes)
+            requestedEmail = clients.auth.currentUser?.email
+            authListener = FirebaseAuth.AuthStateListener { auth ->
+                val emailNow = auth.currentUser?.email
+                if (emailNow != null && emailNow != requestedEmail) {
+                    // A timed-out/cancelled sign-in must not select an unintended account later.
+                    auth.signOut()
+                    return@AuthStateListener
+                }
+                val ticket = gate.change(auth.currentUser?.uid)
+                subscriptionEpoch += 1
+                operationEpoch += 1
+                recovery = null
+                listener?.remove()
+                listener = null
+                loadingJob?.cancel()
+                val email = auth.currentUser?.email
+                val account = when (email) {
+                    EmulatorBackend.email("A") -> "A"
+                    EmulatorBackend.email("B") -> "B"
+                    else -> null
+                }
+                mutableState.value = FirebaseUiState(uid = ticket?.uid, account = account, loading = ticket != null)
+                if (ticket != null) reload(ticket)
+            }.also { clients.auth.addAuthStateListener(it) }
+        } catch (_: Exception) {
+            mutableState.value = FirebaseUiState(error = R.string.auth_error)
+        }
+    }
+    fun login(account: String) {
+        val auth = backend?.auth ?: return
+        val before = mutableState.value
+        if (before.loading || before.saving || before.uid != null) return
+        requestedEmail = EmulatorBackend.email(account)
+        mutableState.value = FirebaseUiState(loading = true)
+        viewModelScope.launch {
+            try {
+                auth.signInWithEmailAndPassword(EmulatorBackend.email(account), EmulatorBackend.TEST_PASSWORD).confirmed()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (auth.currentUser == null && requestedEmail == EmulatorBackend.email(account)) {
+                    requestedEmail = null
+                    mutableState.value = FirebaseUiState(error = R.string.auth_error)
+                }
+            }
+        }
+    }
+    fun signOut() {
+        requestedEmail = null
+        recovery = null
+        subscriptionEpoch += 1
+        operationEpoch += 1
+        gate.change(null)
+        listener?.remove()
+        listener = null
+        loadingJob?.cancel()
+        mutableState.value = FirebaseUiState()
+        backend?.auth?.signOut()
+    }
+    fun reload() { gate.current()?.let(::reload) }
+    private fun reload(ticket: SessionTicket) {
+        val clients = backend ?: return
+        val repository = adapter ?: return
+        if (!gate.accepts(ticket, clients.auth.currentUser?.uid)) return
+        listener?.remove()
+        loadingJob?.cancel()
+        subscriptionEpoch += 1
+        operationEpoch += 1
+        val watching = subscriptionEpoch
+        val loading = operationEpoch
+        mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = true, error = null, confirmed = false)
+        loadingJob = viewModelScope.launch {
+            try {
+                val tasks = repository.list(ticket)
+                if (gate.accepts(ticket, clients.auth.currentUser?.uid) && loading == operationEpoch) {
+                    val savedAfterDeadline = repository.recover(ticket)
+                    mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, error = null, confirmed = savedAfterDeadline)
+                    if (savedAfterDeadline) recovery?.takeIf { it.first == ticket }?.second?.invoke()
+                    recovery = null
+                    listener = repository.watch(ticket) { tasks, error ->
+                        if (!gate.accepts(ticket, clients.auth.currentUser?.uid) || watching != subscriptionEpoch || mutableState.value.saving) return@watch
+                        mutableState.value = if (error != null || tasks == null) {
+                            mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, error = R.string.load_error, confirmed = false)
+                        } else {
+                            mutableState.value.copy(tasks = tasks, loaded = true, loading = false, error = null)
+                        }
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (gate.accepts(ticket, clients.auth.currentUser?.uid) && loading == operationEpoch) {
+                    mutableState.value = mutableState.value.copy(tasks = emptyList(), loaded = false, loading = false, error = R.string.load_error)
+                }
+            }
+        }
+    }
+    private fun resetForm() { mutableState.value = mutableState.value.copy(formReset = mutableState.value.formReset + 1) }
+    fun create(text: String, date: String) {
+        try {
+            require(text.trim().length in 3..500)
+            val due = FirebaseTaskProjection.parseDue(date)
+            mutate({ ticket, repository -> repository.create(ticket, text, due) }, ::resetForm)
+        } catch (_: Exception) { invalid() }
+    }
+    fun edit(id: String, text: String, date: String, originalDate: String) {
+        try {
+            require(text.trim().length in 3..500)
+            val changeDue = date != originalDate
+            val due = if (changeDue) FirebaseTaskProjection.parseDue(date) else null
+            mutate({ ticket, repository -> repository.edit(ticket, id, text, due, changeDue) }, ::resetForm)
+        } catch (_: Exception) { invalid() }
+    }
+    fun setCompleted(id: String, completed: Boolean) = mutate({ ticket, repository -> repository.setCompleted(ticket, id, completed) })
+    fun delete(id: String) = mutate({ ticket, repository -> repository.delete(ticket, id) }) {
+        mutableState.value = mutableState.value.copy(deleteReset = mutableState.value.deleteReset + 1)
+    }
+    private fun invalid() {
+        mutableState.value = mutableState.value.copy(error = R.string.validation_error, confirmed = false)
+    }
+    private fun mutate(operation: suspend (SessionTicket, FirebaseTaskAdapter) -> Unit, onSaved: () -> Unit = {}) {
+        val ticket = gate.current() ?: return
+        val clients = backend ?: return
+        val repository = adapter ?: return
+        val before = mutableState.value
+        if (!before.loaded || before.loading || before.saving || !gate.accepts(ticket, clients.auth.currentUser?.uid)) return
+        loadingJob?.cancel()
+        operationEpoch += 1
+        val operationId = operationEpoch
+        mutableState.value = before.copy(saving = true, error = null, confirmed = false)
+        viewModelScope.launch {
+            try {
+                operation(ticket, repository)
+                val tasks = repository.list(ticket)
+                if (gate.accepts(ticket, clients.auth.currentUser?.uid) && operationId == operationEpoch) {
+                    repository.recover(ticket)
+                    mutableState.value = mutableState.value.copy(tasks = tasks, loaded = true, loading = false, saving = false, error = null, confirmed = true)
+                    onSaved()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                if (gate.accepts(ticket, clients.auth.currentUser?.uid) && operationId == operationEpoch) {
+                    recovery = if (repository.hasRecovery(ticket)) ticket to onSaved else null
+                    // No retry/replay: a timed-out write may have committed. Explicit reload is required.
+                    subscriptionEpoch += 1
+                    listener?.remove()
+                    listener = null
+                    mutableState.value = before.copy(tasks = emptyList(), loaded = false, loading = false, saving = false, error = R.string.save_error, confirmed = false)
+                }
+            }
+        }
+    }
+    override fun onCleared() {
+        listener?.remove()
+        authListener?.let { backend?.auth?.removeAuthStateListener(it) }
+    }
+}
