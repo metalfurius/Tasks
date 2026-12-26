@@ -776,25 +776,85 @@ class FirebaseJourneyTest {
         val clients = EmulatorBackend.get(context)
         clients.signOutAccepted()
         ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
+            fun fullyHiddenIme(): Boolean {
+                var hidden = false
+                scenario.onActivity { activity ->
+                    val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                    hidden = insets != null && !insets.isVisible(WindowInsetsCompat.Type.ime()) &&
+                        insets.getInsets(WindowInsetsCompat.Type.ime()).bottom == 0
+                }
+                return hidden
+            }
+            fun waitFullyHiddenIme() = compose.waitUntil(20000) { fullyHiddenIme() }
+            fun assertSearchValue(query: String) {
+                scroll(hasTestTag("search"))
+                assertEquals(query, compose.onNodeWithTag("search")
+                    .fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            }
+            fun submitQuery(query: String) {
+                type("search", query)
+                // The real displayed field advertises IME Search; invoking it
+                // is a normal user action that dismisses the input without
+                // normalizing/clearing the literal search text.
+                compose.onNodeWithTag("search").performImeAction()
+                waitFullyHiddenIme()
+                assertSearchValue(query)
+            }
+            fun assertSettledVisible(tag: String, text: String? = null) {
+                val matcher = hasTestTag(tag)
+                fun displayedGeometry(): Pair<Rect, Rect>? {
+                    if (!fullyHiddenIme()) return null
+                    val viewport = compose.onNodeWithTag("firebase-list").fetchSemanticsNode().boundsInRoot
+                    val row = compose.onNode(matcher).assertIsDisplayed().fetchSemanticsNode()
+                    val bounds = row.boundsInRoot
+                    val dock = compose.onAllNodesWithTag("gravity-dock").fetchSemanticsNodes().singleOrNull()?.boundsInRoot
+                    text?.let { compose.onNodeWithText(it).assertIsDisplayed() }
+                    return if (bounds.height >= row.size.height - 1f && bounds.width >= row.size.width - 1f &&
+                        bounds.left >= viewport.left - 1f && bounds.right <= viewport.right + 1f &&
+                        bounds.top >= viewport.top - 1f && bounds.bottom <= viewport.bottom + 1f &&
+                        (dock == null || bounds.bottom <= dock.top || bounds.top >= dock.bottom)) viewport to bounds
+                    else null
+                }
+                var settled: Pair<Rect, Rect>? = null
+                try {
+                    compose.waitUntil(20000) {
+                        try {
+                            scroll(matcher)
+                            compose.waitForIdle()
+                            val current = displayedGeometry()
+                            val stable = current != null && current == settled
+                            settled = current
+                            stable
+                        } catch (_: AssertionError) { settled = null; false }
+                    }
+                    compose.waitForIdle()
+                    assertNotNull("No settled visible geometry for $tag", settled)
+                    assertEquals(settled, displayedGeometry())
+                    compose.onNode(matcher).assertIsDisplayed()
+                    text?.let { compose.onNodeWithText(it).assertIsDisplayed() }
+                } catch (failure: Throwable) {
+                    android.util.Log.e("TaskifySearchDisplayFailure", tag)
+                    compose.onRoot(useUnmergedTree = true).printToLog("TaskifySearchDisplayFailure")
+                    throw failure
+                }
+            }
+
             login("A")
             // Search is global within the loaded owner dataset, not just visible/first-page items.
-            type("search", "  áRbOl 🐉  ")
-            scroll(hasTestTag("task-fixture-6"))
-            compose.onNodeWithText("ÁRBOL 🐉 <b>literal</b>").assertIsDisplayed()
-            scroll(hasTestTag("result-count"))
+            submitQuery("  áRbOl 🐉  ")
+            assertSettledVisible("task-fixture-6", "ÁRBOL 🐉 <b>literal</b>")
+            assertSettledVisible("result-count")
             compose.onNodeWithTag("result-count").assertTextEquals("1 tarea")
             click("completed")
-            scroll(hasTestTag("empty"))
-            compose.onNodeWithTag("empty").assertIsDisplayed()
-            type("search", "cAfÉ")
-            scroll(hasTestTag("task-fixture-3"))
-            compose.onNodeWithText("Café FINAL ✨").assertIsDisplayed()
+            assertSettledVisible("empty")
+            submitQuery("cAfÉ")
+            assertSettledVisible("task-fixture-3", "Café FINAL ✨")
             scenario.recreate()
-            scroll(hasTestTag("search"))
-            assertEquals("cAfÉ", compose.onNodeWithTag("search").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
-            scroll(hasTestTag("task-fixture-3"))
-            compose.onNodeWithText("Café FINAL ✨").assertIsDisplayed()
+            waitFullyHiddenIme()
+            assertSearchValue("cAfÉ")
+            assertSettledVisible("task-fixture-3", "Café FINAL ✨")
             click("clear-search")
+            waitFullyHiddenIme()
             click("history")
             // The fixture newest/oldest order and owner/age restrictions are checked against the real SDK.
             val gate = SessionGate()
@@ -813,102 +873,49 @@ class FirebaseJourneyTest {
                 assertEquals(com.google.firebase.firestore.FirebaseFirestoreException.Code.PERMISSION_DENIED, denied.code)
             }
             waitHistoryReady()
-            type("search", "  hÍSTORIA 🐙  ")
-            scroll(hasTestTag("history-view-history-a-1"))
-            compose.onNodeWithText("Hístoria 🐙 <script>literal</script>").assertIsDisplayed()
+            submitQuery("  hÍSTORIA 🐙  ")
+            assertSettledVisible("history-view-history-a-1", "Hístoria 🐙 <script>literal</script>")
             compose.onAllNodesWithText("Actividad privada B").assertCountEquals(0)
-            type("search", "actividad vencida")
-            scroll(hasTestTag("history-segment-no-matches"))
-            compose.onNodeWithTag("history-segment-no-matches").assertIsDisplayed()
+            submitQuery("actividad vencida")
+            assertSettledVisible("history-segment-no-matches")
             click("clear-search")
+            waitFullyHiddenIme()
             // An out-of-band SDK write is detected, but the old segment remains historical
             // until explicit refresh. Never merge a different query moment into the old page.
             clients.db.collection("history").document("history-live-proof").set(mapOf(
                 "userId" to ticket.uid, "action" to "Task edited", "taskText" to "Actualización en vivo",
                 "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
             )).confirmed()
-            waitVisible("history-changed")
+            assertSettledVisible("history-changed")
             compose.onAllNodesWithText("Actualización en vivo").assertCountEquals(0)
             click("history-retry"); waitHistoryReady()
-            type("search", "actualización en vivo")
-            // The legitimate IME Search action retains the query and dismisses
-            // the keyboard. A matching semantics node alone is not proof that
-            // its row is visible while the actual viewport is animating.
-            compose.onNodeWithTag("search").performImeAction()
-            fun fullyHiddenIme(): Boolean {
-                var hidden = false
-                scenario.onActivity { activity ->
-                    val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
-                    hidden = insets != null && !insets.isVisible(WindowInsetsCompat.Type.ime()) &&
-                        insets.getInsets(WindowInsetsCompat.Type.ime()).bottom == 0
-                }
-                return hidden
-            }
-            compose.waitUntil(20000) { fullyHiddenIme() }
-            assertEquals("actualización en vivo", compose.onNodeWithTag("search")
-                .fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
-            val liveRow = hasTestTag("history-history-live-proof")
-            fun displayedGeometry(): Pair<Rect, Rect>? {
-                if (!fullyHiddenIme()) return null
-                val viewport = compose.onNodeWithTag("firebase-list").fetchSemanticsNode().boundsInRoot
-                val row = compose.onNode(liveRow).assertIsDisplayed().fetchSemanticsNode()
-                val bounds = row.boundsInRoot
-                val dock = compose.onAllNodesWithTag("gravity-dock").fetchSemanticsNodes().singleOrNull()?.boundsInRoot
-                compose.onNodeWithText("Actualización en vivo").assertIsDisplayed()
-                return if (bounds.height >= row.size.height - 1f && bounds.width >= row.size.width - 1f &&
-                    bounds.left >= viewport.left - 1f && bounds.right <= viewport.right + 1f &&
-                    bounds.top >= viewport.top - 1f && bounds.bottom <= viewport.bottom + 1f &&
-                    (dock == null || bounds.bottom <= dock.top || bounds.top >= dock.bottom)) viewport to bounds
-                else null
-            }
-            var settled: Pair<Rect, Rect>? = null
-            try {
-                compose.waitUntil(20000) {
-                    try {
-                        scroll(liveRow)
-                        compose.waitForIdle()
-                        val current = displayedGeometry()
-                        val stable = current != null && current == settled
-                        settled = current
-                        stable
-                    } catch (_: AssertionError) { settled = null; false }
-                }
-                compose.waitForIdle()
-                assertNotNull(settled)
-                assertEquals(settled, displayedGeometry())
-                compose.onNodeWithText("Actualización en vivo").assertIsDisplayed()
-            } catch (failure: Throwable) {
-                compose.onRoot(useUnmergedTree = true).printToLog("TaskifyLiveHistoryDisplayFailure")
-                throw failure
-            }
+            submitQuery("actualización en vivo")
+            assertSettledVisible("history-history-live-proof", "Actualización en vivo")
             click("clear-search")
-            waitImeHidden(scenario)
-            scroll(hasTestTag("history-view-history-a-7"))
-            compose.onNodeWithTag("history-view-history-a-7").assertIsDisplayed()
+            waitFullyHiddenIme()
+            assertSettledVisible("history-view-history-a-7")
             compose.onNodeWithTag("firebase-list").performScrollToIndex(0)
             compose.waitForIdle()
             compose.onNodeWithTag("app-header").assertIsDisplayed()
             compose.onNodeWithText("Últimos 30 días").assertIsDisplayed()
-            waitImeHidden(scenario)
+            waitFullyHiddenIme()
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
             val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
             val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
             File(evidence, "firebase-native-history.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
             bitmap.recycle()
-            type("search", "hístoria") // deliberately leave a nonempty query when changing accounts
+            submitQuery("hístoria") // deliberately leave a nonempty query when changing accounts
             click("sign-out")
             waitFor(hasTestTag("signed-out"))
             compose.onAllNodesWithText("Hístoria 🐙 <script>literal</script>").assertCountEquals(0)
             login("B")
             click("history")
             waitHistoryReady()
-            scroll(hasTestTag("history-view-history-b"))
-            compose.onNodeWithText("Actividad privada B").assertIsDisplayed()
+            assertSettledVisible("history-view-history-b", "Actividad privada B")
             openSearch()
-            assertEquals("", compose.onNodeWithTag("search").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
-            type("search", "hístoria")
-            scroll(hasTestTag("history-segment-no-matches"))
-            compose.onNodeWithTag("history-segment-no-matches").assertIsDisplayed()
+            assertSearchValue("")
+            submitQuery("hístoria")
+            assertSettledVisible("history-segment-no-matches")
             click("sign-out")
         }
     }

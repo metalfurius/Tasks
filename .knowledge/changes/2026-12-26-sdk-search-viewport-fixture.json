@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-sdk-search-viewport-fixture",
+  "date": "2026-12-26",
+  "impact": "none",
+  "summary": "Synchronize actual SDK search visibility assertions with the real search IME action, exact retained query, and settled full viewport geometry throughout the existing owner-scoped history journey.",
+  "reason": "Test synchronization only; no product behavior, Firebase data/rules, desktop runtime, permissions, version, signing or roadmap change.",
+  "documents": [],
+  "evidence": ["android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseJourneyTest.kt"]
+}
