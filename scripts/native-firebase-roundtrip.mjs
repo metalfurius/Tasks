@@ -71,6 +71,8 @@ try {
         data.userId = task.userId === fixture.owner ? owners.A : owners.B;
         if (id === 'fixture-7') data.extensionMarker = 'preserve-me';
         if (id === 'fixture-2') data.dueDate = { ...originalOverdue };
+        if (id === 'fixture-6') data.text = 'ÁRBOL 🐉 <b>literal</b>';
+        if (id === 'fixture-3') data.text = 'Café FINAL ✨';
         const response = await fetch(documents + '/tasks/' + id, {
             method: 'PATCH', headers: { authorization: 'Bearer owner', 'content-type': 'application/json' },
             body: JSON.stringify({ fields: fields(data) }),
@@ -83,6 +85,22 @@ try {
         await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-a@example.invalid', password);
         await storeSdk.updateDoc(storeSdk.doc(db, 'tasks', 'fixture-1'), { text: 'Tarea web compatible' });
         const due = (await storeSdk.getDocFromServer(storeSdk.doc(db, 'tasks', 'fixture-2'))).data().dueDate;
+        const now = Date.now();
+        const owner = auth.currentUser.uid;
+        for (let i = 1; i <= 7; i += 1) {
+            await storeSdk.setDoc(storeSdk.doc(db, 'history', 'view-history-a-' + i), {
+                userId: owner, action: 'Task created', timestamp: new Date(now - (8 - i) * 3600000),
+                taskText: i === 1 ? 'Hístoria 🐙 <script>literal</script>' : 'Actividad de prueba ' + i
+            });
+        }
+        await storeSdk.setDoc(storeSdk.doc(db, 'history', 'view-history-old'), {
+            userId: owner, action: 'Task created', timestamp: new Date(now - 31 * 86400000), taskText: 'Actividad vencida'
+        });
+        await authSdk.signOut(auth);
+        await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-b@example.invalid', password);
+        await storeSdk.setDoc(storeSdk.doc(db, 'history', 'view-history-b'), {
+            userId: auth.currentUser.uid, action: 'Task edited', timestamp: new Date(now - 3600000), taskText: 'Actividad privada B'
+        });
         await authSdk.signOut(auth);
         return { seconds: due.seconds, nanoseconds: due.nanoseconds };
     });
@@ -92,13 +110,15 @@ try {
         '-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true',
     ], { stdio: 'inherit', timeout: 600000, env: { ...process.env, JAVA_HOME: process.env.TASKIFY_GRADLE_JAVA_HOME } });
     assert.equal(result.status, 0, 'Actual Android Firebase UI/integration suite failed');
-    for (const screenshot of ['firebase-native-journey.png', 'firebase-native-entry.png']) {
+    for (const screenshot of ['firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png']) {
         const pull = spawnSync('adb', [
             'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/' + screenshot,
             path.join(root, evidence, screenshot),
         ], { stdio: 'inherit', timeout: 30000 });
         assert.equal(pull.status, 0, 'Missing actual emulator screenshot: ' + screenshot);
     }
+    assert.notDeepEqual(await fs.readFile(path.join(evidence, 'firebase-native-journey.png')),
+        await fs.readFile(path.join(evidence, 'firebase-native-entry.png')), 'Entry screenshot must be a different rendered frame');
     const roundtrip = await page.evaluate(async () => {
         const { auth, db, authSdk, storeSdk, password } = window.testClient;
         const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-a@example.invalid', password);
@@ -110,13 +130,30 @@ try {
                 duePrecision: data.dueDate ? { seconds: data.dueDate.seconds, nanoseconds: data.dueDate.nanoseconds } : null };
         });
         const history = await storeSdk.getDocsFromServer(storeSdk.query(storeSdk.collection(db, 'history'), storeSdk.where('userId', '==', user.user.uid)));
+        const cutoff = new Date();
+        cutoff.setDate(cutoff.getDate() - 30);
+        const currentHistory = await storeSdk.getDocsFromServer(storeSdk.query(storeSdk.collection(db, 'history'),
+            storeSdk.where('userId', '==', user.user.uid), storeSdk.where('timestamp', '>=', cutoff),
+            storeSdk.orderBy('timestamp', 'desc')));
+        const recentFixtureIds = currentHistory.docs.map(doc => doc.id).filter(id => id.startsWith('view-history-'));
+        const oldStillExists = (await storeSdk.getDocFromServer(storeSdk.doc(db, 'history', 'view-history-old'))).exists();
+        const liveProof = (await storeSdk.getDocFromServer(storeSdk.doc(db, 'history', 'history-live-proof'))).data()?.taskText;
+        let foreignHistoryDenied = false;
+        try { await storeSdk.getDocFromServer(storeSdk.doc(db, 'history', 'view-history-b')); }
+        catch (error) { foreignHistoryDenied = error.code === 'permission-denied'; }
         let foreignDenied = false;
         try { await storeSdk.getDocFromServer(storeSdk.doc(db, 'tasks', 'fixture-foreign')); }
         catch (error) { foreignDenied = error.code === 'permission-denied'; }
         await authSdk.signOut(auth);
-        return { records, actions: history.docs.map(doc => doc.data().action), foreignDenied };
+        return { records, actions: history.docs.map(doc => doc.data().action), foreignDenied, recentFixtureIds, oldStillExists, liveProof, foreignHistoryDenied };
     });
     assert.equal(roundtrip.foreignDenied, true);
+    assert.equal(roundtrip.foreignHistoryDenied, true);
+    assert.equal(roundtrip.oldStillExists, true, 'Read-only history must not delete expired rows');
+    assert.equal(roundtrip.liveProof, 'Actualización en vivo');
+    assert.deepEqual(roundtrip.recentFixtureIds, [7,6,5,4,3,2,1].map(i => 'view-history-a-' + i));
+    assert.equal(roundtrip.records.find(task => task.id === 'fixture-6').text, 'ÁRBOL 🐉 <b>literal</b>');
+    assert.equal(roundtrip.records.find(task => task.id === 'fixture-3').text, 'Café FINAL ✨');
     assert.equal(roundtrip.records.length, 8, 'Seven fixture tasks plus one retained native task');
     assert.equal(roundtrip.records.filter(task => task.text === 'Android round trip retained').length, 1);
     assert.equal(roundtrip.records.filter(task => task.text === '<b>Android Firebase sintético</b>').length, 0);
@@ -143,6 +180,8 @@ try {
         status: 'passed', project, production: false, googleSignIn: false, physicalAndroid: false,
         androidRuntimeApi: 36, taskCount: roundtrip.records.length, nativeWebSdkRoundTrip: true,
         realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true,
+        historyReadOnly30DayWindow: true, historyConfirmedLiveUpdate: true, historyFixtureCount: roundtrip.recentFixtureIds.length,
+        unicodeLiteralTaskSearch: true, historyForeignReadDenied: true,
         foreignReadDeniedBothClients: true, accountSwitch: 'A to B to A', historyActions: [...new Set(roundtrip.actions)].sort(),
         sourceSha: process.env.SOURCE_SHA, workflowRunUrl: process.env.WORKFLOW_RUN_URL,
     };

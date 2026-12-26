@@ -85,6 +85,42 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
             }
         }
     }
+    private fun historyQuery(ticket: SessionTicket, cutoff: TaskInstant) = db.collection("history")
+        .whereEqualTo("userId", ticket.uid)
+        .whereGreaterThanOrEqualTo("timestamp", FirebaseTaskProjection.timestamp(cutoff))
+        .orderBy("timestamp", com.google.firebase.firestore.Query.Direction.DESCENDING)
+        .limit((MAX_HISTORY_ITEMS + 1).toLong())
+
+    private fun projectHistory(documents: List<DocumentSnapshot>, ticket: SessionTicket, cutoff: TaskInstant): List<HistoryRecord> {
+        require(documents.size <= MAX_HISTORY_ITEMS) { "Test history exceeds supported limit" }
+        val records = documents.map { doc ->
+            require(doc.exists() && doc.getString("userId") == ticket.uid)
+            val timestamp = doc.getTimestamp("timestamp") ?: error("Missing confirmed history timestamp")
+            HistoryRecord(doc.id, ticket.uid, doc.getString("action") ?: error("Missing history action"),
+                doc.getString("taskText") ?: error("Missing history text"), TaskInstant(timestamp.seconds, timestamp.nanoseconds))
+        }
+        return TaskifyViews.history(records, ticket.uid, cutoff, "")
+    }
+    suspend fun listHistory(ticket: SessionTicket, cutoff: TaskInstant): List<HistoryRecord> {
+        checkSession(ticket)
+        writes.ensureSettled(ticket.uid)
+        val result = historyQuery(ticket, cutoff).get(Source.SERVER).confirmed()
+        checkSession(ticket)
+        return projectHistory(result.documents, ticket, cutoff)
+    }
+    fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit): ListenerRegistration {
+        checkSession(ticket)
+        return historyQuery(ticket, cutoff).addSnapshotListener(MetadataChanges.INCLUDE) { snapshot, error ->
+            if (!gate.accepts(ticket, auth.currentUser?.uid)) return@addSnapshotListener
+            if (error != null) changed(null, error, false)
+            else if (snapshot != null && !snapshot.metadata.hasPendingWrites()) {
+                if (snapshot.metadata.isFromCache) changed(null, null, true)
+                else try { changed(projectHistory(snapshot.documents, ticket, cutoff), null, false) }
+                catch (invalid: Exception) { changed(null, invalid, false) }
+            }
+        }
+    }
+
     private fun history(ticket: SessionTicket, action: String, text: String): Map<String, Any> = mapOf(
         "userId" to ticket.uid, "action" to action, "taskText" to text, "timestamp" to Timestamp.now(),
     )

@@ -36,3 +36,13 @@ with any finer fraction rounded down by the database. The network fixture uses n
 compares seconds/nanoseconds unchanged afterward. It never normalizes the assertion to JavaScript
 Date milliseconds or to the UI's minute display. The SDK-neutral local codec still preserves every
 provided nanosecond in its synthetic projection tests; this does not promise finer database storage.
+
+
+### Native read/search projection
+The existing web's search uses trimmed case-insensitive literal substring matching of task text or
+history taskText. The native bounded dataset preserves this behavior across Pending/Completed/History,
+never treating markup as rendered HTML. For history, the server query uses the exact authenticated UID
+and inclusive 30-local-calendar-day lower cutoff from the web initial query, ordered by timestamp
+newest first; the client validates ownership and compares seconds/nanos, retaining deterministic IDs
+for ties. Test limit 500 fails closed. This is read-only and does not execute the web's cleanup or
+clear-history operation. Real Firestore indexes/rules and production-scale pagination remain deferred.
