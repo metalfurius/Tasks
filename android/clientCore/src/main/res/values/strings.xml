@@ -8,7 +8,7 @@
     <string name="signed_in">Sesión de prueba %1$s</string>
     <string name="sign_out">Salir</string>
     <string name="draft_label">Nueva tarea</string>
-    <string name="date_label">Fecha opcional: AAAA-MM-DD HH:mm</string>
+    <string name="date_label">Fecha y hora · opcional</string>
     <string name="add">Añadir tarea</string>
     <string name="save_edit">Guardar cambios</string>
     <string name="cancel_edit">Cancelar edición</string>
@@ -86,4 +86,23 @@
     <string name="personality_reopened">Tarea reabierta. La gloria fue fugaz.</string>
     <string name="personality_deleted">Tarea eliminada. Una variable menos.</string>
     <string name="personality_reordered">Orden actualizado. Ahora parece un plan.</string>
+    <string name="no_date">Sin fecha</string>
+    <string name="date_local_zone">Hora local · %1$s</string>
+    <string name="choose_date">Elegir fecha</string>
+    <string name="choose_time">Elegir hora</string>
+    <string name="apply_date">Aplicar</string>
+    <string name="back_to_date">Fecha</string>
+    <string name="use_clock">Usar reloj</string>
+    <string name="use_time_input">Introducir hora</string>
+    <string name="date_malformed">Selecciona una fecha y hora válidas.</string>
+    <string name="date_out_of_range">La fecha debe estar entre hoy y un año desde ahora.</string>
+    <string name="date_nonexistent">Esa hora local no existe por el cambio de horario. Elige otra.</string>
+    <string name="date_ambiguous">Esa hora local se repite por el cambio de horario. Elige otra.</string>
+    <string name="appearance">Apariencia</string>
+    <string name="appearance_local">Se guarda solo en este dispositivo.</string>
+    <string name="theme_light">Claro</string>
+    <string name="theme_dark">Oscuro</string>
+    <string name="theme_sepia">Sepia</string>
+    <string name="theme_midnight">Medianoche</string>
+    <string name="close">Cerrar</string>
 </resources>

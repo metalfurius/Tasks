@@ -25,6 +25,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
@@ -49,24 +50,25 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun TaskifyApp(model: TaskifyViewModel) {
-    MaterialTheme(colorScheme = darkColorScheme(
-        primary = Color(0xFFB5A4FF), onPrimary = Color(0xFF24144D),
-        primaryContainer = Color(0xFF4B3885), onPrimaryContainer = Color(0xFFECE5FF),
-        background = Color(0xFF141625), surface = Color(0xFF1E2139),
-        surfaceVariant = Color(0xFF252945), onSurface = Color(0xFFF8F8FB),
-        onSurfaceVariant = Color(0xFFDFE3FA), outline = Color(0xFF888EB0),
-        error = Color(0xFFFFA4A4),
-    )) {
+fun TaskifyApp(model: TaskifyViewModel, onThemeMode: (Boolean) -> Unit = {}) {
+    val context = LocalContext.current.applicationContext
+    var themeId by rememberSaveable { mutableStateOf(TaskThemePreferences.read(context).id) }
+    val theme = TaskTheme.fromId(themeId)
+    val scheme = remember(theme) { theme.colorScheme() }
+    LaunchedEffect(theme) { onThemeMode(theme.dark) }
+    MaterialTheme(colorScheme = scheme) {
         val state by model.state.collectAsStateWithLifecycle()
-        key(state.uid, state.sessionLease) { TaskifyTasks(state, model) }
+        key(state.uid, state.sessionLease) {
+            TaskifyTasks(state, model, theme) { selection ->
+                themeId = selection.id
+                TaskThemePreferences.write(context, selection)
+            }
+        }
     }
 }
 
-private fun dateText(task: TaskRecord): String = task.dueDate?.let {
-    Instant.ofEpochSecond(it.seconds, it.nanoseconds.toLong()).atZone(ZoneId.systemDefault())
-        .format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm"))
-} ?: ""
+private fun dateText(task: TaskRecord, zone: ZoneId = ZoneId.systemDefault()): String =
+    task.dueDate?.let { TaskDatePolicy.format(it, zone) }.orEmpty()
 
 private enum class Glyph { SEARCH, MORE, ADD, CLOSE }
 
@@ -95,7 +97,7 @@ private fun TaskGlyph(glyph: Glyph, color: Color = MaterialTheme.colorScheme.onS
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
+private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: TaskTheme, onTheme: (TaskTheme) -> Unit) {
     val profile = model.profile
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -111,10 +113,12 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
     var editorOpen by rememberSaveable { mutableStateOf(false) }
     var submitted by rememberSaveable { mutableStateOf(false) }
     var originalDate by rememberSaveable { mutableStateOf("") }
+    var editorZoneId by rememberSaveable { mutableStateOf(ZoneId.systemDefault().id) }
     var originalText by rememberSaveable { mutableStateOf("") }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     var accountMenu by remember { mutableStateOf(false) }
+    var themeDialog by rememberSaveable { mutableStateOf(false) }
     var consumedFormReset by rememberSaveable { mutableLongStateOf(0L) }
     var consumedDeleteReset by rememberSaveable { mutableLongStateOf(0L) }
     var consumedFeedback by rememberSaveable { mutableLongStateOf(0L) }
@@ -132,7 +136,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
     }
     fun openEditor(task: TaskRecord? = null) {
         dismissIme(); model.clearEditorValidation(); retireShownFeedback()
-        editId = task?.id; draft = task?.text.orEmpty(); date = task?.let(::dateText).orEmpty()
+        editorZoneId = ZoneId.systemDefault().id
+        editId = task?.id; draft = task?.text.orEmpty(); date = task?.let { dateText(it, ZoneId.of(editorZoneId)) }.orEmpty()
         originalDate = date; originalText = draft; submitted = false; editorOpen = true
     }
 
@@ -184,8 +189,10 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
         dismissButton = { TextButton(enabled = !state.saving, onClick = { deleteId = null }) { Text(stringResource(R.string.cancel)) } },
     )
 
+    if (themeDialog && state.uid != null) TaskThemeDialog(theme, onSelect = { choice -> onTheme(choice); themeDialog = false }, onClose = { themeDialog = false })
+
     Scaffold(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier.fillMaxSize().testTag("visual-theme-" + theme.id),
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
           Column {
@@ -232,6 +239,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                                     style = MaterialTheme.typography.labelMedium)
                                 Text(stringResource(R.string.account_local_only), Modifier.widthIn(max = 240.dp).padding(horizontal = 16.dp, vertical = 4.dp),
                                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                DropdownMenuItem(text = { Text(stringResource(R.string.appearance)) },
+                                    onClick = { accountMenu = false; themeDialog = true }, modifier = Modifier.testTag("appearance-settings"))
                                 DropdownMenuItem(text = { Text(stringResource(R.string.sign_out)) }, onClick = { accountMenu = false; model.signOut() },
                                     modifier = Modifier.testTag("sign-out"))
                             }
@@ -432,7 +441,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
                                     .padding(vertical = 8.dp, horizontal = 2.dp)) {
                                     Text(task.text, style = MaterialTheme.typography.bodyLarge, maxLines = 2, overflow = TextOverflow.Ellipsis,
                                         textDecoration = if (task.completed) TextDecoration.LineThrough else null)
-                                    if (task.dueDate != null) Text(dateText(task), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    if (task.dueDate != null) Text(TaskDatePolicy.summarize(dateText(task)), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 Box {
@@ -476,13 +485,13 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
         val blockDismiss = state.saving || (submitted && !state.loaded)
         val dirty = draft != originalText || date != originalDate
         TaskEditor(
-            editing = editId != null, draft = draft, date = date, enabled = enabled, blockDismiss = blockDismiss, dirty = dirty,
-            state = state, onDraft = { if (it.length <= 500) draft = it }, onDate = { if (it.length <= 16) date = it },
+            editing = editId != null, draft = draft, date = date, zone = ZoneId.of(editorZoneId), enabled = enabled, blockDismiss = blockDismiss, dirty = dirty,
+            state = state, onDraft = { if (it.length <= 500) draft = it }, onDate = { date = it },
             onDismiss = { if (!blockDismiss) closeEditor() }, onRetry = model::reload,
             onSave = {
                 submitted = true
                 val id = editId
-                if (id == null) model.create(draft, date) else model.edit(id, draft, date, originalDate)
+                if (id == null) model.create(draft, date, ZoneId.of(editorZoneId)) else model.edit(id, draft, date, originalDate, ZoneId.of(editorZoneId))
             },
         )
     }
@@ -491,12 +500,13 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TaskEditor(
-    editing: Boolean, draft: String, date: String, enabled: Boolean, blockDismiss: Boolean, dirty: Boolean, state: TaskifyUiState,
+    editing: Boolean, draft: String, date: String, zone: ZoneId, enabled: Boolean, blockDismiss: Boolean, dirty: Boolean, state: TaskifyUiState,
     onDraft: (String) -> Unit, onDate: (String) -> Unit, onDismiss: () -> Unit, onRetry: () -> Unit, onSave: () -> Unit,
 ) {
     // A dirty draft can only be discarded through its explicit Cancel button, not the scrim or swipe.
     val blocked by rememberUpdatedState(blockDismiss || dirty)
     var explicitDismiss by remember { mutableStateOf(false) }
+    var pickerStage by rememberSaveable { mutableStateOf<String?>(null) }
     val sheetState = rememberBottomSheetState(initialValue = SheetValue.Hidden, enabledValues = setOf(SheetValue.Hidden, SheetValue.Expanded),
         confirmValueChange = { it != SheetValue.Hidden || explicitDismiss || !blocked })
     ModalBottomSheet(onDismissRequest = { if (!blockDismiss && !dirty) onDismiss() }, sheetState = sheetState, sheetGesturesEnabled = !blockDismiss && !dirty,
@@ -508,7 +518,7 @@ private fun TaskEditor(
         fun hideKeyboard() { focus.clearFocus(); keyboard?.hide() }
         LaunchedEffect(Unit) {
             snapshotFlow { sheetState.currentValue }.first { it == SheetValue.Expanded }
-            if (enabled && !explicitDismiss) { requester.requestFocus(); keyboard?.show() }
+            if (enabled && !explicitDismiss && pickerStage == null) { requester.requestFocus(); keyboard?.show() }
         }
         val imeVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 20.dp)
@@ -535,17 +545,10 @@ private fun TaskEditor(
             }
             OutlinedTextField(draft, onDraft, label = { Text(stringResource(R.string.editor_task_label)) }, modifier = Modifier.fillMaxWidth().focusRequester(requester).testTag("draft"),
                 enabled = !blockDismiss && !explicitDismiss && !state.loading, isError = state.error == R.string.validation_error, minLines = 1, maxLines = 4)
-            OutlinedTextField(date, onDate, label = { Text(stringResource(R.string.date_label)) }, modifier = Modifier.fillMaxWidth().testTag("date"),
-                enabled = !blockDismiss && !explicitDismiss && !state.loading, singleLine = true, keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { hideKeyboard() }),
-                trailingIcon = {
-                    if (date.isNotBlank()) {
-                        val clear = stringResource(R.string.clear_date)
-                        IconButton(onClick = { onDate("") }, enabled = !blockDismiss && !explicitDismiss, modifier = Modifier.testTag("clear-date").semantics { contentDescription = clear }) {
-                            TaskGlyph(Glyph.CLOSE)
-                        }
-                    }
-                })
+            TaskDueControl(
+                date = date, zone = zone, enabled = !blockDismiss && !explicitDismiss && !state.loading,
+                stage = pickerStage, onStage = { pickerStage = it }, onOpen = ::hideKeyboard, onDate = onDate,
+            )
             state.error?.let {
                 Text(stringResource(it), color = MaterialTheme.colorScheme.error,
                     modifier = Modifier.testTag("editor-error").semantics { liveRegion = LiveRegionMode.Polite })
@@ -554,7 +557,7 @@ private fun TaskEditor(
             if (state.tasksStale) Text(stringResource(R.string.tasks_stale), color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.testTag("editor-stale").semantics { liveRegion = LiveRegionMode.Polite })
             if (state.saving || state.loading) LinearProgressIndicator(Modifier.fillMaxWidth())
-            Button(onClick = { hideKeyboard(); onSave() }, enabled = enabled && !explicitDismiss, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save")) {
+            Button(onClick = { hideKeyboard(); onSave() }, enabled = enabled && !explicitDismiss && pickerStage == null, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save")) {
                 Text(stringResource(if (editing) R.string.save_edit else R.string.add))
             }
         }

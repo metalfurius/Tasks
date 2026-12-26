@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-date-appearance",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Add native local civil date/time selection with DST/precision safety, app-private four-theme preferences, accessibility contrast and actual Android/Web SDK tests and screenshots.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskDuePicker.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskDatePolicy.kt",
+    "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyTheme.kt",
+    "android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseJourneyTest.kt",
+    "scripts/native-firebase-roundtrip.mjs"
+  ]
+}

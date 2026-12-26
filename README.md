@@ -186,3 +186,13 @@ contextual row actions and a FAB-driven modal editor. Normal confirmed operation
 Taskify-style dry feedback inspired by the existing web MessageProvider; loading, errors and
 uncertain recovery remain literal. [Native design, actual acceptance tests and remaining web parity](android/README.md).
 This is still the isolated emulator UI and fail-closed unconfigured candidate, not a production APK.
+
+
+### AN-03c — native date/time selection and visual preferences
+
+The shared modal editor uses a Material 3 calendar and native 24-hour time picker instead of a
+manual date-format field, keeps unconfirmed selections provisional, and preserves unchanged
+overdue/fractional timestamps. The four actual desktop appearances (Light, Dark, Sepia, Midnight)
+are now selectable locally in the Android account menu with native contrast and bar icons.
+[Detailed date/appearance behavior and acceptance evidence](android/README.md). The candidate
+remains unconfigured and the web-PC runtime remains unchanged.

@@ -8,6 +8,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.time.ZoneId
 
 data class TaskifyUiState(
     val uid: String? = null, val account: String? = null, val sessionLease: Long? = null, val tasks: List<TaskRecord> = emptyList(),
@@ -254,10 +255,10 @@ class TaskifyViewModel(
         }
     }
     private fun resetForm() { mutableState.value = mutableState.value.copy(formReset = mutableState.value.formReset + 1) }
-    fun create(text: String, date: String) {
+    fun create(text: String, date: String, zone: ZoneId = ZoneId.systemDefault()) {
         try {
             require(text.trim().length in 3..500)
-            val due = TaskDatePolicy.parseDue(date)
+            val due = TaskDatePolicy.parseDue(date, zone)
             var createdId: String? = null
             mutate({ ticket, repository -> createdId = repository.create(ticket, text, due) }, ::resetForm,
                 feedbackKind = TaskFeedbackKind.CREATED, verifyAfter = { tasks ->
@@ -265,11 +266,11 @@ class TaskifyViewModel(
                 })
         } catch (_: Exception) { invalid() }
     }
-    fun edit(id: String, text: String, date: String, originalDate: String) {
+    fun edit(id: String, text: String, date: String, originalDate: String, zone: ZoneId = ZoneId.systemDefault()) {
         try {
             require(text.trim().length in 3..500)
             val changeDue = date != originalDate
-            val due = if (changeDue) TaskDatePolicy.parseDue(date) else null
+            val due = if (changeDue) TaskDatePolicy.parseDue(date, zone) else null
             mutate({ ticket, repository -> repository.edit(ticket, id, text, due, changeDue) }, ::resetForm,
                 feedbackKind = TaskFeedbackKind.EDITED, verifyAfter = { tasks ->
                     tasks.any { it.id == id && it.text == text.trim() && (!changeDue || it.dueDate == due) }

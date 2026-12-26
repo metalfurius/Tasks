@@ -368,3 +368,41 @@ remain isolated.
   not delivered web capabilities to pretend native already supports. See the root roadmap.
 - Actual Google/Firebase identity, stable private signing/updates, physical device and durable
   restart recovery remain acceptance gates before the personal production APK.
+
+
+## AN-03c — local civil date/time picker and four native appearances
+
+The modal editor no longer exposes a manual date-format input. It uses a native Material 3
+calendar and 24-hour clock (with the native time-input alternative), a clear date action and a
+readable optional date summary. A selection remains provisional through both dialogs until the
+explicit Apply; Back/Cancel, invalid input, rotation and unsent/offline drafts cannot write data.
+The editor captures the device's local zone when opened and displays it in the picker, rather than
+silently interpreting a restored draft in a different zone. DatePicker's selectedDateMillis is a
+UTC-midnight calendar-day coordinate; convert it to LocalDate in UTC, combine the chosen civil
+hour/minute, then apply the selected local zone. Reject local times in DST gaps or ambiguous
+overlaps, malformed coordinates, and dates outside today through one year. Unchanged canonical
+display text is still the exact previous dueDate contract: text-only edits, picker cancellation,
+overdue dates and seconds/nanos remain untouched. A new selection or explicit clear changes only
+the dueDate field through existing owner/session/write fences. The existing web contract and
+Firebase emulator precision checks remain.
+
+The account menu now offers Light/Dark/Sepia/Midnight appearances based on the four existing
+desktop CSS themes. More legible foreground accents/outlines are intentional native adaptations
+of those palettes, not changes to the web CSS. The preference is a single validated enum saved in
+app-private SharedPreferences, independent of UID, tasks and backend; the default remains Dark.
+Changing appearance does not mutate tasks, account state, or Firestore. Status/navigation icon
+appearance follows the theme; all four palettes have explicit foreground/background contrast
+tests and actual API36 screenshots, with selection preserved after recreation and a newly
+launched Activity. No new library, network permission or cloud preference transfer.
+The unconfigured candidate cannot offer account/settings/task controls and stays fail closed.
+
+Real native journeys exercise a calendar against an unchanged overdue task, cancellation and
+recreation while selecting a date, 24-hour clock/alternate native input, explicit clear, actual
+create/edit date, unchanged creation timestamp, expected exact local civil timestamp read back
+by the Web SDK, and all four visual themes without account task changes. The Home still must
+show at least four fully visible normal rows above the FAB. Screenshot capture now waits for
+applied display frames before saving, including the successful personality strip, native calendar,
+clock, selected date and each appearance. Actual physical-device, broad font-scale/landscape and
+Google/Firebase production verification are not claimed. Remaining actual web parity includes
+foreground upcoming/overdue notices, bulk cleanup and richer ordering gestures; real auth,
+signing/private update and crash-durable operations remain separate gates.
