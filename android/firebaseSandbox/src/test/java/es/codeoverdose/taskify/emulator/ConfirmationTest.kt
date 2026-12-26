@@ -1,0 +1,57 @@
+package es.codeoverdose.taskify.emulator
+
+import com.google.android.gms.tasks.TaskCompletionSource
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.yield
+import org.junit.Assert.*
+import org.junit.Test
+
+class ConfirmationTest {
+    @Test fun deadlineIsAnExpectedFailureAndLateCompletionDoesNotReplay() = runBlocking {
+        val source = TaskCompletionSource<String>()
+        val writes = WriteFence()
+        var starts = 0
+        val task = writes.start("owner-a") { starts += 1; source.task }
+        try {
+            task.confirmed(5)
+            fail("Expected confirmation deadline")
+        } catch (_: ConfirmationDeadlineException) { /* ordinary error path, not lifecycle cancellation */ }
+        assertFalse(task.isComplete)
+        assertThrows(WriteStillPendingException::class.java) { writes.ensureSettled("owner-a") }
+        assertThrows(WriteStillPendingException::class.java) {
+            writes.start("owner-a") { starts += 1; TaskCompletionSource<String>().task }
+        }
+        assertEquals(1, starts)
+        source.setResult("late original commit")
+        writes.ensureSettled("owner-a")
+        assertTrue(writes.recover("owner-a"))
+        assertFalse(writes.hasRecovery("owner-a"))
+        assertEquals(1, starts)
+    }
+    @Test fun lifecycleCancellationStillCancelsAndSuccessfulNullIsNotATimeout() = runBlocking {
+        val pending = TaskCompletionSource<String>()
+        val waiter = async { pending.task.confirmed(5000) }
+        yield()
+        waiter.cancel()
+        try { waiter.await(); fail("Lifecycle cancellation swallowed") } catch (_: CancellationException) { }
+        pending.setResult("late")
+        val nullable = TaskCompletionSource<String?>()
+        nullable.setResult(null)
+        assertNull(nullable.task.confirmed(1000))
+    }
+    @Test fun failedWriteAndOtherOwnerDoNotBecomeSuccessfulRecovery() {
+        val writes = WriteFence()
+        val a = TaskCompletionSource<String>()
+        val b = TaskCompletionSource<String>()
+        writes.start("owner-a") { a.task }
+        writes.start("owner-b") { b.task }
+        a.setException(IllegalStateException("synthetic rejection"))
+        assertFalse(writes.recover("owner-a"))
+        assertThrows(WriteStillPendingException::class.java) { writes.ensureSettled("owner-b") }
+        b.setResult("ok")
+        writes.confirmed("owner-b", b.task)
+        assertFalse(writes.hasRecovery("owner-b"))
+    }
+}

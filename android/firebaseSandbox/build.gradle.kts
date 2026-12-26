@@ -19,12 +19,8 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    // Reuse exactly the existing SDK-neutral task model/codec, not demo UI/storage.
-    sourceSets.getByName("main").java {
-        srcDir("../app/src/main/java")
-        include("es/codeoverdose/taskify/demo/TaskRecord.kt", "es/codeoverdose/taskify/demo/TaskCodec.kt",
-            "es/codeoverdose/taskify/emulator/**")
-    }
+    // One source directory shared by both native clients, using the supported AGP 9.5 DSL.
+    sourceSets.getByName("main").java.directories.add("../shared/src/main/kotlin")
     testOptions { animationsDisabled = true }
     lint { abortOnError = true; warningsAsErrors = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }

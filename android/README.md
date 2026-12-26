@@ -99,3 +99,17 @@ Sources checked 2026-12-26: [Auth Emulator](https://firebase.google.com/docs/emu
 [Firestore Emulator](https://firebase.google.com/docs/emulator-suite/connect_firestore),
 [Android Google sign-in](https://firebase.google.com/docs/auth/android/google-signin),
 [Firebase Android releases](https://firebase.google.com/support/release-notes/android).
+
+
+AN-02a failure invariants: the 20-second SDK confirmation deadline is an ordinary confirmation error,
+not lifecycle cancellation. Original write Tasks remain retained per UID after timeout; a fresh server
+read does not unlock another write until the original Task settles. A confirmed late success is
+reconciled by explicit server reload and clears its original draft/dialog without generating a new ID
+or replaying. This in-process test fence is not crash-durable production sync. Detached-listener and
+operation generations reject queued stale callbacks. Text-only edits omit the dueDate field entirely
+when the user has not changed it, preserving overdue timestamps, seconds/nanoseconds and concurrent
+server changes rather than reparsing a minute-formatted display.
+
+The SDK-neutral TaskRecord/TaskCodec source now lives once in `android/shared/src/main/kotlin`; both
+native modules add that directory through AGP 9.5's supported `java.directories` DSL. No copied or
+generated divergent model is versioned, and neither module imports the other module's UI/storage.

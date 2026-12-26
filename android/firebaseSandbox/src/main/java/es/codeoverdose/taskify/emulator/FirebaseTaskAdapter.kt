@@ -46,6 +46,20 @@ object FirebaseTaskProjection {
 }
 
 class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: FirebaseFirestore, private val gate: SessionGate) {
+    private val writes = WriteFence()
+    fun hasRecovery(ticket: SessionTicket): Boolean = writes.hasRecovery(ticket.uid)
+    fun recover(ticket: SessionTicket): Boolean {
+        checkSession(ticket)
+        return writes.recover(ticket.uid)
+    }
+    private suspend fun <T> commit(ticket: SessionTicket, operation: () -> com.google.android.gms.tasks.Task<T>): T {
+        checkSession(ticket)
+        val task = writes.start(ticket.uid, operation)
+        val result = task.confirmed()
+        writes.confirmed(ticket.uid, task)
+        checkSession(ticket)
+        return result
+    }
     private fun checkSession(ticket: SessionTicket) {
         check(gate.accepts(ticket, auth.currentUser?.uid)) { "Session changed" }
     }
@@ -56,6 +70,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
     }
     suspend fun list(ticket: SessionTicket): List<TaskRecord> {
         checkSession(ticket)
+        writes.ensureSettled(ticket.uid)
         val result = query(ticket).get(Source.SERVER).confirmed()
         checkSession(ticket)
         return project(result.documents, ticket)
@@ -81,7 +96,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         val entry = db.collection("history").document()
         val next = TaskOperations.add(before, ticket.uid, ref.id, text, TaskInstant.now()).single { it.id == ref.id }
         checkSession(ticket)
-        db.runTransaction { transaction ->
+        commit(ticket) { db.runTransaction { transaction ->
             checkSession(ticket)
             check(!transaction.get(ref).exists())
             transaction.set(ref, mapOf(
@@ -90,24 +105,26 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
             ))
             transaction.set(entry, history(ticket, "Task created", next.text))
             ref.id
-        }.confirmed()
+        } }
         checkSession(ticket)
         return ref.id
     }
-    suspend fun edit(ticket: SessionTicket, id: String, text: String, due: TaskInstant?) {
+    suspend fun edit(ticket: SessionTicket, id: String, text: String, due: TaskInstant?, changeDue: Boolean = true) {
         require(text.trim().length in 3..500)
         require(id.isNotBlank() && !id.contains('/'))
         checkSession(ticket)
         val ref = db.collection("tasks").document(id)
         val entry = db.collection("history").document()
-        db.runTransaction { transaction ->
+        commit(ticket) { db.runTransaction { transaction ->
             checkSession(ticket)
             FirebaseTaskProjection.read(transaction.get(ref), ticket.uid)
             // Field-scoped updates preserve server extensions, created timestamp and identity.
-            transaction.update(ref, mapOf("text" to text.trim(), "dueDate" to due?.let(FirebaseTaskProjection::timestamp)))
+            val updates = mutableMapOf<String, Any?>("text" to text.trim())
+            if (changeDue) updates["dueDate"] = due?.let(FirebaseTaskProjection::timestamp)
+            transaction.update(ref, updates)
             transaction.set(entry, history(ticket, "Task edited", text.trim()))
             null
-        }.confirmed()
+        } }
         checkSession(ticket)
     }
     suspend fun setCompleted(ticket: SessionTicket, id: String, completed: Boolean) {
@@ -119,7 +136,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         checkSession(ticket)
         val ref = db.collection("tasks").document(id)
         val entry = db.collection("history").document()
-        db.runTransaction { transaction ->
+        commit(ticket) { db.runTransaction { transaction ->
             checkSession(ticket)
             val current = FirebaseTaskProjection.read(transaction.get(ref), ticket.uid)
             if (current.completed != completed) {
@@ -127,7 +144,7 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
                 transaction.set(entry, history(ticket, if (completed) "Task completed" else "Task marked incomplete", current.text))
             }
             null
-        }.confirmed()
+        } }
         checkSession(ticket)
     }
     suspend fun delete(ticket: SessionTicket, id: String) {
@@ -135,13 +152,13 @@ class FirebaseTaskAdapter(private val auth: FirebaseAuth, private val db: Fireba
         checkSession(ticket)
         val ref = db.collection("tasks").document(id)
         val entry = db.collection("history").document()
-        db.runTransaction { transaction ->
+        commit(ticket) { db.runTransaction { transaction ->
             checkSession(ticket)
             val current = FirebaseTaskProjection.read(transaction.get(ref), ticket.uid)
             transaction.delete(ref)
             transaction.set(entry, history(ticket, "Task deleted", current.text))
             null
-        }.confirmed()
+        } }
         checkSession(ticket)
     }
 }

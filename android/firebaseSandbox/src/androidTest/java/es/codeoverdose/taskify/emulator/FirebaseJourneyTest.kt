@@ -48,6 +48,15 @@ class FirebaseJourneyTest {
             compose.waitUntil(20000) { list().size == 7 }
             scroll(hasText("<b>Texto literal</b>"))
             compose.onNodeWithText("<b>Texto literal</b>").assertIsDisplayed()
+            // Editing text must preserve an unchanged overdue dueDate, including sub-minute precision.
+            val overdue = list().single { it.id == "fixture-2" }.getTimestamp("dueDate")
+            assertNotNull(overdue)
+            click("edit-fixture-2")
+            type("draft", "Tarea vencida editada sin perder precisión")
+            click("save")
+            compose.waitUntil(20000) { list().single { it.id == "fixture-2" }.getString("text") == "Tarea vencida editada sin perder precisión" }
+            ready()
+            assertEquals(overdue, list().single { it.id == "fixture-2" }.getTimestamp("dueDate"))
             // Validation, create with no date, confirmed server timestamp and shared schema.
             type("draft", "ab")
             click("save")

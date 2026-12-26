@@ -67,6 +67,7 @@ try {
         const { id, ...data } = task;
         data.userId = task.userId === fixture.owner ? owners.A : owners.B;
         if (id === 'fixture-7') data.extensionMarker = 'preserve-me';
+        if (id === 'fixture-2') data.dueDate = { seconds: 1577836800, nanoseconds: 123456789 };
         const response = await fetch(documents + '/tasks/' + id, {
             method: 'PATCH', headers: { authorization: 'Bearer owner', 'content-type': 'application/json' },
             body: JSON.stringify({ fields: fields(data) }),
@@ -97,7 +98,8 @@ try {
         const snapshot = await storeSdk.getDocsFromServer(q);
         const records = snapshot.docs.map(doc => {
             const data = doc.data();
-            return { id: doc.id, ...data, timestamp: data.timestamp.toDate().toISOString(), dueDate: data.dueDate?.toDate().toISOString() ?? null };
+            return { id: doc.id, ...data, timestamp: data.timestamp.toDate().toISOString(), dueDate: data.dueDate?.toDate().toISOString() ?? null,
+                duePrecision: data.dueDate ? { seconds: data.dueDate.seconds, nanoseconds: data.dueDate.nanoseconds } : null };
         });
         const history = await storeSdk.getDocsFromServer(storeSdk.query(storeSdk.collection(db, 'history'), storeSdk.where('userId', '==', user.user.uid)));
         let foreignDenied = false;
@@ -113,6 +115,9 @@ try {
     const boundary = roundtrip.records.find(task => task.id === 'fixture-7');
     assert.equal(boundary.extensionMarker, 'preserve-me');
     assert.equal(boundary.dueDate, '2026-12-31T23:15:00.000Z');
+    const overdue = roundtrip.records.find(task => task.id === 'fixture-2');
+    assert.equal(overdue.text, 'Tarea vencida editada sin perder precisión');
+    assert.deepEqual(overdue.duePrecision, { seconds: 1577836800, nanoseconds: 123456789 });
     for (const action of ['Task created', 'Task edited', 'Task completed', 'Task marked incomplete', 'Task deleted']) {
         assert.ok(roundtrip.actions.includes(action), 'Compatible history action absent: ' + action);
     }

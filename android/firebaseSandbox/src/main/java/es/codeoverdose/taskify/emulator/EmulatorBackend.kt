@@ -10,7 +10,9 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreSettings
 import com.google.firebase.firestore.MemoryCacheSettings
 import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.util.concurrent.Executor
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -51,11 +53,21 @@ class EmulatorBackend private constructor(val auth: FirebaseAuth, val db: Fireba
     }
 }
 
-/** SDK tasks may complete after cancellation/timeout; callers MUST additionally check the session ticket. */
-suspend fun <T> Task<T>.confirmed(): T = withTimeout(20000L) {
-    suspendCancellableCoroutine { continuation ->
-        addOnSuccessListener { if (continuation.isActive) continuation.resume(it) }
-        addOnFailureListener { if (continuation.isActive) continuation.resumeWithException(it) }
-        addOnCanceledListener { continuation.cancel() }
-    }
+/** Distinguish our expected deadline from lifecycle/parent cancellation. Never automatically replay writes. */
+class ConfirmationDeadlineException : IOException("Could not confirm emulator result before the deadline")
+private data class ConfirmedValue<T>(val value: T)
+private val directCallbacks = Executor { command -> command.run() }
+
+/** SDK work may still finish later; callers MUST additionally fence the captured session/operation. */
+suspend fun <T> Task<T>.confirmed(timeoutMillis: Long = 20000L): T {
+    require(timeoutMillis > 0)
+    val result = withTimeoutOrNull(timeoutMillis) {
+        val value = suspendCancellableCoroutine<T> { continuation ->
+            addOnSuccessListener(directCallbacks) { if (continuation.isActive) continuation.resume(it) }
+            addOnFailureListener(directCallbacks) { if (continuation.isActive) continuation.resumeWithException(it) }
+            addOnCanceledListener(directCallbacks) { continuation.cancel() }
+        }
+        ConfirmedValue(value)
+    } ?: throw ConfirmationDeadlineException()
+    return result.value
 }

@@ -55,6 +55,7 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
     var draft by rememberSaveable { mutableStateOf("") }
     var date by rememberSaveable { mutableStateOf("") }
     var completed by rememberSaveable { mutableStateOf(false) }
+    var originalDate by rememberSaveable { mutableStateOf("") }
     var editId by rememberSaveable { mutableStateOf<String?>(null) }
     var deleteId by rememberSaveable { mutableStateOf<String?>(null) }
     val enabled = state.loaded && !state.loading && !state.saving
@@ -124,7 +125,7 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
                         onClick = {
                             val id = editId
                             val saved = { draft = ""; date = ""; editId = null }
-                            if (id == null) model.create(draft, date, saved) else model.edit(id, draft, date, saved)
+                            if (id == null) model.create(draft, date, saved) else model.edit(id, draft, date, originalDate, saved)
                         }, enabled = enabled, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("save"),
                     ) { Text(stringResource(if (editId == null) R.string.add else R.string.save_edit)) }
                     if (editId != null) TextButton(
@@ -158,7 +159,7 @@ private fun FirebaseTasks(state: FirebaseUiState, model: FirebaseViewModel) {
                         }
                         if (task.dueDate != null) Text(stringResource(R.string.due_date, dateText(task)), style = MaterialTheme.typography.bodySmall)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            TextButton(onClick = { editId = task.id; draft = task.text; date = dateText(task) },
+                            TextButton(onClick = { editId = task.id; draft = task.text; date = dateText(task); originalDate = date },
                                 enabled = enabled, modifier = Modifier.testTag("edit-" + task.id)) { Text(stringResource(R.string.edit)) }
                             TextButton(onClick = { deleteId = task.id }, enabled = enabled,
                                 modifier = Modifier.testTag("delete-" + task.id)) { Text(stringResource(R.string.delete)) }
