@@ -356,15 +356,60 @@ remain isolated.
 - Web MessageProvider welcome, workload, successful task action/achievement toasts: selected
   native text feedback now implemented. Upcoming/overdue reminder analysis and foreground messages
   remain to be integrated with actual dates and truthful permission/error states.
-- Web Light/Dark/Sepia/Midnight themes and persistent preference: native currently uses the
-  existing dark palette only; native theme preference and remaining modes are pending.
+- Web Light/Dark/Sepia/Midnight themes and persistent preference: AN-03b used the existing
+  dark palette only; AN-03c below now supplies all four and native local preference.
 - Actual web history/pending/all-data clear controls and service operations: native bulk cleanup is
   pending a separately reviewed destructive confirmation/progress/recovery design, never exercised
   on actual production records in tests. Foreground due/overdue warnings are not proof of existing
   Android system notification support; native system permissions/reminders/widgets are separate.
-- Web date entry and drag order: native date/time picker and richer gesture interaction remain;
-  current menus supply accessible neighbor ordering without introducing destructive swipes.
+- Web date entry and drag order: AN-03c below supplies the native date/time picker; richer
+  gesture interaction remains. Current menus supply accessible neighbor ordering without
+  introducing destructive swipes.
 - Calendar, Kanban, collaboration and complete translation modes remain web placeholders/backlog,
   not delivered web capabilities to pretend native already supports. See the root roadmap.
 - Actual Google/Firebase identity, stable private signing/updates, physical device and durable
   restart recovery remain acceptance gates before the personal production APK.
+
+
+## AN-03c — local civil date/time picker and four native appearances
+
+The modal editor no longer exposes a manual date-format input. It uses a native Material 3
+calendar and 24-hour clock (with the native time-input alternative), a clear date action and a
+readable optional date summary. A selection remains provisional through both dialogs until the
+explicit Apply; Back/Cancel, invalid input, rotation and unsent/offline drafts cannot write data.
+The editor captures the device's local zone when opened and displays it in the picker, rather than
+silently interpreting a restored draft in a different zone. DatePicker's selectedDateMillis is a
+UTC-midnight calendar-day coordinate; convert it to LocalDate in UTC, combine the chosen civil
+hour/minute, then apply the selected local zone. Reject local times in DST gaps or ambiguous
+overlaps, malformed coordinates, and dates outside today through one year. Unchanged canonical
+display text is still the exact previous dueDate contract: text-only edits, picker cancellation,
+overdue dates and seconds/nanos remain untouched. A new selection or explicit clear changes only
+the dueDate field through existing owner/session/write fences. The existing web contract and
+Firebase emulator precision checks remain.
+
+The account menu now offers Light/Dark/Sepia/Midnight appearances based on the four existing
+desktop CSS themes. More legible foreground accents/outlines are intentional native adaptations
+of those palettes, not changes to the web CSS. The preference is a single validated enum saved in
+app-private SharedPreferences, independent of UID, tasks and backend; the default remains Dark.
+Changing appearance does not mutate tasks, account state, or Firestore. The Activity reapplies
+the current theme's system-bar style on a palette change and when regaining window focus after
+dialogs/menus, rather than retaining the old creation-time style. All four palettes have
+explicit foreground/background contrast tests and actual API36 screenshots. The test checks
+rendered status and navigation inset pixels (at least 3:1 icon contrast in the expected polarity
+on the selected background), not solely controller flags, with a bounded wait for SystemUI's
+actual surface. Selection is preserved after recreation and a freshly launched Activity; the
+synthetic app-private preference file is checked on disk after selection (not a claim of real
+process death/physical restart). Midnight is checked again after launching the Activity anew. No new library, network permission or cloud preference transfer.
+The unconfigured candidate cannot offer account/settings/task controls and stays fail closed.
+
+Real native journeys exercise a calendar against an unchanged overdue task, cancellation and
+recreation while selecting a date, 24-hour clock/alternate native input, explicit persisted clear/read-back with same record and creation
+timestamp, actual create/edit date, selected nondefault calendar and provisional time rotation,
+expected exact local civil timestamp read back
+by the Web SDK, and all four visual themes without account task changes. The Home still must
+show at least four fully visible normal rows above the FAB. Screenshot capture now waits for
+applied display frames before saving, including the successful personality strip, native calendar,
+clock, selected date and each appearance. A transient local Auth SDK error is retried once only through the visible signed-out UI after verifying the error and absence of both accepted and raw account; all successful owner/task assertions remain required. Actual physical-device, broad font-scale/landscape and
+Google/Firebase production verification are not claimed. Remaining actual web parity includes
+foreground upcoming/overdue notices, bulk cleanup and richer ordering gestures; real auth,
+signing/private update and crash-durable operations remain separate gates.

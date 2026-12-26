@@ -5,13 +5,19 @@ import es.codeoverdose.taskify.firebase.*
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.Color
+import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.Choreographer
 import androidx.compose.ui.test.*
+import androidx.compose.material3.DatePickerDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.test.core.app.ActivityScenario
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.firestore.Source
@@ -19,6 +25,14 @@ import com.google.android.gms.tasks.CancellationTokenSource
 import com.google.android.gms.tasks.TaskCompletionSource
 import es.codeoverdose.taskify.demo.TaskInstant
 import java.io.File
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.pow
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Rule
@@ -47,6 +61,39 @@ class FirebaseJourneyTest {
         // A confirmed save must have consumed the acknowledgement and closed its sheet.
         compose.onAllNodesWithTag("editor-sheet").fetchSemanticsNodes().isEmpty() &&
             compose.onAllNodes(hasTestTag("add-task") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+    }
+    /** One deliberate UI retry only after the local SDK reports an actual signed-out error. */
+    private fun login(account: String) {
+        val tag = "login-" + account
+        val clients = EmulatorBackend.get(context)
+        repeat(2) { attempt ->
+            waitFor(hasTestTag(tag) and isEnabled())
+            click(tag)
+            try {
+                compose.waitUntil(25000) {
+                    compose.onAllNodes(hasTestTag("add-task") and isEnabled()).fetchSemanticsNodes().isNotEmpty() ||
+                        (compose.onAllNodesWithTag("signed-out").fetchSemanticsNodes().isNotEmpty() &&
+                            compose.onAllNodes(hasTestTag("error") and hasText(context.getString(es.codeoverdose.taskify.client.R.string.auth_error))).fetchSemanticsNodes().isNotEmpty() &&
+                            compose.onAllNodes(hasTestTag(tag) and isEnabled()).fetchSemanticsNodes().isNotEmpty())
+                }
+            } catch (failure: Throwable) {
+                runCatching { compose.onRoot(useUnmergedTree = true).printToLog("TaskifyLoginFailure") }
+                throw failure
+            }
+            if (compose.onAllNodes(hasTestTag("add-task") and isEnabled()).fetchSemanticsNodes().isNotEmpty()) {
+                assertEquals(account, checkNotNull(clients.session.current()).loginKey)
+                ready()
+                return
+            }
+            scroll(hasTestTag("error"))
+            compose.onNodeWithTag("error").assertIsDisplayed().assertTextEquals(context.getString(es.codeoverdose.taskify.client.R.string.auth_error))
+            assertNull(clients.session.current())
+            assertNull(clients.auth.currentUser)
+            compose.onNodeWithTag("add-task").assertDoesNotExist()
+            if (attempt == 1) fail("Local authentication remained unavailable after explicit retry")
+            android.util.Log.w("TaskifyLogin", "Local SDK rejected synthetic sign-in; observed signed-out error before one deliberate retry.")
+            scroll(hasTestTag(tag))
+        }
     }
     private fun openTaskMenu(id: String) {
         val tag = "task-menu-" + id
@@ -102,7 +149,8 @@ class FirebaseJourneyTest {
                 waitFor(hasTestTag("sign-out"))
             }
             tag in setOf("add-task", "toggle-search", "account-menu", "confirm-delete") -> waitFor(hasTestTag(tag))
-            tag in setOf("save", "cancel-editor", "editor-retry") -> {
+            tag in setOf("date-next", "cancel-date-picker", "cancel-time-picker", "toggle-time-input", "apply-date", "time-back", "appearance-settings") -> waitFor(hasTestTag(tag))
+            tag in setOf("save", "cancel-editor", "editor-retry", "date", "clear-date") -> {
                 waitFor(hasTestTag(tag))
                 compose.onNodeWithTag(tag).performScrollTo()
             }
@@ -116,7 +164,7 @@ class FirebaseJourneyTest {
     }
     private fun type(tag: String, text: String) {
         if (tag == "search") openSearch()
-        else if (tag == "draft" || tag == "date") {
+        else if (tag == "draft") {
             if (compose.onAllNodesWithTag("editor-sheet").fetchSemanticsNodes().isEmpty()) click("add-task")
             waitFor(hasTestTag(tag))
             compose.onNodeWithTag(tag).performScrollTo()
@@ -131,6 +179,187 @@ class FirebaseJourneyTest {
         }
         hidden
     }
+    /** Capture a completed display frame, not an earlier surface buffer after semantics advance. */
+    private fun captureFrame(): Bitmap {
+        compose.waitForIdle()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        val framed = CountDownLatch(1)
+        instrumentation.runOnMainSync {
+            Choreographer.getInstance().postFrameCallback {
+                Choreographer.getInstance().postFrameCallback { framed.countDown() }
+            }
+        }
+        assertTrue("Two real display frames did not complete", framed.await(5, TimeUnit.SECONDS))
+        instrumentation.waitForIdleSync()
+        return checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+    }
+
+    private fun saveEvidence(name: String, bitmap: Bitmap) {
+        val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+        File(evidence, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
+    private fun captureEvidence(name: String) {
+        val bitmap = captureFrame()
+        try { saveEvidence(name, bitmap) } finally { bitmap.recycle() }
+    }
+
+    private fun luminance(color: Int): Double {
+        fun linear(value: Int): Double {
+            val s = value / 255.0
+            return if (s <= 0.04045) s / 12.92 else ((s + 0.055) / 1.055).pow(2.4)
+        }
+        return 0.2126 * linear(Color.red(color)) + 0.7152 * linear(Color.green(color)) + 0.0722 * linear(Color.blue(color))
+    }
+
+    private data class BarPixels(val background: Int, val contrasted: Int, val total: Int) {
+        val readable: Boolean get() = background > total / 2 && contrasted >= maxOf(20, total / 500)
+    }
+
+    private fun checkBarPixels(bitmap: Bitmap, x0: Int, x1: Int, y0: Int, y1: Int, theme: TaskTheme): BarPixels {
+        val expected = luminance(theme.palette.background.toInt())
+        var background = 0
+        var contrasted = 0
+        val width = x1 - x0
+        val height = y1 - y0
+        val pixels = IntArray(width * height)
+        bitmap.getPixels(pixels, 0, width, x0, y0, width, height)
+        for (pixel in pixels) {
+            val value = luminance(pixel)
+            if (abs(value - expected) <= 0.05) background++
+            val contrast = (maxOf(value, expected) + 0.05) / (minOf(value, expected) + 0.05)
+            if (contrast >= 3.0 && (if (theme.dark) value > expected else value < expected)) contrasted++
+        }
+        return BarPixels(background, contrasted, pixels.size)
+    }
+
+    /** SystemUI has its own surface timing. Capture only a real palette + legible bar frame,
+     * not a requested controller flag. The two regions are actual system insets, not app text. */
+    private fun captureThemeEvidence(name: String, theme: TaskTheme, scenario: ActivityScenario<EmulatorActivity>) {
+        var statusHeight = 0
+        var navHeight = 0
+        scenario.onActivity { activity ->
+            val insets = checkNotNull(ViewCompat.getRootWindowInsets(activity.window.decorView))
+            statusHeight = insets.getInsets(WindowInsetsCompat.Type.statusBars()).top
+            navHeight = insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom
+        }
+        assertTrue("Expected visible top status bar and bottom gesture/navigation bar", statusHeight > 0 && navHeight > 0)
+        val deadline = SystemClock.elapsedRealtime() + 10000
+        var last = ""
+        do {
+            val bitmap = captureFrame()
+            try {
+                val status = checkBarPixels(bitmap, 0, bitmap.width, 0, statusHeight, theme)
+                val nav = checkBarPixels(bitmap, bitmap.width / 5, bitmap.width * 4 / 5,
+                    bitmap.height - navHeight, bitmap.height, theme)
+                last = "status=" + status + ", navigation=" + nav
+                if (status.readable && nav.readable) {
+                    saveEvidence(name, bitmap)
+                    return
+                }
+                if (SystemClock.elapsedRealtime() >= deadline) {
+                    saveEvidence(name.removeSuffix(".png") + "-bars-failure.png", bitmap)
+                }
+            } finally { bitmap.recycle() }
+        } while (SystemClock.elapsedRealtime() < deadline)
+        fail("Rendered " + theme.id + " system bars did not reach 3:1 icon contrast: " + last)
+    }
+
+    private fun assertDateSummary(expected: String) {
+        compose.onNodeWithTag("selected-date", useUnmergedTree = true).assertTextEquals(expected)
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    private fun selectNativeDue(
+        day: LocalDate, hour: Int, minute: Int, scenario: ActivityScenario<EmulatorActivity>? = null,
+        exerciseInvalidInput: Boolean = false,
+    ): String {
+        click("date")
+        waitFor(hasTestTag("calendar-picker"))
+        // AndroidX Material3 Day semantics expose the full localized date, not the painted
+        // day number. Use its native accessible formatter to target the actual calendar cell.
+        val description = checkNotNull(DatePickerDefaults.dateFormatter().formatDate(
+            TaskDatePolicy.pickerDayMillis(day), Locale.getDefault(), forContentDescription = true))
+        val cell = (hasText(description, substring = true) or hasContentDescription(description, substring = true)) and
+            hasClickAction() and hasAnyAncestor(hasTestTag("calendar-picker"))
+        try {
+            // At a month boundary, move forward only if the exact target isn't already
+            // present in the actual displayed month; never select the default today instead.
+            if (compose.onAllNodes(cell).fetchSemanticsNodes().isEmpty() && day.month != LocalDate.now().month) {
+                compose.onNodeWithContentDescription("next month", substring = true, ignoreCase = true).assertIsDisplayed().assertIsEnabled().performClick()
+            }
+            waitFor(cell)
+            compose.onAllNodes(cell).assertCountEquals(1)
+            compose.onNode(cell).assertIsDisplayed().assertIsEnabled().performTouchInput { click() }
+            compose.onNode(cell).assertIsSelected()
+            if (scenario != null) {
+                scenario.recreate()
+                waitFor(hasTestTag("calendar-picker"))
+                compose.onNode(cell).assertIsSelected()
+            }
+        } catch (failure: Throwable) {
+            runCatching { compose.onNodeWithTag("calendar-picker", useUnmergedTree = true).printToLog("TaskifyDateCell") }
+            throw failure
+        }
+        click("date-next")
+        waitFor(hasTestTag("time-clock"))
+        compose.onNodeWithTag("time-date-summary").assertIsDisplayed().assertTextEquals(
+            TaskDatePolicy.summarize(TaskDatePolicy.pickerCivil(TaskDatePolicy.pickerDayMillis(day), 0, 0)).substringBefore(" · "))
+        click("toggle-time-input")
+        waitFor(hasTestTag("time-input"))
+        val fieldMatcher = hasSetTextAction() and hasAnyAncestor(hasTestTag("time-input"))
+        val fields = compose.onAllNodes(fieldMatcher, useUnmergedTree = true)
+        fields.assertCountEquals(2)
+        val positions = fields.fetchSemanticsNodes().map { it.boundsInRoot.left }
+        assertTrue("Hour field must precede minute field in 24h TimeInput", positions[0] < positions[1])
+        if (exerciseInvalidInput) {
+            fields[0].performTextClearance()
+            fields[0].performTextInput("99")
+            val shown = fields[0].fetchSemanticsNode().config[SemanticsProperties.EditableText].text
+            // A native input may filter impossible digits or retain invalid input; in neither
+            // case may the user Apply an impossible 24-hour value.
+            if (shown == "99") compose.onNodeWithTag("apply-date").assertIsNotEnabled()
+        }
+        val hourText = hour.toString().padStart(2, '0')
+        val minuteText = minute.toString().padStart(2, '0')
+        fields[0].performTextClearance()
+        fields[0].performTextInput(hourText)
+        fields[1].performTextClearance()
+        fields[1].performTextInput(minuteText)
+        if (scenario != null) {
+            scenario.recreate()
+            waitFor(hasTestTag("time-input"))
+            val restored = compose.onAllNodes(fieldMatcher, useUnmergedTree = true)
+            restored.assertCountEquals(2)
+            assertEquals(hour, restored[0].fetchSemanticsNode().config[SemanticsProperties.EditableText].text.toInt())
+            assertEquals(minute, restored[1].fetchSemanticsNode().config[SemanticsProperties.EditableText].text.toInt())
+            assertTrue(list().none { it.getString("text") == "Android round trip retained" })
+        }
+        waitFor(hasTestTag("apply-date") and isEnabled())
+        compose.onNodeWithTag("apply-date").assertIsDisplayed().performClick()
+        val canonical = TaskDatePolicy.pickerCivil(TaskDatePolicy.pickerDayMillis(day), hour, minute)
+        val expectedSummary = TaskDatePolicy.summarize(canonical)
+        try {
+            // The selected-date Text is a child of the OutlinedButton and is merged into
+            // that button for accessibility. Await the actual dialog closure plus the
+            // exact updated child summary in the unmerged tree, not merely an old tag.
+            compose.waitUntil(20000) {
+                compose.onAllNodesWithTag("apply-date").fetchSemanticsNodes().isEmpty() &&
+                    compose.onAllNodesWithTag("time-picker-dialog", useUnmergedTree = true).fetchSemanticsNodes().isEmpty() &&
+                    compose.onAllNodesWithTag("editor-sheet").fetchSemanticsNodes().size == 1 &&
+                    compose.onAllNodes(hasTestTag("selected-date") and hasText(expectedSummary), useUnmergedTree = true)
+                        .fetchSemanticsNodes().size == 1
+            }
+            compose.onNodeWithTag("date").performScrollTo().assertIsDisplayed()
+            compose.onNodeWithTag("selected-date", useUnmergedTree = true).assertIsDisplayed().assertTextEquals(expectedSummary)
+        } catch (failure: Throwable) {
+            runCatching { compose.onRoot(useUnmergedTree = true).printToLog("TaskifyDateApply") }
+            throw failure
+        }
+        return canonical
+    }
+
     private fun EmulatorBackend.signOutAccepted() { session.current()?.let(session::signOut) }
     private fun list() = runBlocking {
         val clients = EmulatorBackend.get(context)
@@ -141,9 +370,7 @@ class FirebaseJourneyTest {
         val clients = EmulatorBackend.get(context)
         clients.signOutAccepted()
         ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
-            waitFor(hasTestTag("login-A") and isEnabled())
-            click("login-A")
-            ready()
+            login("A")
             scroll(hasText("Tarea web compatible"))
             compose.onNodeWithText("Tarea web compatible").assertIsDisplayed()
             // Listener is not limited to the original five-item web pagination.
@@ -154,6 +381,17 @@ class FirebaseJourneyTest {
             val overdue = list().single { it.id == "fixture-2" }.getTimestamp("dueDate")
             assertNotNull(overdue)
             click("edit-fixture-2")
+            waitFor(hasTestTag("date"))
+            val exactOverdue = checkNotNull(overdue)
+            val originalDateLabel = TaskDatePolicy.summarize(TaskDatePolicy.format(TaskInstant(exactOverdue.seconds, exactOverdue.nanoseconds)))
+            assertDateSummary(originalDateLabel)
+            // The existing overdue date is displayed but is not silently replaced by the
+            // picker's default today. Cancelling the native calendar leaves the original exact value.
+            click("date")
+            waitFor(hasTestTag("calendar-picker"))
+            captureEvidence("firebase-native-date-picker.png")
+            click("cancel-date-picker")
+            assertDateSummary(originalDateLabel)
             type("draft", "Tarea vencida editada sin perder precisión")
             click("save")
             compose.waitUntil(20000) { list().single { it.id == "fixture-2" }.getString("text") == "Tarea vencida editada sin perder precisión" }
@@ -165,10 +403,8 @@ class FirebaseJourneyTest {
                 compose.onRoot(useUnmergedTree = true).printToLog("TaskifyFeedbackFailure")
                 throw failure
             }
-            val feedbackEvidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
-            val feedbackBitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
-            File(feedbackEvidence, "firebase-native-feedback.png").outputStream().use { feedbackBitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            feedbackBitmap.recycle()
+            captureEvidence("firebase-native-feedback.png")
+            compose.onNodeWithTag("personality-feedback").assertIsDisplayed()
             assertEquals(overdue, list().single { it.id == "fixture-2" }.getTimestamp("dueDate"))
             // A confirmed action appears once; recreating the current screen must not replay it.
             scenario.recreate()
@@ -182,7 +418,7 @@ class FirebaseJourneyTest {
             val title = "<b>Android Firebase sintético</b>"
             type("draft", title)
             assertEquals(title, compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
-            assertEquals("", compose.onNodeWithTag("date").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertDateSummary("Sin fecha")
             compose.onNodeWithTag("save").assertTextEquals("Añadir tarea")
             click("save")
             // Recreate immediately, while the asynchronous SDK transaction/confirmation may still be pending.
@@ -253,22 +489,76 @@ class FirebaseJourneyTest {
             compose.waitUntil(20000) { list().none { it.id == id } }
             ready()
             type("draft", "Android round trip retained")
+            val zone = ZoneId.systemDefault()
+            val today = LocalDate.now(zone)
+            // Always select a non-default calendar day, including the end of a month/year.
+            val day = today.plusDays(1)
+            click("date")
+            waitFor(hasTestTag("calendar-picker"))
+            scenario.recreate()
+            waitFor(hasTestTag("calendar-picker"))
+            click("date-next")
+            waitFor(hasTestTag("time-clock"))
+            captureEvidence("firebase-native-time-picker.png")
+            click("cancel-time-picker")
+            assertDateSummary("Sin fecha")
+            assertEquals("Android round trip retained", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            val firstDueText = selectNativeDue(day, 12, 34, scenario, exerciseInvalidInput = true)
+            assertEquals("Android round trip retained", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertTrue(list().none { it.getString("text") == "Android round trip retained" })
+            click("clear-date")
+            assertDateSummary("Sin fecha")
+            assertEquals("Android round trip retained", compose.onNodeWithTag("draft").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertEquals(firstDueText, selectNativeDue(day, 12, 34))
+            captureEvidence("firebase-native-date-selected.png")
             click("save")
             compose.waitUntil(20000) { list().any { it.getString("text") == "Android round trip retained" } }
             ready()
+            val withDate = list().single { it.getString("text") == "Android round trip retained" }
+            val firstDue = checkNotNull(TaskDatePolicy.parseDue(firstDueText, zone))
+            assertEquals(firstDue.seconds, withDate.getTimestamp("dueDate")?.seconds)
+            assertEquals(firstDue.nanoseconds, withDate.getTimestamp("dueDate")?.nanoseconds)
+            val retainedCreatedTime = withDate.getTimestamp("timestamp")
+            click("edit-" + withDate.id)
+            assertDateSummary(TaskDatePolicy.summarize(firstDueText))
+            click("clear-date")
+            assertDateSummary("Sin fecha")
+            click("save")
+            compose.waitUntil(20000) { list().single { it.id == withDate.id }.get("dueDate") == null }
+            ready()
+            val clearedDate = list().single { it.id == withDate.id }
+            assertNull(clearedDate.get("dueDate"))
+            assertEquals(retainedCreatedTime, clearedDate.getTimestamp("timestamp"))
+            assertEquals("Android round trip retained", clearedDate.getString("text"))
+            assertEquals(clients.auth.currentUser?.uid, clearedDate.getString("userId"))
+            click("edit-" + withDate.id)
+            assertDateSummary("Sin fecha")
+            val editedDueText = selectNativeDue(day, 13, 45)
+            click("save")
+            val editedDue = checkNotNull(TaskDatePolicy.parseDue(editedDueText, zone))
+            compose.waitUntil(20000) {
+                list().single { it.id == withDate.id }.getTimestamp("dueDate")?.seconds == editedDue.seconds
+            }
+            ready()
+            val changedDate = list().single { it.id == withDate.id }
+            assertEquals(editedDue.nanoseconds, changedDate.getTimestamp("dueDate")?.nanoseconds)
+            assertEquals(retainedCreatedTime, changedDate.getTimestamp("timestamp"))
+            assertEquals("Android round trip retained", changedDate.getString("text"))
+            val dateEvidence = org.json.JSONObject().put("id", withDate.id).put("zone", zone.id)
+                .put("civil", editedDueText).put("seconds", editedDue.seconds).put("nanoseconds", editedDue.nanoseconds)
+                .put("persistedClear", true).put("provisionalRotation", true)
+            File(File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }, "firebase-native-date-contract.json").writeText(dateEvidence.toString())
             click("sign-out")
             waitFor(hasTestTag("signed-out"))
             compose.onAllNodesWithText("Android round trip retained").assertCountEquals(0)
-            click("login-B")
-            ready()
+            login("B")
             compose.waitUntil(20000) { list().size == 5 }
             scroll(hasText("Tarea de otra cuenta sintética"))
             compose.onNodeWithText("Tarea de otra cuenta sintética").assertIsDisplayed()
             compose.onAllNodesWithText("Android round trip retained").assertCountEquals(0)
             click("sign-out")
             waitFor(hasTestTag("signed-out"))
-            click("login-A")
-            ready()
+            login("A")
             type("search", "Android round trip retained")
             compose.onNodeWithTag("search").performImeAction()
             waitImeHidden(scenario)
@@ -284,12 +574,7 @@ class FirebaseJourneyTest {
             compose.onNode(hasText("Android round trip retained") and (hasTestTag(retainedTag) or hasAnyAncestor(hasTestTag(retainedTag))),
                 useUnmergedTree = true).assertIsDisplayed()
             val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
-            fun capture(name: String) {
-                val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
-                File(evidence, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                bitmap.recycle()
-            }
-            capture("firebase-native-journey.png")
+            captureEvidence("firebase-native-journey.png")
             click("clear-search")
             compose.onNodeWithTag("firebase-list").performScrollToIndex(0)
             compose.waitForIdle()
@@ -312,27 +597,91 @@ class FirebaseJourneyTest {
             assertTrue("Home must display at least four complete task rows above the FAB; got " + fullyVisible, fullyVisible >= 4)
             File(evidence, "firebase-native-home-density.json").writeText("{\"fullyVisibleRows\":" + fullyVisible + "}")
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            capture("firebase-native-entry.png")
+            captureEvidence("firebase-native-entry.png")
             click("add-task")
             type("draft", "Editor nativo · borrador sin enviar")
             waitFor(hasTestTag("editor-ime-visible"))
             compose.onNodeWithTag("draft").assertIsFocused()
             compose.waitForIdle()
             InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            capture("firebase-native-editor.png")
+            captureEvidence("firebase-native-editor.png")
             click("cancel-editor")
             ready()
             waitImeHidden(scenario)
             assertTrue(list().none { it.getString("text") == "Editor nativo · borrador sin enviar" })
         }
     }
+    @Test fun visualThemesAreLocalPersistentAndDoNotChangeAccountTasks(): Unit = runBlocking {
+        val clients = EmulatorBackend.get(context)
+        clients.signOutAccepted()
+        TaskThemePreferences.write(context, TaskTheme.DARK)
+        clients.session.login("A")
+        val before = list().associate { it.id to it.data }
+        fun checkBars(scenario: ActivityScenario<EmulatorActivity>, choice: TaskTheme) {
+            compose.waitUntil(20000) {
+                var correct = false
+                scenario.onActivity { activity ->
+                    val controller = WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                    correct = controller.isAppearanceLightStatusBars == !choice.dark &&
+                        controller.isAppearanceLightNavigationBars == !choice.dark
+                }
+                correct
+            }
+        }
+        fun select(scenario: ActivityScenario<EmulatorActivity>, choice: TaskTheme) {
+            click("account-menu")
+            waitFor(hasTestTag("appearance-settings"))
+            click("appearance-settings")
+            waitFor(hasTestTag("theme-dialog"))
+            compose.onNodeWithTag("theme-" + choice.id).assertIsDisplayed().performClick()
+            waitFor(hasTestTag("visual-theme-" + choice.id))
+            ready()
+            checkBars(scenario, choice)
+            assertEquals(choice, TaskThemePreferences.read(context))
+            // Verify the sole appearance enum was actually persisted to this synthetic app's
+            // private preference file, not just the same-process SharedPreferences cache.
+            val preference = File(context.applicationInfo.dataDir, "shared_prefs/taskify_visual_v1.xml")
+            compose.waitUntil(10000) {
+                runCatching { preference.readText().contains("<string name=\"theme\">" + choice.id + "</string>") }.getOrDefault(false)
+            }
+            assertEquals(before, list().associate { it.id to it.data })
+            captureThemeEvidence("firebase-native-theme-" + choice.id + ".png", choice, scenario)
+        }
+        try {
+            ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
+                ready()
+                select(scenario, TaskTheme.LIGHT)
+                scenario.recreate()
+                waitFor(hasTestTag("visual-theme-light"))
+                ready()
+                checkBars(scenario, TaskTheme.LIGHT)
+                select(scenario, TaskTheme.SEPIA)
+                select(scenario, TaskTheme.MIDNIGHT)
+            }
+            // A freshly launched Activity reads the saved preference, not a retained Compose UI.
+            ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
+                waitFor(hasTestTag("visual-theme-midnight"))
+                ready()
+                checkBars(scenario, TaskTheme.MIDNIGHT)
+                captureThemeEvidence("firebase-native-theme-midnight-restored.png", TaskTheme.MIDNIGHT, scenario)
+                select(scenario, TaskTheme.DARK)
+                click("sign-out")
+            }
+            val evidence = org.json.JSONObject().put("modes", org.json.JSONArray(listOf("light", "sepia", "midnight", "dark")))
+                .put("restored", "midnight").put("sameTasks", true).put("privateDiskPreference", true).put("renderedBarContrast", true)
+            File(File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }, "firebase-native-theme-contract.json").writeText(evidence.toString())
+        } finally {
+            // Synthetic preference cleanup even on test failure, never actual user data.
+            TaskThemePreferences.write(context, TaskTheme.DARK)
+            clients.signOutAccepted()
+        }
+    }
+
     @Test fun searchAndThirtyDayHistoryAreOwnerScopedAndVisibleBeyondFive(): Unit = runBlocking {
         val clients = EmulatorBackend.get(context)
         clients.signOutAccepted()
         ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
-            waitFor(hasTestTag("login-A") and isEnabled())
-            click("login-A")
-            ready()
+            login("A")
             // Search is global within the loaded owner dataset, not just visible/first-page items.
             type("search", "  áRbOl 🐉  ")
             scroll(hasTestTag("task-fixture-6"))
@@ -408,8 +757,7 @@ class FirebaseJourneyTest {
             click("sign-out")
             waitFor(hasTestTag("signed-out"))
             compose.onAllNodesWithText("Hístoria 🐙 <script>literal</script>").assertCountEquals(0)
-            click("login-B")
-            ready()
+            login("B")
             click("history")
             waitHistoryReady()
             scroll(hasTestTag("history-view-history-b"))
@@ -499,9 +847,7 @@ class FirebaseJourneyTest {
         fun pendingIds(): List<String> = list().filter { it.getBoolean("completed") == false }
             .sortedBy { (it.get("order") as Number).toDouble() }.map { it.id }
         ActivityScenario.launch(EmulatorActivity::class.java).use { scenario ->
-            waitFor(hasTestTag("login-B") and isEnabled())
-            click("login-B")
-            ready()
+            login("B")
             assertEquals(initial, pendingIds())
             val original = list().associateBy { it.id }
             val owner = checkNotNull(clients.auth.currentUser?.uid)
