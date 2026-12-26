@@ -9,6 +9,19 @@ data class ClientIdentity(val uid: String, val loginKey: String, val lease: Long
 }
 fun interface ClientSubscription { fun close() }
 
+const val PERSONAL_GOOGLE_KEY = "google"
+
+enum class ClientAuthPhase { READY, SELECTING, EXCHANGING, WAITING, CLEARING, CLEANUP_FAILED, SIGNED_IN }
+enum class ClientAuthIssue {
+    CANCELLED, NO_CREDENTIAL, PROVIDER_UNAVAILABLE, WRONG_ACCOUNT,
+    INVALID_CREDENTIAL, AUTH_FAILED, AUTH_DEADLINE, SESSION_MISMATCH,
+    LOCAL_SIGN_OUT_FAILED, CREDENTIAL_CLEAR_FAILED, PROCESS_UNAVAILABLE,
+}
+data class ClientAuthStatus(val phase: ClientAuthPhase = ClientAuthPhase.READY, val issue: ClientAuthIssue? = null) {
+    val canChoose: Boolean get() = phase == ClientAuthPhase.READY
+    val canRetryCleanup: Boolean get() = phase == ClientAuthPhase.CLEANUP_FAILED && issue != ClientAuthIssue.PROCESS_UNAVAILABLE
+}
+
 interface ClientSession {
     fun current(): ClientIdentity?
     /** Attach a new writable model by rotating an established process lease, without SDK login. */
@@ -20,6 +33,10 @@ interface ClientSession {
     suspend fun login(key: String): ClientIdentity
     /** Revoke only the exact accepted lease. A future provider port also clears its credential state. */
     fun signOut(expected: ClientIdentity)
+    /** Optional SDK-neutral presentation of the personal provider/credential state. */
+    fun authStatus(): ClientAuthStatus = ClientAuthStatus()
+    fun observeAuthStatus(changed: (ClientAuthStatus) -> Unit): ClientSubscription = ClientSubscription {}
+    fun retryAuthCleanup(): Boolean = false
 }
 
 /** Every operation is scoped to the same UID/generation ticket, including late-write recovery. */
@@ -40,8 +57,12 @@ interface ClientTaskRepository {
 
 data class ClientBackend(val session: ClientSession, val tasks: ClientTaskRepository)
 
-/** No production-configured mode exists in this slice. */
-enum class ClientProfile(val configured: Boolean) {
+/** Personal profiles initialize a backend only on explicit sign-in, or attach to a
+ * verified existing in-process identity without choosing a provider. */
+enum class ClientProfile(val configured: Boolean, val personal: Boolean = false, val fixture: Boolean = false) {
     EMULATOR(true),
     CANDIDATE_UNCONFIGURED(false),
+    PERSONAL_CONFIGURED(true, personal = true),
+    PERSONAL_FIXTURE(true, personal = true, fixture = true),
+    PERSONAL_CONFIGURATION_INVALID(false, personal = true),
 }

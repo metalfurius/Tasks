@@ -14,7 +14,7 @@ enum class GoogleIdentityPhase {
  * user identifiers, token contents, or a claim to have signed out of the user's Google account. */
 enum class GoogleIdentityFailure {
     INVALID_REQUEST, CONFIGURATION_MISMATCH, NO_ACTIVE_ACTIVITY, USER_CANCELLED, NO_CREDENTIAL,
-    INVALID_CREDENTIAL, PROVIDER_UNAVAILABLE, PROVIDER_FAILURE, AUTH_FAILED, AUTH_DEADLINE,
+    INVALID_CREDENTIAL, PROVIDER_UNAVAILABLE, PROVIDER_FAILURE, ACCOUNT_NOT_AUTHORIZED, AUTH_FAILED, AUTH_DEADLINE,
     SDK_CANCELLED, SESSION_MISMATCH, BUSY, ALREADY_SIGNED_IN, PROCESS_UNAVAILABLE,
     FIREBASE_SIGN_OUT_FAILED, CREDENTIAL_CLEAR_FAILED,
 }
@@ -25,6 +25,19 @@ data class GoogleIdentityStatus(
 )
 
 class GoogleIdentityException(val failure: GoogleIdentityFailure) : IOException(failure.name)
+
+/** Personal app policy proof from the EXISTING authorised Firebase account. Stable
+ * Google provider subject (not email) is checked before any Firebase exchange,
+ * and the expected Firebase UID is checked again after the actual SDK result. */
+data class GoogleOwnerPolicy(val firebaseUid: String, val googleSubject: String) {
+    init {
+        if (firebaseUid.isBlank() || firebaseUid.length > 128 || firebaseUid.any { it.isISOControl() } ||
+            googleSubject.isBlank() || googleSubject.length > 256 || googleSubject.any { it.isISOControl() }) {
+            throw GoogleIdentityException(GoogleIdentityFailure.CONFIGURATION_MISMATCH)
+        }
+    }
+    override fun toString(): String = "GoogleOwnerPolicy(redacted)"
+}
 
 /** This exists solely between the credential response and the Firebase exchange. No data class,
  * persistence, logs, email lookup or public token getter. The subject is not trusted until the

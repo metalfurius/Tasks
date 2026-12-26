@@ -503,3 +503,92 @@ Official current references: [Firebase Android Google sign-in](https://firebase.
 [Credential Manager stable versions](https://developer.android.com/jetpack/androidx/releases/credentials),
 [Google ID SDK releases](https://developers.google.com/identity/android-credential-manager/releases),
 [Google ID uniqueId property](https://developers.google.com/identity/android-credential-manager/android/reference/kotlin/com/google/android/libraries/identity/googleid/GoogleIdTokenCredential).
+
+
+## AN-03e — personal composition, no real configured or signed artifact
+
+The separate :taskifyPersonal application implements the first configured composition path using
+the real shared client, exact Google gateway and Firebase transport. The existing :taskify
+candidate retains its unconfigured, no-network entry; :firebaseSandbox retains its fixed local
+test services and :app retains its separate no-network demonstration.
+
+Only fixtureDebug is available by default. Its package is es.codeoverdose.taskify.personalfixture,
+with INTERNET and FirebaseInitProvider removed, visible synthetic-account labels, and a synthetic
+in-memory account and task repository in a separate fixture source set. Public CI builds the
+actual live composition code alongside this fixture and exercises its shared launcher, model,
+lazy task-access boundary, explicit chooser result, account rejection, cleanup failure/retry,
+task CRUD and Activity recreation without any actual Firebase app, provider chooser, production
+configuration, user account, token, signing key or network request. CI also lists actual Gradle tasks to prove only the expected fixture build variant exists and
+verifies enabling without private metadata fails. No fixture or production APK is uploaded by this workflow.
+
+The real personalRelease variant (applicationId es.codeoverdose.taskify) is **disabled** unless
+a separately authorized private build explicitly supplies both taskifyPersonalEnable=true and
+taskifyPersonalConfigFile as an absolute, canonical regular file outside the entire checkout.
+The configured variant is explicitly rejected inside GitHub Actions or another declared CI environment;
+this slice supports an independently controlled private build only. Malformed JSON errors must not
+quote private values. The maximum 16 KiB JSON file must contain exactly these application-registration facts:
+
+- schemaVersion (integer 1), applicationId, projectId, projectNumber, firebaseApplicationId;
+- webOAuthClientId (existing Web OAuth client matching the project number), apiKey (registered
+  public-client API key, not service-account/admin authority);
+- ownerFirebaseUid and ownerGoogleSubject (the existing authorized Firebase user's actual UID and
+  Google provider subject, verified by the project owner/admin rather than email or guessing);
+- signingSha256 (the exact SHA-256 of the stable installed application certificate, 64 hexadecimal
+  characters). Stable signing custody, registration including the matching SHA-1/SHA-256 and
+  the actual owner identity must be verified outside this code before any real connection.
+
+There is no template using real project/owner values, no signing configuration and no release
+delivery yet. JSON is encoded into the private build, not a secret-storage or protection mechanism;
+client metadata can be recovered by inspecting an APK. Never publish this personal APK or
+private build artifacts, generated BuildConfig, logs, private configuration or signing material.
+Do not use service-account credentials, enable billing, change rules, add OAuth scopes or
+assume the public repository's workflow has authority over the real project. Owner restrictions
+are an additional client-side safety check, not server authorization or a replacement for
+existing Firestore security rules.
+
+On the real launcher the installed package and single current signing certificate must match the
+validated private config, before any SDK initialization or login controls. Invalid configuration
+shows a closed state; ordinary startup, Activity attach/recreation, observation and theme changes
+do not create Firebase or open Google. The process Application owns the runtime, without retaining an Activity or constructing an SDK
+at Application startup. Only the explicit Google button can create the named
+FirebaseApp (no default app, FirebaseInitProvider removed) with exact configured options.
+An existing, already-confirmed process lease may be claimed without choosing a provider. A
+cold SDK-restored Auth user is never trusted; its app-local state and Credential Manager
+state must be cleaned before the explicitly requested chooser. Durable silent session restoration
+is not implemented; a new process requires explicit Google access. A fresh ViewModel has a
+unique non-saved composition namespace, so a restarted numeric lease cannot restore earlier
+editor/delete/feedback state; the same retained model still restores on Activity rotation. The wrapper stores no provider ID token, account list or email in its own preferences or logs.
+Firebase Auth maintains its own app-private session state; an SDK-restored raw user is not trusted
+and app-local sign-out clears the SDK session.
+
+Reject a Google subject other than the configured existing owner's **before** Firebase Auth
+exchange, then require the exact owner Firebase UID AND subject from Firebase's successful
+server-authenticated result and current raw identity before accepting a lease. A post-exchange
+mismatch is cleaned locally and cannot access tasks. The initial correct subject and admin-
+verified existing registration/account are necessary, because Firebase sign-in can otherwise
+create a user. In particular, if the previously verified owner's provider link or Firebase account is
+removed after verification, the SDK could create a different UID before the post-exchange gate
+rejects it. No automatic delete or task access follows such a mismatch. No claim is made that locally decoded JWT fields or metadata prove account
+ownership. Provider/SDK cancellation, deadline, stale callback, unknown write, sign-out and
+credential-state cleanup retain their existing process fences; the personal UI exposes truthful
+typed blocked, cancellation and retry states without emulator A/B labels. Real task status and
+deletion confirmations explicitly describe the actual server/account, including irreversible deletion;
+fixture and emulator dialogs identify synthetic mutations.
+
+Only the exact accepted owner and local generation/lease can obtain the task transport, whose
+Firestore instance is lazily initialized with **memory-only** cache. The existing Firebase
+adapter independently checks raw UID, confirmed server snapshots, task ownership, write
+settlement, recovery and exact intent. The personal UI and desktop share the existing documented
+document contracts; public CI's actual local emulator and Web SDK round trip remain mandatory.
+This does not prove connectivity/rules/indexes/quotas of the existing real project; the bounded
+adapter still rejects lists above 200 tasks or 500 history records rather than silently truncating.
+
+Remaining acceptance before a private functional APK: verify actual Firebase admin access and
+existing authorized owner UID + stable Google provider subject, verify the exact external Android registration
+and approved stable certificates at zero cost, validate Web OAuth client/app ID/API key, establish
+durable owner-recoverable private signing custody and private build/delivery, then test a signed
+install and explicit physical Google consent and same UID. A real task read/write must be
+separately authorized and verified, not simulated by the fixture. APK update reliability, safe
+cold-session restoration, production rules/index compatibility, Android notifications, offline
+policy and Gravity design remain subsequent concrete slices. No real Google sign-in, private
+signed APK, production data access or complete native parity is claimed here.

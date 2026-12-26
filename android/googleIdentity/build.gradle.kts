@@ -15,7 +15,7 @@ android {
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
 }
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
-// Compiled against the official SDKs independently. No application depends on this library yet.
+// Compiled/tested independently against the official SDKs; the isolated personal composition also uses it.
 dependencies {
     api(project(":clientCore"))
     api(platform("com.google.firebase:firebase-bom:35.3.0"))

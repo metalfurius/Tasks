@@ -95,6 +95,51 @@ class TaskifyClientTest {
         override suspend fun delete(ticket: SessionTicket, id: String) = error("Not used by this fake")
     }
 
+    @Test fun destructiveAndConfirmedCopyCannotCrossRealAndSyntheticProfiles() {
+        val live = ClientProfile.PERSONAL_CONFIGURED.taskCopy()
+        val fixture = ClientProfile.PERSONAL_FIXTURE.taskCopy()
+        val emulator = ClientProfile.EMULATOR.taskCopy()
+        assertEquals(R.string.personal_delete_title, live.deleteTitle)
+        assertEquals(R.string.personal_delete_detail, live.deleteDetail)
+        assertEquals(R.string.personal_tasks_loading, live.loading)
+        assertEquals(R.string.personal_tasks_saving, live.saving)
+        assertEquals(R.string.personal_tasks_confirmed, live.confirmed)
+        assertEquals(R.string.personal_history_error, live.historyError)
+        assertEquals(R.string.fixture_delete_detail, fixture.deleteDetail)
+        assertEquals(R.string.fixture_tasks_confirmed, fixture.confirmed)
+        assertEquals(R.string.delete_detail, emulator.deleteDetail)
+        assertTrue(setOf(live.deleteDetail, fixture.deleteDetail, emulator.deleteDetail).size == 3)
+    }
+
+    @Test fun personalProfileColdFactoryWaitsForExplicitGoogleAndNeverAdoptsRawCallback() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val session = FakeSession()
+            var opens = 0
+            lateinit var repository: FakeRepository
+            val authorized = ClientIdentity("synthetic-personal", PERSONAL_GOOGLE_KEY, 1)
+            val model = TaskifyViewModel(ClientProfile.PERSONAL_CONFIGURED, existingBackendFactory = { null }) { gate ->
+                opens++
+                repository = FakeRepository(gate, session)
+                ClientBackend(session, repository)
+            }
+            model.login("A"); model.create("not authorized", ""); model.reload(); model.openHistory()
+            runCurrent()
+            assertEquals(0, opens)
+            model.login(PERSONAL_GOOGLE_KEY); runCurrent()
+            assertEquals(1, opens)
+            assertEquals(PERSONAL_GOOGLE_KEY, session.attempts.single().first)
+            session.emit(authorized); runCurrent()
+            assertNull(model.state.value.uid)
+            assertTrue(repository.reads.isEmpty())
+            session.attempts.single().second.complete(authorized); runCurrent()
+            assertEquals(authorized.uid, model.state.value.uid)
+            assertEquals(repository.rows(authorized.uid), model.state.value.tasks)
+            model.signOut()
+            assertTrue(model.state.value.tasks.isEmpty())
+        } finally { Dispatchers.resetMain() }
+    }
+
     @Test fun unconfiguredProfileDoesNotEvenEvaluateConnectionFactory() = runTest {
         var constructed = false
         val model = TaskifyViewModel(ClientProfile.CANDIDATE_UNCONFIGURED) {

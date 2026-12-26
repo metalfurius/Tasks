@@ -209,3 +209,14 @@ any actual provider, production configuration, or network authentication.
 [Detailed architecture, proof and outstanding registration/signing gates](android/README.md).
 The candidate remains fail closed and has no dependency on this library; the real web and existing
 emulator contracts remain unchanged. No real Google sign-in or production APK is claimed.
+
+
+### AN-03e — configured personal composition with isolated fixture
+
+A separate Android personal app now includes a verified configuration/install boundary, explicit
+Google access, owner-scoped lazy Firebase transport and factual cleanup/retry UI. Public CI
+exercises a visibly synthetic no-network fixture using the same shared client; the actual release
+variant is disabled without explicit private external metadata and has no private configured build or
+signature in this repository. The previous unconfigured candidate, local emulator tests and
+desktop runtime remain unchanged. [Private build contract and outstanding actual registration,
+signing and device acceptance](android/README.md#an-03e--personal-composition-no-real-configured-or-signed-artifact).

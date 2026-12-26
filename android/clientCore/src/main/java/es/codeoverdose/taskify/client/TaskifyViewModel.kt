@@ -9,11 +9,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import java.time.ZoneId
+import java.util.UUID
 
 data class TaskifyUiState(
     val uid: String? = null, val account: String? = null, val sessionLease: Long? = null, val tasks: List<TaskRecord> = emptyList(),
     val loaded: Boolean = false, val loading: Boolean = false, val saving: Boolean = false,
     val error: Int? = null, val confirmed: Boolean = false, val tasksStale: Boolean = false,
+    val authStatus: ClientAuthStatus = ClientAuthStatus(),
     val formReset: Long = 0, val deleteReset: Long = 0,
     val feedback: TaskFeedback? = null,
     val history: List<HistoryRecord> = emptyList(), val historyLoaded: Boolean = false,
@@ -22,8 +24,13 @@ data class TaskifyUiState(
 
 class TaskifyViewModel(
     val profile: ClientProfile,
-    backendFactory: (SessionGate) -> ClientBackend,
+    private val existingBackendFactory: ((SessionGate) -> ClientBackend?)? = null,
+    private val backendFactory: (SessionGate) -> ClientBackend,
 ) : ViewModel() {
+    // A UID and numeric SDK lease can repeat after process death. A retained VM
+    // preserves this namespace across rotation, but a different VM/cold process
+    // cannot consume an earlier owner's saved editor/delete/ACK composition.
+    internal val saveableSessionNamespace = UUID.randomUUID().toString()
     private val mutableState = MutableStateFlow(TaskifyUiState())
     val state = mutableState.asStateFlow()
     private val gate = SessionGate()
@@ -31,6 +38,8 @@ class TaskifyViewModel(
     private var adapter: ClientTaskRepository? = null
     private var listener: ClientSubscription? = null
     private var authListener: ClientSubscription? = null
+    private var authStatusListener: ClientSubscription? = null
+    private var accountStatus = ClientAuthStatus()
     private var historyListener: ClientSubscription? = null
     private var historyJob: Job? = null
     private var historyEpoch = 0L
@@ -55,36 +64,61 @@ class TaskifyViewModel(
     init {
         if (profile.configured) {
             try {
-                val clients = backendFactory(gate)
-                backend = clients
-                adapter = clients.tasks
-                // Only a gateway-provided, already established identity may survive reopening.
-                acceptedIdentity = clients.session.claim()
-                publishIdentity(acceptedIdentity)
-                authListener = clients.session.observe { identity ->
-                    if (identity != clients.session.current()) return@observe
-                    if (identity == acceptedIdentity) return@observe
-                    // Raw provider/Auth notifications are not proof of a newly accepted login.
-                    // Keep data cleared until the explicit request returns its exact confirmed UID.
-                    if (loginPending) return@observe
-                    // Another valid window may own this newly accepted lease. Clear our local
-                    // view/ticket, never globally sign out in response to somebody else's callback.
-                    acceptedIdentity = null
-                    publishIdentity(null)
-                }
+                // The real emulator retains its existing eager fixture backend. Personal
+                // cold startup may only attach to an ALREADY INITIALIZED process backend;
+                // the creation factory is never evaluated before explicit Google sign-in.
+                val clients = if (profile.personal) existingBackendFactory?.invoke(gate) else backendFactory(gate)
+                if (clients != null) attachBackend(clients)
             } catch (_: Exception) {
-                authListener?.close()
-                listener?.close()
-                loadingJob?.cancel()
-                backend = null
-                adapter = null
-                acceptedIdentity = null
-                gate.change(null)
-                mutableState.value = TaskifyUiState(error = R.string.auth_error)
+                discardBackend()
             }
         }
-        // Candidate is intentionally not configured: do not even evaluate its connection factory.
+        // Unconfigured candidate / invalid deployment never evaluate either factory.
     }
+
+    private fun attachBackend(clients: ClientBackend) {
+        backend = clients
+        adapter = clients.tasks
+        authListener?.close()
+        authStatusListener?.close()
+        if (profile.personal) {
+            accountStatus = clients.session.authStatus()
+            authStatusListener = clients.session.observeAuthStatus { status ->
+                if (backend !== clients) return@observeAuthStatus
+                accountStatus = status
+                mutableState.value = mutableState.value.copy(authStatus = status)
+            }
+        }
+        // Only a gateway-provided, already established process identity may survive reopening.
+        acceptedIdentity = clients.session.claim()
+        publishIdentity(acceptedIdentity)
+        authListener = clients.session.observe { identity ->
+            if (backend !== clients || identity != clients.session.current()) return@observe
+            if (identity == acceptedIdentity) return@observe
+            // Raw provider/Auth notifications are not proof of a newly accepted login.
+            if (loginPending) return@observe
+            // Another valid window may own a newly accepted lease. Clear local view/ticket,
+            // never globally sign out in response to somebody else's callback.
+            acceptedIdentity = null
+            publishIdentity(null)
+        }
+    }
+
+    private fun discardBackend() {
+        authListener?.close()
+        authStatusListener?.close()
+        listener?.close()
+        loadingJob?.cancel()
+        clearHistory()
+        backend = null
+        adapter = null
+        acceptedIdentity = null
+        gate.change(null)
+        accountStatus = ClientAuthStatus()
+        mutableState.value = TaskifyUiState(error =
+            if (profile.personal) R.string.personal_connection_error else R.string.auth_error)
+    }
+
     private fun publishIdentity(identity: ClientIdentity?) {
         val ticket = gate.change(identity)
         subscriptionEpoch += 1
@@ -95,22 +129,38 @@ class TaskifyViewModel(
         listener?.close()
         listener = null
         loadingJob?.cancel()
-        mutableState.value = TaskifyUiState(uid = ticket?.uid, account = identity?.loginKey, sessionLease = identity?.lease, loading = ticket != null)
+        mutableState.value = TaskifyUiState(uid = ticket?.uid, account = identity?.loginKey,
+            sessionLease = identity?.lease, loading = ticket != null || (profile.personal && loginPending),
+            authStatus = accountStatus)
         if (ticket != null) reload(ticket)
     }
     fun login(account: String) {
-        val auth = backend?.session ?: return
         val before = mutableState.value
-        if (before.loading || before.saving || before.uid != null || loginPending) return
+        if (!profile.configured || before.loading || before.saving || before.uid != null || loginPending) return
+        if (profile.personal && (account != PERSONAL_GOOGLE_KEY || !before.authStatus.canChoose)) return
+        if (!profile.personal && backend == null) return
         val attempt = ++loginEpoch
         loginPending = true
-        mutableState.value = TaskifyUiState(loading = true)
+        mutableState.value = TaskifyUiState(loading = true, authStatus = accountStatus)
         loginJob = viewModelScope.launch {
             try {
+                // This is the only path that may create a cold personal SDK backend.
+                // Validation/configuration exceptions leave no configured task view.
+                if (backend == null && profile.personal) {
+                    try { attachBackend(backendFactory(gate)) }
+                    catch (failure: Exception) { discardBackend(); throw failure }
+                }
+                if (attempt != loginEpoch || !loginPending) return@launch
+                val auth = checkNotNull(backend).session
+                // A process may already have established an exact lease in another model
+                // before this explicit request. Claiming it does NOT open the provider.
+                if (acceptedIdentity != null) {
+                    loginPending = false
+                    return@launch
+                }
                 val identity = auth.login(account)
                 if (attempt != loginEpoch || !loginPending) {
-                    // A late result cannot select an account after cancellation or another login.
-                    // The process gateway, not this obsolete ViewModel request, owns cleanup.
+                    // Process gateway owns cleanup for its exact request, not an old model.
                     return@launch
                 }
                 check(identity.loginKey == account && identity == auth.current()) { "Unconfirmed identity" }
@@ -128,12 +178,31 @@ class TaskifyViewModel(
                 if (attempt == loginEpoch) {
                     loginPending = false
                     acceptedIdentity = null
-                    publishIdentity(null)
-                    mutableState.value = TaskifyUiState(error = R.string.auth_error)
+                    if (profile.personal && backend == null) {
+                        discardBackend()
+                    } else {
+                        if (profile.personal) accountStatus = backend?.session?.authStatus() ?: accountStatus
+                        publishIdentity(null)
+                        // Specific provider/cancellation/cleanup status has truthful copy in
+                        // the personal UI; the emulator's test-account error must not leak.
+                        if (!profile.personal || accountStatus.issue == null && accountStatus.phase == ClientAuthPhase.READY) {
+                            mutableState.value = mutableState.value.copy(error =
+                                if (profile.personal) R.string.personal_auth_error else R.string.auth_error)
+                        }
+                    }
                 }
             }
         }
     }
+
+    fun retryAuthCleanup() {
+        if (!profile.personal || mutableState.value.uid != null || loginPending || !accountStatus.canRetryCleanup) return
+        val auth = backend?.session ?: return
+        auth.retryAuthCleanup()
+        accountStatus = auth.authStatus()
+        mutableState.value = mutableState.value.copy(authStatus = accountStatus, error = null)
+    }
+
     fun signOut() {
         val lease = acceptedIdentity
         loginEpoch += 1
@@ -144,6 +213,10 @@ class TaskifyViewModel(
         publishIdentity(null)
         // A queued callback can leave a stale sign-out button visible. Never revoke a newer lease.
         if (lease != null) backend?.session?.signOut(lease)
+        if (profile.personal) {
+            accountStatus = backend?.session?.authStatus() ?: accountStatus
+            mutableState.value = mutableState.value.copy(authStatus = accountStatus)
+        }
     }
     private fun clearHistory() {
         historyEpoch += 1
@@ -384,6 +457,7 @@ class TaskifyViewModel(
         clearHistory()
         listener?.close()
         authListener?.close()
+        authStatusListener?.close()
         mutableState.value = TaskifyUiState()
         // Scope cancellation is propagated to the gateway's own attempt. Never revoke an
         // established lease owned by another live model merely because this model was cleared.

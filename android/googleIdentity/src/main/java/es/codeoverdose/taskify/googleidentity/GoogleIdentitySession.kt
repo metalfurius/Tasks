@@ -1,6 +1,9 @@
 package es.codeoverdose.taskify.googleidentity
 
 import es.codeoverdose.taskify.client.ClientIdentity
+import es.codeoverdose.taskify.client.ClientAuthStatus
+import es.codeoverdose.taskify.client.ClientAuthPhase
+import es.codeoverdose.taskify.client.ClientAuthIssue
 import es.codeoverdose.taskify.client.ClientSession
 import es.codeoverdose.taskify.client.ClientSubscription
 import kotlinx.coroutines.CancellationException
@@ -14,6 +17,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.CoroutineContext
@@ -28,6 +32,7 @@ class GoogleIdentitySession internal constructor(
     private val firebase: FirebaseGooglePort,
     private val processScope: CoroutineScope,
     private val exchangeDeadlineMillis: Long = 20_000L,
+    private val ownerPolicy: GoogleOwnerPolicy? = null,
 ) : ClientSession {
     private val lock = Any()
     private val observers = mutableSetOf<(ClientIdentity?) -> Unit>()
@@ -70,6 +75,17 @@ class GoogleIdentitySession internal constructor(
 
     override fun current(): ClientIdentity? = synchronized(lock) { currentLocked() }
 
+    override fun authStatus(): ClientAuthStatus = status.value.presentation()
+
+    override fun observeAuthStatus(changed: (ClientAuthStatus) -> Unit): ClientSubscription {
+        val subscription = processScope.launch {
+            status.collect { changed(it.presentation()) }
+        }
+        return ClientSubscription { subscription.cancel() }
+    }
+
+    override fun retryAuthCleanup(): Boolean = retryCredentialCleanup()
+
     override fun claim(): ClientIdentity? {
         val claimed = synchronized(lock) {
             val established = accepted ?: return null
@@ -103,34 +119,40 @@ class GoogleIdentitySession internal constructor(
 
     private fun fail(reason: GoogleIdentityFailure): Nothing = throw GoogleIdentityException(reason)
 
+    private fun checkAdmissionLocked() {
+        if (!processScope.isActive) fail(GoogleIdentityFailure.PROCESS_UNAVAILABLE)
+        if (attempt != null || cleanupRunning) fail(GoogleIdentityFailure.BUSY)
+        if (mutableStatus.value.phase == GoogleIdentityPhase.CLEANUP_FAILED) {
+            fail(mutableStatus.value.failure ?: GoogleIdentityFailure.CREDENTIAL_CLEAR_FAILED)
+        }
+    }
+
     private fun begin(key: String, caller: CoroutineContext): Attempt = synchronized(lock) {
         caller.ensureActive()
-        if (!processScope.isActive) fail(GoogleIdentityFailure.PROCESS_UNAVAILABLE)
         if (key != GOOGLE_LOGIN_KEY) fail(GoogleIdentityFailure.INVALID_REQUEST)
-        if (attempt != null || cleanupRunning) fail(GoogleIdentityFailure.BUSY)
-        if (mutableStatus.value.phase == GoogleIdentityPhase.CLEANUP_FAILED) {
-            fail(mutableStatus.value.failure ?: GoogleIdentityFailure.CREDENTIAL_CLEAR_FAILED)
+        checkAdmissionLocked()
+        val before = accepted
+        val beforeEpoch = epoch
+        val beforeCleanup = cleanupGeneration
+        val observation = runCatching { firebase.rawIdentity() }
+        caller.ensureActive()
+        // A reentrant auth signal during the foreign raw read may have created a
+        // cleanup or changed the accepted lease. Never use an older observation for it.
+        checkAdmissionLocked()
+        if (accepted !== before || epoch != beforeEpoch || cleanupGeneration != beforeCleanup) {
+            fail(GoogleIdentityFailure.BUSY)
         }
-        if (accepted != null && currentLocked() != null) fail(GoogleIdentityFailure.ALREADY_SIGNED_IN)
-        val raw = try { firebase.rawIdentity() } catch (_: Exception) {
+        val raw = observation.getOrNull()
+        if (before != null && observation.isSuccess && raw == before.raw) {
+            fail(GoogleIdentityFailure.ALREADY_SIGNED_IN)
+        }
+        if (observation.isFailure || before != null || raw != null) {
             accepted = null
             startCleanupLocked(GoogleIdentityFailure.SESSION_MISMATCH)
             fail(GoogleIdentityFailure.SESSION_MISMATCH)
         }
         caller.ensureActive()
-        if (accepted != null || raw != null) {
-            accepted = null
-            startCleanupLocked(GoogleIdentityFailure.SESSION_MISMATCH)
-            fail(GoogleIdentityFailure.SESSION_MISMATCH)
-        }
-        // A raw SDK observation can re-enter and start cleanup while the raw read
-        // is underway. Recheck admission after all foreign reads.
-        caller.ensureActive()
-        if (!processScope.isActive) fail(GoogleIdentityFailure.PROCESS_UNAVAILABLE)
-        if (attempt != null || cleanupRunning) fail(GoogleIdentityFailure.BUSY)
-        if (mutableStatus.value.phase == GoogleIdentityPhase.CLEANUP_FAILED) {
-            fail(mutableStatus.value.failure ?: GoogleIdentityFailure.CREDENTIAL_CLEAR_FAILED)
-        }
+        checkAdmissionLocked()
         Attempt(++epoch).also {
             attempt = it
             mutableStatus.value = GoogleIdentityStatus(GoogleIdentityPhase.CHOOSING_ACCOUNT)
@@ -146,6 +168,11 @@ class GoogleIdentitySession internal constructor(
             // claim/observe never request a credential.
             val sdk = awaitSelection(owner, caller).let { proof ->
                 caller.ensureActive()
+                // Firebase auto-creates a user on an unknown Google account. Reject any
+                // non-authorised selected subject before calling the SDK at all.
+                if (ownerPolicy != null && proof.subject != ownerPolicy.googleSubject) {
+                    fail(GoogleIdentityFailure.ACCOUNT_NOT_AUTHORIZED)
+                }
                 synchronized(lock) {
                     val raw = firebase.rawIdentity()
                     caller.ensureActive()
@@ -251,6 +278,10 @@ class GoogleIdentitySession internal constructor(
                 result.uid.isBlank() || result.googleSubject.isNullOrBlank() ||
                 result.googleSubject != owner.expectedSubject || raw != result
             ) fail(GoogleIdentityFailure.SESSION_MISMATCH)
+            if (ownerPolicy != null && (result.uid != ownerPolicy.firebaseUid ||
+                    result.googleSubject != ownerPolicy.googleSubject)) {
+                fail(GoogleIdentityFailure.ACCOUNT_NOT_AUTHORIZED)
+            }
             caller.ensureActive()
             if (!processScope.isActive) fail(GoogleIdentityFailure.PROCESS_UNAVAILABLE)
             val confirmed = ClientIdentity(result.uid, GOOGLE_LOGIN_KEY, owner.lease)
@@ -406,8 +437,12 @@ class GoogleIdentitySession internal constructor(
     private fun finishCleanup(generation: Long, cleared: Boolean, reason: GoogleIdentityFailure?) {
         synchronized(lock) {
             if (!cleanupRunning || cleanupGeneration != generation) return
-            cleanupRunning = false
             val localSignedOut = runCatching { firebase.rawIdentity() == null }.getOrDefault(false)
+            // Keep the current cleanup generation occupied throughout the foreign read.
+            // A reentrant raw notification cannot launch a second generation and let
+            // this older completion advertise readiness over it.
+            if (!cleanupRunning || cleanupGeneration != generation) return
+            cleanupRunning = false
             mutableStatus.value = when {
                 !localSignedOut -> GoogleIdentityStatus(GoogleIdentityPhase.CLEANUP_FAILED,
                     GoogleIdentityFailure.FIREBASE_SIGN_OUT_FAILED)
@@ -442,3 +477,30 @@ class GoogleIdentitySession internal constructor(
         return true
     }
 }
+
+
+private fun GoogleIdentityStatus.presentation(): ClientAuthStatus = ClientAuthStatus(
+    phase = when (phase) {
+        GoogleIdentityPhase.READY -> ClientAuthPhase.READY
+        GoogleIdentityPhase.CHOOSING_ACCOUNT -> ClientAuthPhase.SELECTING
+        GoogleIdentityPhase.EXCHANGING -> ClientAuthPhase.EXCHANGING
+        GoogleIdentityPhase.WAITING_FOR_PREVIOUS_ATTEMPT -> ClientAuthPhase.WAITING
+        GoogleIdentityPhase.CLEARING_CREDENTIAL_STATE -> ClientAuthPhase.CLEARING
+        GoogleIdentityPhase.CLEANUP_FAILED -> ClientAuthPhase.CLEANUP_FAILED
+        GoogleIdentityPhase.SIGNED_IN -> ClientAuthPhase.SIGNED_IN
+    },
+    issue = when (failure) {
+        null -> null
+        GoogleIdentityFailure.USER_CANCELLED -> ClientAuthIssue.CANCELLED
+        GoogleIdentityFailure.NO_CREDENTIAL -> ClientAuthIssue.NO_CREDENTIAL
+        GoogleIdentityFailure.PROVIDER_UNAVAILABLE, GoogleIdentityFailure.NO_ACTIVE_ACTIVITY -> ClientAuthIssue.PROVIDER_UNAVAILABLE
+        GoogleIdentityFailure.ACCOUNT_NOT_AUTHORIZED -> ClientAuthIssue.WRONG_ACCOUNT
+        GoogleIdentityFailure.INVALID_CREDENTIAL -> ClientAuthIssue.INVALID_CREDENTIAL
+        GoogleIdentityFailure.AUTH_DEADLINE -> ClientAuthIssue.AUTH_DEADLINE
+        GoogleIdentityFailure.SESSION_MISMATCH -> ClientAuthIssue.SESSION_MISMATCH
+        GoogleIdentityFailure.FIREBASE_SIGN_OUT_FAILED -> ClientAuthIssue.LOCAL_SIGN_OUT_FAILED
+        GoogleIdentityFailure.CREDENTIAL_CLEAR_FAILED -> ClientAuthIssue.CREDENTIAL_CLEAR_FAILED
+        GoogleIdentityFailure.PROCESS_UNAVAILABLE -> ClientAuthIssue.PROCESS_UNAVAILABLE
+        else -> ClientAuthIssue.AUTH_FAILED
+    },
+)

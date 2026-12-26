@@ -1,0 +1,4 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- This manifest belongs only to the explicitly configured personal release. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+</manifest>
