@@ -2,8 +2,10 @@ package es.codeoverdose.taskify.personal
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.view.Choreographer
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -13,7 +15,9 @@ import androidx.compose.ui.graphics.toPixelMap
 import androidx.compose.ui.hapticfeedback.HapticFeedback
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -23,11 +27,16 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ApplicationProvider
+import androidx.test.platform.app.InstrumentationRegistry
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import es.codeoverdose.taskify.client.*
 import es.codeoverdose.taskify.demo.TaskInstant
 import es.codeoverdose.taskify.demo.TaskRecord
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.After
 import org.junit.Assert.*
@@ -460,15 +469,52 @@ class PersonalMotionTest {
             compose.runOnIdle { store.clear() }
         }
     }
+    /** Actual IME window state; Compose idleness alone does not synchronize
+     * system keyboard animation or the resulting scroll viewport. */
+    private fun waitSearchIme(visible: Boolean) {
+        compose.waitUntil(20000) {
+            var matched = false
+            compose.activityRule.scenario.onActivity { activity ->
+                val ime = WindowInsetsCompat.Type.ime()
+                val insets = ViewCompat.getRootWindowInsets(activity.window.decorView)
+                matched = insets != null && insets.isVisible(ime) == visible &&
+                    (if (visible) insets.getInsets(ime).bottom > 0 else insets.getInsets(ime).bottom == 0)
+            }
+            matched
+        }
+        compose.waitForIdle()
+    }
+
+    private fun captureSearchWindow(name: String) {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        val rendered = CountDownLatch(1)
+        instrumentation.runOnMainSync {
+            Choreographer.getInstance().postFrameCallback {
+                Choreographer.getInstance().postFrameCallback { rendered.countDown() }
+            }
+        }
+        assertTrue("Actual search window did not render", rendered.await(5, TimeUnit.SECONDS))
+        instrumentation.waitForIdleSync()
+        val bitmap = checkNotNull(instrumentation.uiAutomation.takeScreenshot())
+        val folder = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+        try {
+            File(folder, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        } finally { bitmap.recycle() }
+    }
+
     @Test fun searchedTaskReceiptIsVisibleAndConsumedBeforeQueryClearAndRestore() {
         val store = ViewModelStore(); val rows = FixtureRows(owner.uid, title); val recorder = Recorder()
         lateinit var model: TaskifyViewModel
         compose.runOnIdle { model = makeModel(store, FixtureSession(owner), rows) }
         val restoration = StateRestorationTester(compose)
+        var density = 0f
         try {
             restoration.setContent {
                 DeviceConfigurationOverride(DeviceConfigurationOverride.ForcedSize(DpSize(320.dp, 640.dp)) then
                     DeviceConfigurationOverride.FontScale(1.5f)) {
+                    val actualDensity = LocalDensity.current.density
+                    SideEffect { density = actualDensity }
                     CompositionLocalProvider(LocalHapticFeedback provides recorder) { TaskifyApp(model) }
                 }
             }
@@ -476,8 +522,40 @@ class PersonalMotionTest {
             // Idle decoration yields compact space, never a real applied ACK.
             compose.onNodeWithTag("personality-workload", useUnmergedTree = true).assertDoesNotExist()
             compose.onNodeWithTag("toggle-search").performClick()
-            compose.onNodeWithTag("search").performTextInput("movimiento")
-            tapRow(false)
+            val search = compose.onNodeWithTag("search")
+            search.performTextInput("movimiento")
+            waitSearchIme(true)
+            assertEquals("movimiento", search.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            captureSearchWindow("gravity-motion-search-ime-shown.png")
+            // Use the actual Search editor action, just as a user does. At 320dp
+            // / 150% a still-open keyboard can obscure an otherwise composed row.
+            // Do not tap that clipped node, synthesize a write or clear the query.
+            search.performImeAction()
+            waitSearchIme(false)
+            assertEquals("movimiento", search.fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
+            assertEquals(0, rows.writes)
+            assertEquals(0, recorder.confirms.get())
+            assertFalse(model.state.value.saving)
+
+            val description = "Completar: " + title
+            val list = compose.onNodeWithTag("firebase-list")
+            list.performScrollToNode(hasContentDescription(description))
+            compose.onAllNodesWithContentDescription(description).assertCountEquals(1)
+            val checkbox = compose.onNodeWithContentDescription(description).assertIsDisplayed().assertIsEnabled()
+            val node = checkbox.fetchSemanticsNode()
+            val bounds = node.boundsInRoot
+            val viewport = list.fetchSemanticsNode().boundsInRoot
+            val dockTop = compose.onNodeWithTag("gravity-dock").fetchSemanticsNode().boundsInRoot.top
+            assertTrue("Measured density", density > 0f)
+            assertTrue("Full, unobstructed 48dp checkbox in the actual list viewport",
+                bounds.width >= 48 * density - 1 && bounds.height >= 48 * density - 1 &&
+                    bounds.width >= node.size.width - 1 && bounds.height >= node.size.height - 1 &&
+                    bounds.left >= viewport.left - 1 && bounds.right <= viewport.right + 1 &&
+                    bounds.top >= viewport.top - 1 && bounds.bottom <= minOf(viewport.bottom, dockTop) + 1)
+            captureSearchWindow("gravity-motion-search-ime-hidden.png")
+            // Physical pointer input on the visible control, never a direct model
+            // call or a semantic action that could activate an obscured node.
+            checkbox.performTouchInput { click(center) }
             compose.waitUntil(20000) { model.state.value.saving && rows.writes == 1 }
             compose.runOnIdle { rows.settle(true) }
             compose.waitUntil(20000) { recorder.confirms.get() == 1 && !model.state.value.saving }
@@ -493,6 +571,9 @@ class PersonalMotionTest {
             ready()
             compose.onNodeWithTag("personality-feedback").assertDoesNotExist()
             assertEquals(1, recorder.confirms.get())
+            assertEquals(1, rows.writes)
+            File(File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }, "gravity-search-ime-contract.json").writeText(
+                "{\"actualImeShown\":true,\"searchActionDismissedIme\":true,\"queryPreserved\":true,\"full48dpUnobstructed\":true,\"physicalPointer\":true,\"preTapWrites\":0,\"postTapWrites\":1,\"singleAppliedConfirm\":true,\"noReplayAfterRestore\":true,\"physicalDevice\":false}")
         } finally { compose.runOnIdle { store.clear() } }
     }
 
