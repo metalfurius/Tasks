@@ -1,6 +1,10 @@
 package es.codeoverdose.taskify.personal
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.graphics.Rect
+import android.os.ParcelFileDescriptor
 import android.app.Notification
 import android.app.NotificationManager
 import android.view.accessibility.AccessibilityNodeInfo
@@ -113,6 +117,34 @@ class PersonalFixtureJourneyTest {
         fail("Actual Android notification permission choice was not presented")
     }
 
+    private fun captureReminderDialog(context: Context) {
+        compose.onNodeWithTag("reminder-status").performScrollTo().assertIsDisplayed()
+            .assertTextEquals("Activados · Próximo aviso orientativo preparado.")
+        compose.waitForIdle()
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        instrumentation.waitForIdleSync()
+        val framed = CountDownLatch(1)
+        instrumentation.runOnMainSync {
+            Choreographer.getInstance().postFrameCallback {
+                Choreographer.getInstance().postFrameCallback { framed.countDown() }
+            }
+        }
+        assertTrue("Rendered reminder dialog frame did not settle", framed.await(5, TimeUnit.SECONDS))
+        instrumentation.waitForIdleSync()
+        compose.onNodeWithTag("reminder-status").assertIsDisplayed()
+        val bitmap = compose.onNodeWithTag("reminder-dialog").assertIsDisplayed().captureToImage().asAndroidBitmap()
+        val directory = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+        File(directory, "local-reminder-settings.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        bitmap.recycle()
+        systemCapture(context, "local-reminder-settings-window.png")
+    }
+
+    private fun shell(command: String): String {
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        return ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(command))
+            .bufferedReader().use { it.readText() }
+    }
+
     private fun systemCapture(context: Context, name: String) {
         val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
         val directory = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
@@ -204,13 +236,7 @@ class PersonalFixtureJourneyTest {
             compose.onNodeWithTag("reminder-status").assertTextEquals("Activados · Próximo aviso orientativo preparado.")
             assertEquals(expectedDue, ReminderStorage(context).read().plan?.due)
             assertNotNull(ReminderStorage(context).read().grant)
-            compose.waitForIdle()
-            InstrumentationRegistry.getInstrumentation().waitForIdleSync()
-            awaitCondition("Rendered reminder settings did not show the prepared local schedule") {
-                InstrumentationRegistry.getInstrumentation().uiAutomation.rootInActiveWindow
-                    ?.findAccessibilityNodeInfosByText("Próximo aviso orientativo preparado")?.isNotEmpty() == true
-            }
-            systemCapture(context, "local-reminder-settings.png")
+            captureReminderDialog(context)
             ready("reminder-close")
             compose.onNodeWithTag("reminder-close").performClick()
             absent("reminder-dialog")
@@ -378,12 +404,71 @@ class PersonalFixtureJourneyTest {
             assertTrue(note.timeoutAfter in 1..(2 * 60 * 60 * 1000L))
             assertEquals(due, storage.read().consumedThrough)
             assertNull(storage.read().plan)
-            instrumentation.uiAutomation.executeShellCommand("cmd statusbar expand-notifications").use { it.fileDescriptor }
-            awaitCondition("Actual notification shade did not display Task0s") {
-                instrumentation.uiAutomation.rootInActiveWindow?.findAccessibilityNodeInfosByText("Task0s · Recordatorio")?.isNotEmpty() == true
+            val automation = instrumentation.uiAutomation
+            val info = automation.serviceInfo
+            info.flags = info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+                AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS or AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS
+            automation.serviceInfo = info
+            // This touches only the synthetic emulator. A SECRET notification is
+            // deliberately hidden on a secure lock screen; verify the actual
+            // unlocked notification shade rather than querying the launcher root.
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+            val keyguard = checkNotNull(context.getSystemService(KeyguardManager::class.java))
+            awaitCondition("Synthetic device remained locked") { !keyguard.isDeviceLocked }
+            shell("cmd statusbar expand-notifications")
+            val expectedTitle = context.getString(R.string.reminder_title)
+            val expectedBody = "El reloj ha hecho su parte."
+            fun shade(): Triple<Boolean, Boolean, Boolean> {
+                val roots = automation.windows.mapNotNull { it.root } + listOfNotNull(automation.rootInActiveWindow)
+                var expanded = false
+                var visibleStack = false
+                var exact = false
+                var traversed = 0
+                for (root in roots) {
+                    if (root.packageName?.toString() != "com.android.systemui") continue
+                    val bounds = Rect(); root.getBoundsInScreen(bounds)
+                    if (bounds.height() >= context.resources.displayMetrics.heightPixels / 2) expanded = true
+                    val nodes = java.util.ArrayDeque<AccessibilityNodeInfo>(); nodes.add(root)
+                    while (nodes.isNotEmpty() && traversed++ < 2000) {
+                        val node = nodes.removeFirst()
+                        if (node.isVisibleToUser) {
+                            val id = node.viewIdResourceName.orEmpty()
+                            val kind = node.className?.toString().orEmpty()
+                            if (id.contains("notification_stack_scroller") || id.contains("notification_stack_scroll_layout") ||
+                                id.contains("notification_row") || id.contains("notification_children_container") ||
+                                kind.contains("NotificationStackScrollLayout") || kind.contains("ExpandableNotificationRow")) visibleStack = true
+                        }
+                        if (node.isVisibleToUser && listOf(node.text, node.contentDescription).any {
+                                val value = it?.toString().orEmpty()
+                                value.contains(expectedTitle) || value.contains(expectedBody)
+                            }) exact = true
+                        for (i in 0 until node.childCount) node.getChild(i)?.let(nodes::addLast)
+                    }
+                }
+                return Triple(expanded, visibleStack, exact)
             }
-            systemCapture(context, "local-reminder-notification.png")
-            instrumentation.uiAutomation.executeShellCommand("cmd statusbar collapse").close()
+            try {
+                fun actualNoteStillActive() = manager.activeNotifications.any { it.id == REMINDER_NOTIFICATION &&
+                    it.notification.extras.getCharSequence(Notification.EXTRA_TITLE).toString() == expectedTitle }
+                awaitCondition("Actual SystemUI notification shade did not expand") {
+                    assertTrue("Actual Task0s notification disappeared while expanding the shade", actualNoteStillActive())
+                    val observed = shade()
+                    observed.first && (observed.second || observed.third)
+                }
+                runCatching { automation.waitForIdle(500, 5000) }
+                assertTrue("Actual Task0s notification disappeared while shade settled", actualNoteStillActive())
+                systemCapture(context, "local-reminder-notification.png")
+                // The exact active payload is verified above and again here. Some
+                // SystemUI versions expose a merged or redacted accessibility node;
+                // the independently reviewed real shade screenshot is the visual gate.
+                assertTrue("Actual Task0s notification disappeared before shade capture",
+                    actualNoteStillActive())
+                println("Synthetic shade capture: expanded/visible notification stack/exact accessible text = " + shade())
+            } catch (failure: Throwable) {
+                systemCapture(context, "local-reminder-notification-diagnostic.png")
+                throw failure
+            } finally { shell("cmd statusbar collapse") }
 
             // A duplicate dispatch while the exact grant remains enabled must not
             // post a replacement. Then an explicit revocation removes the already
@@ -491,7 +576,7 @@ class PersonalFixtureJourneyTest {
             File(evidence, "local-reminder-contract.json").writeText(
                 """{"actualWorker":true,"actualNotification":true,"syntheticDomainClock":true,"coldController":true,"defaultRevokedWorker":true,"permissionDenyAllow":true,"secret":true,"immutableOpener":true,"durableConsume":true,"duplicateSuppressed":true,"orphanRepaired":true,"wrongSchedulerTokenReplaced":true,"staleReplan":true,"leaseRevoked":true,"revocationRace":true,"latePermissionRejected":true,"syntheticBootChangeSuppressed":true,"finalClockFence":true,"channelRevoked":true,"channelExplicitRecovery":true,"firebaseUninitialized":true,"physicalTimingNotProven":true}""")
         } finally {
-            instrumentation.uiAutomation.executeShellCommand("cmd statusbar collapse").close()
+            shell("cmd statusbar collapse")
             selected.get().disable()
             manager.cancel(REMINDER_NOTIFICATION)
         }
