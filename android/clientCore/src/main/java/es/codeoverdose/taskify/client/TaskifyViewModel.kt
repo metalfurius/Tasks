@@ -303,7 +303,12 @@ class TaskifyViewModel(
         }
     }
 
-    fun reload() { gate.current()?.let(::reload) }
+    fun reload() {
+        // A queued Retry cannot cancel/preempt a mutation or discard its recovery
+        // intent before the SDK Task has even been established.
+        if (mutableState.value.saving || mutableState.value.loading) return
+        gate.current()?.let(::reload)
+    }
     private fun reminder(action: ClientReminderHooks.() -> Unit) {
         // Failure of local scheduling must not alter a confirmed account/task operation.
         reminderHooks?.let { runCatching { it.action() } }

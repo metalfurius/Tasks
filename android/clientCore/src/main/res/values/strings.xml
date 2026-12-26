@@ -190,6 +190,6 @@
     <string name="gravity_completed_short">Hechas</string>
     <string name="gravity_history_short">Hist.</string>
     <string name="last_confirmed_at">Solo lectura · Última confirmación: %1$s. No se guardan cambios sin conexión.</string>
-    <string name="last_confirmed_empty">La última lista confirmada estaba vacía. El estado actual no está disponible.</string>
+    <string name="last_confirmed_empty">No había tareas en esta vista en la última lectura confirmada. El estado actual no está disponible.</string>
     <string name="last_confirmed_no_matches">Sin coincidencias en la última lista confirmada. El estado actual no está disponible.</string>
 </resources>

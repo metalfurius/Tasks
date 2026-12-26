@@ -314,6 +314,11 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
         }
     }
 
+    LaunchedEffect(state.tasksStale, state.loaded, state.error) {
+        // A stale/failed projection cannot keep a destructive prompt over the
+        // retry UI or resurrect it automatically after a fresh reconciliation.
+        if (state.tasksStale || (!state.loaded && state.error != null)) deleteId = null
+    }
     val selectedDelete = state.tasks.singleOrNull { it.id == deleteId }
     if (selectedDelete != null) AlertDialog(
         onDismissRequest = { if (!state.saving) deleteId = null },

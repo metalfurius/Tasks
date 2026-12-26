@@ -11,7 +11,6 @@ import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.graphics.asAndroidBitmap
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelProvider
@@ -48,7 +47,7 @@ class PersonalReadContinuityTest {
     }
     private class Rows(private val owner: String) : ClientTaskRepository {
         var records = listOf(TaskRecord("last-known", "Última tarea <b>literal</b>", false, owner, 1.0, TaskInstant(1, 0), TaskInstant(1_900_000_000, 123456789)))
-        var failRead = false; var failAfterCreate = false; var pending = false; var writes = 0
+        var failRead = false; var failAfterCreate = false; var failAfterDelete = false; var pending = false; var writes = 0
         private var watcher: ((List<TaskRecord>?, Exception?, Boolean) -> Unit)? = null
         fun error() { checkNotNull(watcher)(null, IllegalStateException("Synthetic read failure"), false) }
         override fun hasRecovery(ticket: SessionTicket) = pending
@@ -69,7 +68,10 @@ class PersonalReadContinuityTest {
         override suspend fun edit(ticket: SessionTicket, id: String, text: String, due: TaskInstant?, changeDue: Boolean) { writes++ }
         override suspend fun setCompleted(ticket: SessionTicket, id: String, completed: Boolean) { writes++ }
         override suspend fun reorder(ticket: SessionTicket, plan: PendingOrderPlan) { writes++ }
-        override suspend fun delete(ticket: SessionTicket, id: String) { writes++ }
+        override suspend fun delete(ticket: SessionTicket, id: String) {
+            writes++; records = records.filterNot { it.id == id }
+            if (failAfterDelete) { failRead = true; pending = true }
+        }
     }
     private fun wait(tag: String) = compose.waitUntil(20_000) { compose.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty() }
     private fun ready() = compose.waitUntil(20_000) {
@@ -90,10 +92,60 @@ class PersonalReadContinuityTest {
     }
     private fun capture(name: String) {
         compose.waitForIdle()
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        val editor = compose.onAllNodesWithTag("editor-sheet").fetchSemanticsNodes().isNotEmpty()
+        val bitmap = (if (editor) compose.onNodeWithTag("editor-sheet") else compose.onRoot()).captureToImage().asAndroidBitmap()
         val folder = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
         File(folder, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
+    @Test fun staleOrUncertainDeleteClosesOldConfirmationAndNeverReplaysAfterRetry() {
+        val store = ViewModelStore(); val session = Session(owner); val rows = Rows(owner.uid)
+        lateinit var model: TaskifyViewModel
+        compose.runOnUiThread {
+            model = ViewModelProvider.create(store, viewModelFactory { initializer {
+                TaskifyViewModel(ClientProfile.PERSONAL_FIXTURE,
+                    existingBackendFactory = { ClientBackend(session, rows) }) { error("No cold connection") }
+            } })[TaskifyViewModel::class]
+        }
+        try {
+            val restoration = StateRestorationTester(compose)
+            restoration.setContent { TaskifyApp(model) }
+            ready()
+            fun confirmDialog() {
+                compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("task-menu-last-known"))
+                compose.onNodeWithTag("task-menu-last-known").performClick()
+                compose.onNodeWithTag("delete-last-known").performClick()
+                wait("confirm-delete")
+                compose.onNodeWithTag("confirm-delete").assertIsDisplayed()
+            }
+            confirmDialog()
+            compose.runOnUiThread { rows.failRead = true; rows.error() }
+            compose.waitUntil(20_000) { compose.onAllNodesWithTag("confirm-delete").fetchSemanticsNodes().isEmpty() }
+            assertEquals(0, rows.writes)
+            compose.runOnUiThread { rows.failRead = false }
+            compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("retry"))
+            compose.onNodeWithTag("retry").performClick(); ready()
+            compose.onNodeWithTag("confirm-delete").assertDoesNotExist()
+            confirmDialog() // New conscious confirmation, never a revived prior prompt.
+            compose.runOnUiThread { rows.failAfterDelete = true }
+            compose.onNodeWithTag("confirm-delete").performClick()
+            compose.waitUntil(20_000) { model.state.value.error != null && !model.state.value.saving }
+            compose.waitUntil(20_000) { compose.onAllNodesWithTag("confirm-delete").fetchSemanticsNodes().isEmpty() }
+            assertEquals(1, rows.writes); assertEquals(1, model.state.value.tasks.size)
+            assertFalse(model.state.value.loaded); assertTrue(model.state.value.tasksStale)
+            restoration.emulateSavedInstanceStateRestore()
+            compose.onNodeWithTag("confirm-delete").assertDoesNotExist()
+            compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("retry"))
+            capture("read-continuity-delete.png")
+            compose.runOnUiThread { rows.failRead = false }
+            compose.onNodeWithTag("retry").performClick(); ready()
+            assertEquals(1, rows.writes); assertTrue(model.state.value.tasks.isEmpty())
+            assertEquals(1L, model.state.value.deleteReset)
+            compose.onNodeWithTag("confirm-delete").assertDoesNotExist()
+            val folder = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+            File(folder, "read-continuity-delete-contract.json").writeText("""{"staleConfirmationClosed":true,"freshIntentRequired":true,"uncertainDeleteRetainsReadOnly":true,"noDialogResurrection":true,"oneDeleteNoReplay":true}""")
+        } finally { compose.runOnUiThread { store.clear() } }
+    }
+
     @Test fun sameProcessReadFailureKeepsLiteralSnapshotAndDraftWithoutUnlockingRecoveryOrReplay() {
         val store = ViewModelStore(); val session = Session(owner); val rows = Rows(owner.uid)
         val originalTheme = TaskThemePreferences.read(context)
@@ -163,7 +215,7 @@ class PersonalReadContinuityTest {
             ready(); assertEquals(1, rows.writes); assertEquals(1, model.state.value.tasks.count { it.id == "created" })
             assertEquals(1L, model.state.value.formReset); assertNull(model.state.value.feedback)
             capture("read-continuity-recovered.png")
-            compose.runOnUiThread { rows.records = emptyList(); model.reload() }
+            compose.runOnUiThread { rows.records = listOf(old.single().copy(completed = true)); model.reload() }
             ready()
             compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("empty"))
             compose.onNodeWithTag("empty").assertIsDisplayed()
@@ -175,6 +227,18 @@ class PersonalReadContinuityTest {
                 .assertTextContains("El estado actual no está disponible", substring = true)
             compose.onNodeWithTag("add-task").assertIsNotEnabled()
             assertEquals(1, rows.writes)
+            compose.onNodeWithTag("completed").performClick()
+            compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("task-last-known"))
+            compose.onNodeWithText("Última tarea <b>literal</b>").assertIsDisplayed()
+            compose.onNodeWithContentDescription("Volver a pendiente: Última tarea <b>literal</b>").assertIsNotEnabled()
+            compose.onNodeWithTag("last-known-empty").assertDoesNotExist()
+            compose.runOnUiThread { rows.records = emptyList(); model.reload() }
+            ready()
+            compose.runOnUiThread { rows.error() }
+            compose.waitUntil(20_000) { model.state.value.error != null }
+            compose.onNodeWithTag("empty").assertDoesNotExist()
+            compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("last-known-empty"))
+            compose.onNodeWithTag("last-known-empty").assertIsDisplayed()
             compose.runOnUiThread { model.signOut() }
             wait("signed-out")
             assertNull(model.state.value.lastConfirmedAt); assertTrue(model.state.value.tasks.isEmpty())

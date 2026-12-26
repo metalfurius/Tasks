@@ -38,6 +38,7 @@ class TaskReadContinuityTest {
         var rows = listOf(task("first", "synthetic-A"))
         var failure = false
         var held: CompletableDeferred<Unit>? = null
+        var heldCreate: CompletableDeferred<Unit>? = null
         var postCommitFailure = false
         var recovering = false
         var writes = 0
@@ -55,7 +56,7 @@ class TaskReadContinuityTest {
         override suspend fun listHistory(ticket: SessionTicket, cutoff: TaskInstant) = emptyList<HistoryRecord>()
         override fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit) = ClientSubscription {}
         override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String {
-            writes++; rows = rows + task("new", ticket.uid).copy(text = text.trim(), dueDate = due)
+            writes++; heldCreate?.await(); rows = rows + task("new", ticket.uid).copy(text = text.trim(), dueDate = due)
             if (postCommitFailure) { recovering = true; failure = true }
             return "new"
         }
@@ -199,6 +200,24 @@ class TaskReadContinuityTest {
             f.rows.failure = false; cold.reload(); runCurrent(); assertNotNull(cold.state.value.lastConfirmedAt)
             store.clear(); assertNull(cold.state.value.lastConfirmedAt); assertTrue(cold.state.value.tasks.isEmpty())
         } finally { store.clear(); Dispatchers.resetMain() }
+    }
+
+    @Test fun queuedRetryCannotPreemptAnActiveMutationOrItsExactAcknowledgment() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val f = fixture(); f.model.login("A"); runCurrent()
+            val latch = CompletableDeferred<Unit>(); f.rows.heldCreate = latch
+            f.model.create("One uninterrupted write", ""); runCurrent()
+            assertTrue(f.model.state.value.saving); val reads = f.rows.reads
+            f.model.reload(); runCurrent()
+            assertTrue(f.model.state.value.saving); assertEquals(reads, f.rows.reads)
+            assertEquals(1, f.rows.writes); assertEquals(0L, f.model.state.value.formReset)
+            latch.complete(Unit); runCurrent()
+            assertTrue(f.model.state.value.loaded); assertFalse(f.model.state.value.saving)
+            assertEquals(1L, f.model.state.value.formReset); assertEquals(1, f.rows.writes)
+            assertEquals(TaskFeedbackKind.CREATED, f.model.state.value.feedback?.kind)
+            f.model.signOut()
+        } finally { Dispatchers.resetMain() }
     }
 
     @Test fun confirmedSnapshotCopiesRowsAndWallTimeIsDisplayOnly() = runTest {

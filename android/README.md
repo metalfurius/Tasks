@@ -929,11 +929,14 @@ than blanking the screen. Its last-confirmed wall time is explicitly information
 pending-write SDK metadata cannot replace it; foreign/duplicate rows are rejected. An initial
 read failure has no snapshot. A prior empty snapshot is labeled historical, not current empty.
 
-Authoritative `loaded` remains false on reload/read errors/uncertain writes. Retained content
+Authoritative `loaded` remains false on reload/read errors/uncertain writes. A transient SDK
+cache-metadata event may keep that flag while the separate stale fence disables actions. Retained content
 cannot unlock create/edit/complete/reopen/delete/order, the featured hero, current workload,
 ACK/haptic or local reminder preparation. Explicit Retry requires a fresh server read and the
 existing WriteFence recovery before unlocking. A submitted ambiguous editor stays blocked and
-its draft cannot replay; an unsent same-session draft remains intact through recreation.
+its draft cannot replay; an unsent same-session draft remains intact through recreation. Queued
+Retry cannot preempt an active save. A stale or uncertain delete closes its old confirmation;
+reconciliation cannot resurrect it or issue a second delete without a fresh explicit intent.
 Known owner/lease loss, logout, model clear and cold model initialization clear the snapshot.
 No task persistence, SDK disk cache, login restoration, offline mutation queue, new permission,
 server query or backend change is introduced. History retains its separate confirmed/cutoff
