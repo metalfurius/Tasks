@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-gravity-search-ime-proof",
+  "date": "2026-12-26",
+  "impact": "none",
+  "summary": "Require real compact-search IME dismissal, retained query, unobstructed native checkbox pointer input and exactly one acknowledgement in the fixture.",
+  "reason": "Test and evidence synchronization only; no product, runtime, permissions, signing, version or roadmap change.",
+  "documents": [],
+  "evidence": [
+    "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalMotionTest.kt",
+    ".github/workflows/android.yml"
+  ]
+}

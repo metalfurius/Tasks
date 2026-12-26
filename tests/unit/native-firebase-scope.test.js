@@ -121,6 +121,12 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(motionTest, /session.loseOwner\(\)/);
     assert.match(motionTest, /normalConfirmedRequests/);
     assert.match(motionTest, /searchedTaskReceiptIsVisibleAndConsumedBeforeQueryClearAndRestore/);
+    assert.match(motionTest, /waitSearchIme\(true\)/);
+    assert.match(motionTest, /search.performImeAction\(\)[\s\S]*?waitSearchIme\(false\)/);
+    assert.match(motionTest, /ViewCompat.getRootWindowInsets\(activity.window.decorView\)/);
+    assert.match(motionTest, /Full, unobstructed 48dp checkbox/);
+    assert.match(motionTest, /checkbox.performTouchInput \{ click\(center\) \}/);
+    assert.match(motionTest, /gravity-search-ime-contract.json/);
     assert.match(gravity, /testTag\("dismiss-feedback"\)/);
     assert.match(motionTest, /conflatedStaleSilent/);
     assert.match(motionTest, /conflatedOptOutSilent/);
