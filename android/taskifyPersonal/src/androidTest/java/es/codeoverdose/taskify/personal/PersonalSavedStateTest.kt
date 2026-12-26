@@ -126,20 +126,15 @@ class PersonalSavedStateTest {
             val noDue = compose.onNodeWithTag("gravity-focus-title", useUnmergedTree = true)
                 .assertTextEquals("Sin próximos vencimientos").assertIsDisplayed().fetchSemanticsNode()
             assertTrue("No-future status wraps rather than being visually shortened", noDue.boundsInRoot.height >= density * 42)
-            compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("personality-welcome"))
-            val welcome = compose.onNodeWithTag("personality-welcome").assertIsDisplayed().fetchSemanticsNode()
-            assertTrue("Welcome can wrap at enlarged text", welcome.boundsInRoot.height >= density * 30)
+            val personality = compose.onNodeWithTag("personality-workload", useUnmergedTree = true).assertIsDisplayed().fetchSemanticsNode()
+            assertTrue("Dedicated personality capsule can wrap at enlarged text", personality.boundsInRoot.height >= density * 30)
             fun touchTarget(tag: String) {
                 val node = compose.onNodeWithTag(tag).assertIsDisplayed().fetchSemanticsNode()
                 val bounds = node.boundsInRoot
                 assertTrue(tag + " visible touch width", bounds.width >= density * 48 - 1)
                 assertTrue(tag + " visible touch height", bounds.height >= density * 48 - 1)
             }
-            for (tag in listOf("toggle-search", "account-menu", "dock-tasks", "add-task", "history")) touchTarget(tag)
-            for (tag in listOf("pending", "completed")) {
-                compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag(tag))
-                touchTarget(tag)
-            }
+            for (tag in listOf("toggle-search", "account-menu", "pending", "completed", "add-task", "history")) touchTarget(tag)
             compose.onAllNodesWithTag("add-task").assertCountEquals(1)
             compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("task-restoration-row"))
             touchTarget("task-menu-restoration-row")
@@ -169,10 +164,10 @@ class PersonalSavedStateTest {
             compose.onNodeWithTag("history").performClick()
             compose.waitUntil(20_000) { compose.onAllNodesWithTag("history-empty").fetchSemanticsNodes().isNotEmpty() }
             compose.onNodeWithTag("history").assertIsSelected()
-            compose.onNodeWithTag("pending").assertDoesNotExist()
-            compose.onNodeWithTag("completed").assertDoesNotExist()
+            compose.onNodeWithTag("pending").assertIsNotSelected()
+            compose.onNodeWithTag("completed").assertIsNotSelected()
             compose.onAllNodesWithTag("add-task").assertCountEquals(1)
-            compose.onNodeWithTag("dock-tasks").performClick()
+            compose.onNodeWithTag("pending").performClick()
             compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("task-restoration-row"))
             compose.onNodeWithTag("task-restoration-row").assertIsDisplayed()
         } finally {

@@ -45,6 +45,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextDecoration
@@ -177,7 +180,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     var draft by rememberSaveable { mutableStateOf("") }
     var date by rememberSaveable { mutableStateOf("") }
     var tab by rememberSaveable { mutableStateOf("pending") }
-    var lastTaskTab by rememberSaveable { mutableStateOf("pending") }
+    var orderMode by rememberSaveable { mutableStateOf(false) }
     var search by rememberSaveable { mutableStateOf("") }
     var searchExpanded by rememberSaveable { mutableStateOf(false) }
     var focusSearch by remember { mutableStateOf(false) }
@@ -217,7 +220,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     fun selectTab(next: String) {
         hapticArm = null
         dismissIme(); retireShownFeedback()
-        if (next != "history") lastTaskTab = next
+        orderMode = false
         tab = next
         scope.launch { listState.scrollToItem(0) }
     }
@@ -245,9 +248,8 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     val shownTasks = state.uid?.let { TaskifyViews.tasks(state.tasks, it, tab == "completed", search) }.orEmpty()
     // A focus preview is a read-only current projection, never a stale/cached task
     // or an item outside the full pending list. Search/history own their own space.
-    val currentProjection = state.uid != null && enabled && state.error == null
-    val showFocus = currentProjection && tab == "pending" && !showSearch
-    val focusEntrance = GravityMotion.accent(state.uid to state.sessionLease, visible = showFocus)
+    val currentProjection = state.uid != null && state.loaded && !state.loading && !state.tasksStale && state.error == null
+    val showFocus = currentProjection && tab == "pending" && !showSearch && !orderMode
     var focusTick by remember { mutableLongStateOf(0L) }
     val previewNow = remember(focusTick, showFocus, state.tasks) { Instant.now() }
     val gravityFocus = if (showFocus) TaskifyViews.gravityFocus(state.tasks, checkNotNull(state.uid), previewNow) else null
@@ -283,19 +285,13 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
             }
         }
     }
-    var focusTarget by remember { mutableStateOf<String?>(null) }
-    val taskHeaderItems = (if (showStatus) 1 else 0) + (if (gravityFocus != null) 1 else 0) +
-        (if (tab != "history") 1 else 0) + (if (showSearch) 1 else 0) + (if (state.loaded) 1 else 0)
-    LaunchedEffect(focusTarget, gravityFocus?.next?.id, shownTasks, taskHeaderItems, tab, search) {
-        val id = focusTarget ?: return@LaunchedEffect
-        val index = shownTasks.indexOfFirst { it.id == id }
-        if (showFocus && gravityFocus?.next?.id == id && index >= 0) {
-            // Use the existing stable canonical row, not a second task control or
-            // modified manual ordering. A concurrent projection change cancels this effect.
-            listState.scrollToItem(taskHeaderItems + index)
-        }
-        focusTarget = null
+    val gravityLayout = state.uid?.let { owner ->
+        TaskifyViews.gravityLayout(state.tasks, owner, previewNow, tab == "completed", search,
+            orderMode, showFocus)
     }
+    val featuredTask = gravityLayout?.featured
+    val displayedRows = gravityLayout?.rows.orEmpty()
+    val fullPendingIds = state.uid?.let { TaskifyViews.tasks(state.tasks, it, false, "").map { row -> row.id } }.orEmpty()
     val feedback = state.feedback
     val eligibleFeedback = !editorOpen && state.confirmed && !state.tasksStale && state.error == null && !state.saving
     LaunchedEffect(feedback?.operationId, eligibleFeedback) {
@@ -341,20 +337,23 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     val windowWidth = with(LocalDensity.current) { windowWidthPx.toDp() }
     val expandedHeader = fontScale >= 1.3f || windowWidth < 360.dp
     Scaffold(
-        modifier = Modifier.fillMaxSize().testTag("visual-theme-" + theme.id),
-        containerColor = MaterialTheme.colorScheme.background,
+        modifier = Modifier.fillMaxSize().gravityBackdrop(theme).testTag("visual-theme-" + theme.id),
+        containerColor = Color.Transparent,
         topBar = {
           // M3 TopAppBar otherwise tweens its container when the palette changes,
           // briefly placing new-theme text on the previous theme's background.
-          Column(Modifier.background(MaterialTheme.colorScheme.background)) {
+          Column {
             TopAppBar(
                 modifier = Modifier.testTag("gravity-header-region"),
                 expandedHeight = maxOf(64.dp, ((if (expandedHeader) 82 else 58) * fontScale).dp),
                 title = {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                      GravityMark()
                       Column(Modifier.weight(1f)) {
-                        Text(stringResource(R.string.title), style = MaterialTheme.typography.headlineSmall.copy(letterSpacing = (-0.6).sp, fontFeatureSettings = "tnum,zero"),
+                        Text(buildAnnotatedString {
+                            append("Task")
+                            withStyle(SpanStyle(color = MaterialTheme.colorScheme.primary)) { append("0s") }
+                        }, fontSize = if (expandedHeader) 28.sp else 34.sp,
+                            lineHeight = if (expandedHeader) 34.sp else 40.sp, letterSpacing = (-1.1).sp,
                             fontWeight = FontWeight.ExtraBold, modifier = Modifier.testTag("app-header").semantics { heading() }, maxLines = 1)
                         Text(
                             when {
@@ -422,7 +421,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                 },
             )
             val displayedFeedback = visibleFeedback
-            if (eligibleFeedback && displayedFeedback != null && displayedFeedback == feedback && displayedFeedback.lease == state.sessionLease) {
+            if (currentProjection && !showSearch && tab != "history" && eligibleFeedback && displayedFeedback != null && displayedFeedback == feedback && displayedFeedback.lease == state.sessionLease) {
                 // Only an applied eligible strip consumes the receipt, not an effect that merely
                 // scheduled a presentation before another stale/current-state transition.
                 SideEffect {
@@ -441,36 +440,35 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         }
                     }
                 }
-                Surface(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 2.dp).testTag("personality-feedback")
-                    .semantics { liveRegion = LiveRegionMode.Polite }, shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.primaryContainer) {
-                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        GravityReceiptMark(displayedFeedback, Color(theme.palette.success))
-                        Text(stringResource(displayedFeedback.kind.message), Modifier.weight(1f).padding(vertical = 6.dp),
-                            style = MaterialTheme.typography.bodyMedium, color = Color(theme.palette.success))
-                        val dismiss = stringResource(R.string.dismiss_feedback)
-                        IconButton(onClick = { retireShownFeedback() }, modifier = Modifier.semantics { contentDescription = dismiss }) {
-                            TaskGlyph(Glyph.CLOSE, MaterialTheme.colorScheme.onPrimaryContainer)
-                        }
-                    }
-                }
+
             }
           }
         },
         bottomBar = {
-            if (state.uid != null) GravityDock(
-                history = tab == "history", canNavigate = !state.saving, canAdd = enabled,
-                onTasks = { selectTab(lastTaskTab) },
-                onAdd = { if (tab != "pending") selectTab("pending"); openEditor() },
-                onHistory = { selectTab("history") },
-            )
+            if (state.uid != null) Column {
+                // One distinct personality capsule; an actual ACK temporarily
+                // replaces workload copy, never inventing task progress.
+                if (currentProjection && !showSearch && tab != "history") {
+                    val pending = state.tasks.count { it.userId == state.uid && !it.completed }
+                    val message = visibleFeedback?.takeIf { eligibleFeedback && it == feedback && it.lease == state.sessionLease }
+                    Box(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                        .then(if (message != null) Modifier.testTag("personality-feedback")
+                            .semantics { liveRegion = LiveRegionMode.Polite } else Modifier)) {
+                        GravityPersonality(if (message != null) stringResource(message.kind.message)
+                            else pluralStringResource(R.plurals.gravity_personality, pending, pending), theme, message)
+                    }
+                }
+                GravityDock(tab, theme, canNavigate = !state.saving, canAdd = enabled,
+                    onPending = { selectTab("pending") }, onCompleted = { selectTab("completed") },
+                    onAdd = { if (tab != "pending") selectTab("pending"); openEditor() },
+                    onHistory = { selectTab("history") })
+            }
         },
      ) { inner ->
         LazyColumn(
             Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding().testTag("firebase-list"), state = listState,
-            contentPadding = PaddingValues(start = 10.dp, end = 10.dp, top = 4.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 6.dp, bottom = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (!profile.configured || state.uid == null) {
                 item {
@@ -554,28 +552,6 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                 }
             }
             if (state.uid != null) {
-                gravityFocus?.let { projection ->
-                    item(key = "gravity-focus-card") {
-                        GravityFocusCard(projection, projection.next?.let { TaskDatePolicy.summarize(dateText(it)) },
-                            state.tasks.count { it.userId == state.uid && !it.completed }, theme, focusEntrance,
-                            onOpen = { id ->
-                                val current = model.state.value
-                                if (current.uid == state.uid && current.sessionLease == state.sessionLease &&
-                                    current.loaded && !current.loading && !current.saving && !current.tasksStale && current.error == null &&
-                                    TaskifyViews.gravityFocus(current.tasks, checkNotNull(current.uid), Instant.now()).next?.id == id) {
-                                    focusTarget = id
-                                }
-                            })
-                    }
-                }
-                if (tab != "history") item(key = "task-filter") {
-                    Row(Modifier.fillMaxWidth().selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        for ((name, label) in listOf("pending" to R.string.pending, "completed" to R.string.completed)) {
-                            GravityFilter(stringResource(label), tag = name, selected = tab == name,
-                                enabled = !state.saving, modifier = Modifier.weight(1f), onClick = { selectTab(name) })
-                        }
-                    }
-                }
                 if (showSearch) item(key = "task-search") {
                     val searchRequester = remember { FocusRequester() }
                     LaunchedEffect(focusSearch) {
@@ -629,90 +605,90 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                     }
                 } else {
                     val shown = shownTasks
-                    val orderView = tab == "pending" && search.isBlank() && state.loaded && !state.tasksStale
-                    val displayedIds = shown.map { it.id }
-                    if (state.loaded) item {
-                        Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                            Text(pluralStringResource(if (state.tasksStale) R.plurals.stale_result_count else R.plurals.result_count, shown.size, shown.size),
-                                Modifier.weight(1f).testTag("result-count").semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                            if (orderView && shown.size > 1) Text(stringResource(R.string.order_hint), style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.testTag("order-hint"))
-                        }
-                        if (gravityFocus != null) {
-                            Text(stringResource(R.string.personality_welcome), color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall, modifier = Modifier.testTag("personality-welcome"),
-                                maxLines = if (fontScale >= 1.3f) 2 else 1, overflow = TextOverflow.Ellipsis)
-                        }
-                        if (tab == "pending" && search.isNotBlank() && !state.tasksStale) Text(stringResource(R.string.order_filter_hint),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    if (state.loaded && !state.loading && !state.tasksStale && shown.isEmpty()) item { EmptyView(if (search.isBlank()) R.string.empty else R.string.no_matches, "empty") }
-                    itemsIndexed(shown, key = { _, task -> task.id }) { index, task ->
+                    val orderView = orderMode && tab == "pending" && search.isBlank() && state.loaded && !state.tasksStale
+                    // A menu can move only an explicitly canonical, complete
+                    // order view. The featured projection never supplies neighbors.
+                    val displayedIds = if (orderView) fullPendingIds else emptyList()
+                    val renderTask: @Composable (TaskRecord, Int, Boolean) -> Unit = { task, index, featured ->
                         var menuOpen by remember { mutableStateOf(false) }
-                        // Snapshot the full visible order when the user opens its action menu.
-                        // The VM checks it again at execution even if a remote update arrives meanwhile.
                         var menuOrder by remember { mutableStateOf<List<TaskRecord>>(emptyList()) }
                         var menuIds by remember { mutableStateOf<List<String>>(emptyList()) }
                         var menuSearch by remember { mutableStateOf("") }
                         var menuIndex by remember { mutableIntStateOf(-1) }
-                        Surface(
-                            Modifier.fillMaxWidth().animateItem(fadeInSpec = null, fadeOutSpec = null,
-                                placementSpec = tween(GravityMotion.ACCENT_MS, easing = FastOutSlowInEasing)).testTag("task-" + task.id),
-                            shape = RoundedCornerShape(
-                                topStart = if (index == 0) 16.dp else 5.dp, topEnd = if (index == 0) 16.dp else 5.dp,
-                                bottomStart = if (index == shown.lastIndex) 16.dp else 5.dp,
-                                bottomEnd = if (index == shown.lastIndex) 16.dp else 5.dp,
-                            ), color = MaterialTheme.colorScheme.surface,
-                        ) {
-                            Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).padding(end = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                val label = stringResource(if (task.completed) R.string.reopen_task else R.string.complete_task, task.text)
-                                // Reset only M3's visual color animation on a palette
-                                // switch, not the task, checked state, row/menu or action.
-                                key(theme.id) {
-                                    Checkbox(task.completed, { dismissIme(); retireShownFeedback(); performTaskAction { model.setCompleted(task.id, it) } }, enabled = enabled,
-                                        modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).semantics { contentDescription = label })
+                        val controls: @Composable () -> Unit = {
+                            val label = stringResource(if (task.completed) R.string.reopen_task else R.string.complete_task, task.text)
+                            val heroInk = Color(theme.gravityPalette().onHero)
+                            GravityCompletion(task.completed, label, enabled,
+                                color = if (featured) heroInk else MaterialTheme.colorScheme.onSurfaceVariant,
+                                checkedColor = if (featured) Color(theme.gravityPalette().heroStart) else MaterialTheme.colorScheme.surface,
+                                onChecked = { checked -> dismissIme(); retireShownFeedback(); performTaskAction { model.setCompleted(task.id, checked) } })
+                            Box {
+                                val menuLabel = stringResource(R.string.task_actions, task.text)
+                                IconButton(onClick = {
+                                    dismissIme(); retireShownFeedback(); menuOrder = state.tasks; menuIds = displayedIds
+                                    menuSearch = search; menuIndex = if (orderView) menuIds.indexOf(task.id) else -1; menuOpen = true
+                                }, enabled = enabled, modifier = Modifier.size(48.dp).testTag("task-menu-" + task.id)
+                                    .semantics { contentDescription = menuLabel }) {
+                                    TaskGlyph(Glyph.MORE, (if (featured) heroInk else MaterialTheme.colorScheme.onSurface).copy(alpha = if (enabled) 1f else 0.6f))
                                 }
-                                val editAction = stringResource(R.string.edit)
-                                Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = enabled, onClickLabel = editAction, onClick = { openEditor(task) })
-                                    .padding(vertical = 4.dp, horizontal = 2.dp)) {
-                                    Text(task.text, style = MaterialTheme.typography.bodyMedium, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                                        textDecoration = if (task.completed) TextDecoration.LineThrough else null)
-                                    if (task.dueDate != null) Text(TaskDatePolicy.summarize(dateText(task)),
-                                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                                        color = if (task.completed) MaterialTheme.colorScheme.onSurfaceVariant else Color(theme.palette.due),
-                                        maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                                Box {
-                                    val menuLabel = stringResource(R.string.task_actions, task.text)
-                                    IconButton(
-                                        onClick = {
-                                            dismissIme(); retireShownFeedback(); menuOrder = state.tasks; menuIds = displayedIds; menuSearch = search; menuIndex = index; menuOpen = true
-                                        },
-                                        enabled = enabled, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("task-menu-" + task.id)
-                                            .semantics { contentDescription = menuLabel },
-                                    ) { TaskGlyph(Glyph.MORE, if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)) }
-                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.edit)) }, onClick = { menuOpen = false; openEditor(task) },
-                                            enabled = enabled, modifier = Modifier.testTag("edit-" + task.id))
-                                        if (orderView && menuSearch.isBlank()) {
-                                            val upLabel = stringResource(R.string.move_up, task.text)
-                                            val downLabel = stringResource(R.string.move_down, task.text)
-                                            DropdownMenuItem(text = { Text(stringResource(R.string.move_up_short)) },
-                                                onClick = { menuOpen = false; performTaskAction { model.movePending(task.id, -1, menuOrder, menuIds, menuSearch) } },
-                                                enabled = enabled && menuIndex > 0,
-                                                modifier = Modifier.testTag("move-up-" + task.id).semantics { contentDescription = upLabel })
-                                            DropdownMenuItem(text = { Text(stringResource(R.string.move_down_short)) },
-                                                onClick = { menuOpen = false; performTaskAction { model.movePending(task.id, 1, menuOrder, menuIds, menuSearch) } },
-                                                enabled = enabled && menuIndex in 0 until menuIds.lastIndex,
-                                                modifier = Modifier.testTag("move-down-" + task.id).semantics { contentDescription = downLabel })
-                                        }
-                                        DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
-                                            onClick = { menuOpen = false; deleteId = task.id }, enabled = enabled, modifier = Modifier.testTag("delete-" + task.id))
+                                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.edit)) }, onClick = { menuOpen = false; openEditor(task) },
+                                        enabled = enabled, modifier = Modifier.testTag("edit-" + task.id))
+                                    if (orderView && menuSearch.isBlank()) {
+                                        val upLabel = stringResource(R.string.move_up, task.text)
+                                        val downLabel = stringResource(R.string.move_down, task.text)
+                                        DropdownMenuItem(text = { Text(stringResource(R.string.move_up_short)) },
+                                            onClick = { menuOpen = false; performTaskAction { model.movePending(task.id, -1, menuOrder, menuIds, menuSearch) } },
+                                            enabled = enabled && menuIndex > 0,
+                                            modifier = Modifier.testTag("move-up-" + task.id).semantics { contentDescription = upLabel })
+                                        DropdownMenuItem(text = { Text(stringResource(R.string.move_down_short)) },
+                                            onClick = { menuOpen = false; performTaskAction { model.movePending(task.id, 1, menuOrder, menuIds, menuSearch) } },
+                                            enabled = enabled && menuIndex in 0 until menuIds.lastIndex,
+                                            modifier = Modifier.testTag("move-down-" + task.id).semantics { contentDescription = downLabel })
                                     }
+                                    DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = MaterialTheme.colorScheme.error) },
+                                        onClick = { menuOpen = false; deleteId = task.id }, enabled = enabled, modifier = Modifier.testTag("delete-" + task.id))
                                 }
                             }
                         }
+                        Box(Modifier.fillMaxWidth().testTag("task-" + task.id)) {
+                            if (featured) GravityHero(task, TaskDatePolicy.relativeSummary(dateText(task), previewNow), theme,
+                                enabled = enabled, onEdit = { openEditor(task) }, actions = controls)
+                            else GravityTaskPill(task, task.dueDate?.let { TaskDatePolicy.summarize(dateText(task)) }, theme,
+                                first = index == 0, last = index == displayedRows.lastIndex, enabled = enabled,
+                                onEdit = { openEditor(task) }, actions = controls)
+                        }
                     }
+                    if (state.loaded) item(key = "task-count-order") {
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (orderView) stringResource(R.string.gravity_order_title)
+                                else pluralStringResource(if (state.tasksStale) R.plurals.stale_result_count else R.plurals.result_count, shown.size, shown.size),
+                                Modifier.weight(1f).testTag("result-count").semantics { heading() },
+                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (tab == "pending" && search.isBlank() && currentProjection && shown.size > 1) {
+                                TextButton(onClick = { dismissIme(); retireShownFeedback(); orderMode = !orderMode; scope.launch { listState.scrollToItem(0) } },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("order-mode")) {
+                                    Text(stringResource(if (orderMode) R.string.gravity_order_done else R.string.gravity_order))
+                                }
+                            }
+                        }
+                        if (orderView) Text(stringResource(R.string.gravity_order_detail), Modifier.testTag("order-hint"),
+                            style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        if (tab == "pending" && search.isNotBlank() && !state.tasksStale) Text(stringResource(R.string.order_filter_hint),
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                    if (featuredTask != null) item(key = featuredTask.id) { renderTask(featuredTask, -1, true) }
+                    else if (showFocus && gravityFocus != null) item(key = "gravity-summary") {
+                        GravitySummary(if (gravityFocus.overdue > 0)
+                            pluralStringResource(R.plurals.gravity_overdue_count, gravityFocus.overdue, gravityFocus.overdue)
+                            else stringResource(R.string.gravity_no_due), theme)
+                    }
+                    if (state.loaded && !state.loading && !state.tasksStale && shown.isEmpty()) item { EmptyView(if (search.isBlank()) R.string.empty else R.string.no_matches, "empty") }
+                    itemsIndexed(displayedRows, key = { _, task -> task.id }) { index, task ->
+                        Box(Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null,
+                            placementSpec = tween(GravityMotion.ACCENT_MS, easing = FastOutSlowInEasing))) { renderTask(task, index, false) }
+                    }
+
                 }
             }
         }

@@ -178,4 +178,10 @@
     <string name="reminder_save_hours">Guardar horario</string>
     <string name="reminder_system_settings">Ajustes de Android</string>
     <string name="reminder_close">Cerrar</string>
+    <string name="gravity_featured">PRÓXIMA TAREA</string>
+    <string name="gravity_order">Ordenar</string>
+    <string name="gravity_order_done">Listo</string>
+    <string name="gravity_order_title">Orden manual</string>
+    <string name="gravity_order_detail">Lista completa · mueve las tareas desde su menú.</string>
+    <plurals name="gravity_personality"><item quantity="one">%1$d tarea pendiente. Una carga manejable. Por ahora.</item><item quantity="other">%1$d tareas pendientes. Qué optimismo.</item></plurals>
 </resources>

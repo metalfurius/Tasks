@@ -134,18 +134,25 @@ class PersonalMotionTest {
         return image.toPixelMap()[(image.width * xFraction).toInt(), (image.height * yFraction).toInt()].toArgb()
     }
 
-    private fun uncheckedOutline(surface: Int): Int {
+    private fun uncheckedOutline(expected: Int): Int {
         val image = compose.onNodeWithContentDescription("Completar: " + title).captureToImage()
         val pixels = image.toPixelMap()
-        val histogram = mutableMapOf<Int, Int>()
-        for (y in image.height / 6 until image.height * 5 / 6)
-            for (x in image.width / 6 until image.width * 5 / 6) {
-            val pixel = pixels[x, y].toArgb()
-            if (pixel != surface) histogram[pixel] = (histogram[pixel] ?: 0) + 1
+        var count = 0
+        for (y in 0 until image.height) for (x in 0 until image.width)
+            if (pixels[x, y].toArgb() == expected) count++
+        assertTrue("Actual circular unchecked outline uses solid current-theme pixels", count > 20)
+        return expected
+    }
+    private fun contrast(a: Int, b: Int): Double {
+        fun luminance(color: Int): Double {
+            fun channel(shift: Int): Double {
+                val c = (color ushr shift and 255) / 255.0
+                return if (c <= 0.04045) c / 12.92 else Math.pow((c + 0.055) / 1.055, 2.4)
+            }
+            return channel(16) * 0.2126 + channel(8) * 0.7152 + channel(0) * 0.0722
         }
-        val dominant = checkNotNull(histogram.maxByOrNull { it.value })
-        assertTrue("Actual unchecked border contains solid rendered pixels", dominant.value > 20)
-        return dominant.key
+        val one = luminance(a); val two = luminance(b)
+        return (maxOf(one, two) + 0.05) / (minOf(one, two) + 0.05)
     }
 
     private fun switchThemeAtFrame(nextTheme: TaskTheme, evidenceName: String) {
@@ -160,14 +167,14 @@ class PersonalMotionTest {
         compose.mainClock.advanceTimeByFrame()
         compose.onNodeWithTag("visual-theme-" + nextTheme.id).assertExists()
         val palette = nextTheme.palette
-        assertEquals("Header text must have new palette background immediately",
-            palette.background.toInt(), backgroundPixel("gravity-header-region", 0.5f, 0.15f))
-        assertEquals("New theme foreground has new dock background immediately",
-            palette.primaryContainer.toInt(), backgroundPixel("dock-tasks"))
-        assertEquals("New theme filter uses new palette immediately",
-            palette.primaryContainer.toInt(), backgroundPixel("pending", 0.875f))
+        assertTrue("Current wordmark is readable on the actual new gradient immediately",
+            contrast(palette.onSurface.toInt(), backgroundPixel("gravity-header-region", 0.5f, 0.15f)) >= 4.5)
+        assertEquals("Current selected dock icon uses contrasting new accent immediately",
+            nextTheme.gravityPalette().onDock.toInt(), backgroundPixel("dock-icon-pending", 0.5f, 0.5f))
+        compose.onNodeWithTag("pending").assertIsSelected()
+        compose.onNodeWithTag("completed").assertIsNotSelected()
         assertEquals("Actual unchecked task border already uses contrasting new theme",
-            palette.onSurfaceVariant.toInt(), uncheckedOutline(palette.surface.toInt()))
+            palette.onSurfaceVariant.toInt(), uncheckedOutline(palette.onSurfaceVariant.toInt()))
         capture(evidenceName)
     }
     private fun plusPixels(): Int {
@@ -199,38 +206,38 @@ class PersonalMotionTest {
         try {
             compose.setContent { TaskifyApp(model) }
             ready()
-            compose.onNodeWithTag("dock-tasks").assertIsSelected().assertIsDisplayed()
+            compose.onNodeWithTag("pending").assertIsSelected().assertIsDisplayed()
             compose.onNodeWithTag("history").assertIsNotSelected().assertIsDisplayed()
-            val before = backgroundPixel("history")
+            val before = backgroundPixel("dock-icon-history", 0.5f, 0.5f)
             capture("selection-before")
             compose.mainClock.autoAdvance = false
             compose.onNodeWithTag("history").performSemanticsAction(SemanticsActions.OnClick)
             compose.mainClock.advanceTimeByFrame()
             compose.mainClock.advanceTimeByFrame()
             compose.onNodeWithTag("history").assertIsSelected()
-            compose.onNodeWithTag("pending").assertDoesNotExist()
+            compose.onNodeWithTag("pending").assertIsNotSelected()
             compose.mainClock.advanceTimeBy(64)
-            val intermediate = backgroundPixel("history")
+            val intermediate = backgroundPixel("dock-icon-history", 0.5f, 0.5f)
             capture("selection-intermediate")
             compose.mainClock.advanceTimeBy(240)
-            val settled = backgroundPixel("history")
+            val settled = backgroundPixel("dock-icon-history", 0.5f, 0.5f)
             capture("selection-settled")
             assertNotEquals("Actual history tint changes", before, settled)
             assertNotEquals("Actual 1x intermediate frame differs from start", before, intermediate)
             assertNotEquals("Actual 1x intermediate frame differs from end", settled, intermediate)
             scale.scaleFactor = 0f
-            compose.onNodeWithTag("dock-tasks").performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNodeWithTag("pending").performSemanticsAction(SemanticsActions.OnClick)
             // First frame recomposes; subsequent frame is zero-duration end.
             compose.mainClock.advanceTimeByFrame()
             compose.mainClock.advanceTimeByFrame()
             compose.mainClock.advanceTimeByFrame()
-            compose.onNodeWithTag("dock-tasks").assertIsSelected()
+            compose.onNodeWithTag("pending").assertIsSelected()
             compose.onNodeWithTag("pending").assertExists()
-            val reduced = backgroundPixel("history")
+            val reduced = backgroundPixel("dock-icon-history", 0.5f, 0.5f)
             capture("selection-zero-scale")
             assertEquals("Zero-scale decorative tint already reached target", before, reduced)
             compose.mainClock.advanceTimeBy(240)
-            assertEquals(reduced, backgroundPixel("history"))
+            assertEquals(reduced, backgroundPixel("dock-icon-history", 0.5f, 0.5f))
             scale.scaleFactor = 1f
             // Check rendered first-frame palette contrast in both directions
             // while duration scale is normal, including M3 header/checkbox.

@@ -94,8 +94,13 @@ class PersonalFixtureJourneyTest {
             val add = compose.onNodeWithTag("add-task").assertIsDisplayed().assertIsEnabled().fetchSemanticsNode().boundsInRoot
             val sampleX = (add.left + add.width / 4f).toInt()
             val sampleY = (add.top + add.height / 2f).toInt()
-            assertEquals("Actual Home capture contains the selected enabled dock button",
-                TaskThemePreferences.read(context).palette.primary.toInt(), image.toPixelMap()[sampleX, sampleY].toArgb())
+            val sampled = image.toPixelMap()[sampleX, sampleY].toArgb()
+            val base = TaskThemePreferences.read(context).palette.primary.toInt()
+            for (shift in listOf(16, 8, 0)) {
+                val actual = sampled ushr shift and 255; val original = base ushr shift and 255
+                assertTrue("Actual enabled floating button has the approved bounded luminous tint", actual in original..minOf(255, original + 42))
+            }
+            compose.onNodeWithTag("app-header").assertTextEquals("Task0s").assertIsDisplayed()
         }
         val bitmap = image.asAndroidBitmap()
         File(evidence, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
