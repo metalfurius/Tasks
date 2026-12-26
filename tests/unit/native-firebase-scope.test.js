@@ -65,6 +65,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(sdkCapacity, /firebase-capacity-contract.json/);
     const screen = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskifyScreen.kt');
     assert.match(screen, /canAdd = enabled && state.canCreate/);
+    assert.match(screen, /Modifier.size\(48.dp\).testTag\("cancel-editor"\)/);
     assert.match(screen, /historyLastConfirmedAt != null/);
     assert.match(screen, /expectedDeleteEpoch == state.readInvalidationEpoch/);
     assert.match(screen, /model.delete\(selectedDelete.id, expectedDeleteEpoch\)/);

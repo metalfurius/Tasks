@@ -894,7 +894,7 @@ private fun TaskEditor(
                         }
                     }
                 }, enabled = !blockDismiss && !explicitDismiss,
-                    modifier = Modifier.testTag("cancel-editor").semantics { contentDescription = cancel }) { TaskGlyph(Glyph.CLOSE) }
+                    modifier = Modifier.size(48.dp).testTag("cancel-editor").semantics { contentDescription = cancel }) { TaskGlyph(Glyph.CLOSE) }
             }
             OutlinedTextField(draft, onDraft, label = { Text(stringResource(R.string.editor_task_label)) }, modifier = Modifier.fillMaxWidth().focusRequester(requester).testTag("draft"),
                 enabled = !blockDismiss && !explicitDismiss && !state.loading, isError = state.error == R.string.validation_error, minLines = 1, maxLines = 4)
