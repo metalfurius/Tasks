@@ -1,6 +1,7 @@
 package es.codeoverdose.taskify.emulator
 
 import com.google.android.gms.tasks.TaskCompletionSource
+import com.google.android.gms.tasks.CancellationTokenSource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -40,6 +41,13 @@ class ConfirmationTest {
         val nullable = TaskCompletionSource<String?>()
         nullable.setResult(null)
         assertNull(nullable.task.confirmed(1000))
+    }
+    @Test fun sdkCancellationIsAnOperationFailureNotLifecycleCancellation() = runBlocking {
+        val token = CancellationTokenSource()
+        val source = TaskCompletionSource<String>(token.token)
+        token.cancel()
+        try { source.task.confirmed(1000); fail("Expected SDK cancellation") }
+        catch (_: SdkTaskCancelledException) { }
     }
     @Test fun acknowledgedWriteIsRetainedUntilServerReadRecovery() {
         val writes = WriteFence()

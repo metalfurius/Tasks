@@ -57,6 +57,7 @@ class EmulatorBackend private constructor(val auth: FirebaseAuth, val db: Fireba
 
 /** Distinguish our expected deadline from lifecycle/parent cancellation. Never automatically replay writes. */
 class ConfirmationDeadlineException : IOException("Could not confirm emulator result before the deadline")
+class SdkTaskCancelledException : IOException("The SDK cancelled the operation")
 private data class ConfirmedValue<T>(val value: T)
 private val directCallbacks = Executor { command -> command.run() }
 
@@ -67,7 +68,7 @@ suspend fun <T> Task<T>.confirmed(timeoutMillis: Long = 20000L): T {
         val value = suspendCancellableCoroutine<T> { continuation ->
             addOnSuccessListener(directCallbacks) { if (continuation.isActive) continuation.resume(it) }
             addOnFailureListener(directCallbacks) { if (continuation.isActive) continuation.resumeWithException(it) }
-            addOnCanceledListener(directCallbacks) { continuation.cancel() }
+            addOnCanceledListener(directCallbacks) { if (continuation.isActive) continuation.resumeWithException(SdkTaskCancelledException()) }
         }
         ConfirmedValue(value)
     } ?: throw ConfirmationDeadlineException()
