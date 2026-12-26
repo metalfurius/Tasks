@@ -14,7 +14,7 @@ The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desk
 **Label: Taskify · Prueba. Package: es.codeoverdose.taskify.demo.** It is deliberately separate from the future production application ID. Do not enter important real tasks: nothing is uploaded, but uninstalling or clearing this sandbox removes its local data. No demo data is migrated to the real app implicitly.
 
 ## Build and CI
-Pinned baseline: Gradle **9.6.0** (official distribution SHA-256 `bbaeb2fef8710818cf0e261201dab964c572f92b942812df0c3620d62a529a01`), JDK **21** (JVM bytecode 17), AGP **9.5.3**, AGP built-in Kotlin / Compose compiler **2.2.10**, Compose BOM **2026.12.00**, Android compile **37.1** / target **37**, min **26**. Android SDK compile platform is **37.1** (required by Compose 1.13.1); the UI/upgrade test system image is stable **36**, distinct from the compile/target SDK, build tools **37.0.0**, command-line tools **24.0 / 17093898** (the emulator action uses the same pinned `latest` alias). Activity **1.13.1**, Lifecycle **2.11.1**, AndroidX runner **1.7.0** / JUnit integration **1.3.0** are pinned. This is a verified stable toolchain baseline, not a promise that versions never change.
+Pinned baseline: Gradle **9.6.0** (official distribution SHA-256 `bbaeb2fef8710818cf0e261201dab964c572f92b942812df0c3620d62a529a01`), JDK **21** (JVM bytecode 17), AGP **9.5.3**, explicit built-in Kotlin / Compose compiler **2.4.20**, Compose BOM **2026.12.00**, Android compile **37.1** / target **37**, min **26**. Android SDK compile platform is **37.1** (required by Compose 1.13.1); the UI/upgrade test system image is stable **36**, distinct from the compile/target SDK, build tools **37.0.0**, command-line tools **24.0 / 17093898** (the emulator action uses the same pinned `latest` alias). Activity **1.13.1**, Lifecycle **2.11.1**, AndroidX runner **1.7.0** / JUnit integration **1.3.0** are pinned. This is a verified stable toolchain baseline, not a promise that versions never change.
 
 The [native CI](../.github/workflows/android.yml) downloads the official Gradle distribution and verifies the committed checksum before executing it. No generated or invented wrapper binary is committed. From an SDK/JDK-equipped machine, use that exact installed Gradle distribution:
 
@@ -128,3 +128,7 @@ Firebase Auth 25.0.0 carries Kotlin metadata 2.4. The build therefore explicitly
 higher built-in Kotlin Gradle plugin and matching Compose compiler to 2.4.20, using AGP's documented
 buildscript upgrade mechanism (no kotlin-android plugin or metadata-version-check suppression).
 Both official Maven POMs were checked; hosted CI must validate the resulting toolchain.
+
+Native CI cancels superseded candidates only within the same pull-request workflow/ref group.
+Main validation is never cancelled by this setting, and the final reviewed SHA must still complete
+all existing and new gates. This avoids serializing obsolete emulator runs ahead of the current fix.
