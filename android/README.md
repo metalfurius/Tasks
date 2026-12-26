@@ -46,3 +46,56 @@ The repository serializes across instances and confirms exact persisted content 
 **PWA investment is frozen**, not destructively removed. Existing manifest/install controls remain to preserve published identity and release-integrity checks. No service worker/offline-web expansion or TWA/Capacitor work is planned under the new decision.
 
 Sources: [AGP 9.5 compatibility](https://developer.android.com/build/releases/agp-9-5-0-release-notes), [Compose BOM](https://developer.android.com/develop/ui/compose/bom), [Firebase Google auth](https://firebase.google.com/docs/auth/android/google-signin), [Android signing](https://developer.android.com/studio/publish/app-signing), [GitHub public-runner billing](https://docs.github.com/en/actions/concepts/billing-and-usage).
+
+## AN-02a — real Firebase SDKs, isolated local emulators only
+
+The `firebaseSandbox` module is a **second, emulator-only test APK**, not production Android login.
+Its explicit `Taskify · Emulador` identity and banner distinguish it from both the no-network AN-01 demo
+and the eventual production app. It refuses non-Android-emulator hardware. There is no production
+constructor, endpoint override, Google OAuth UI, Google-services plugin/config or release variant.
+Firebase is manually initialized with fake options for `demo-taskify-native`, then Auth/Firestore are
+pointed to fixed `10.0.2.2:9099/8080`; the host services bind only runner localhost. The original
+`app` module still has no Firebase dependency or INTERNET permission.
+
+This slice supplies a functional native screen with two clearly synthetic **test-account** choices,
+sign-out, a full owner-scoped task list, create with optional local date, edit, complete/reopen and
+confirmed deletion. Writes use server creation timestamps; field-scoped updates preserve existing
+created time and unknown server fields. Compatible history actions are written atomically alongside
+mutations. Server snapshots, session generations, loading/error states and uncertain-result fencing
+prevent a cached/incomplete list being called empty or an old account's result appearing in the new
+session. The bounded test list fails clearly above 200 tasks; it does not silently paginate away data.
+New dates use the device time zone; malformed, out-of-window, DST-gap and ambiguous wall times are
+rejected rather than silently reinterpreted. No production schema or retention policy is changed.
+
+### Evidence required (not asserted until CI executes)
+
+- Native build/JVM/lint/actual API 36 emulator UI and SDK integration, including A→B→A sign-out,
+  list beyond five items, create/edit/complete/reopen/delete, timestamps, unknown-field preservation,
+  foreign read/write denial and server-unavailable versus empty/retry.
+- A real browser using the same pinned Firebase Web SDK 9.23.0 first updates a local fixture; native
+  reads/mutates it; the browser then verifies native results and history. Existing web Validator/task-state
+  helpers check the returned projection. This is **not the published web application's Google sign-in**.
+- Local test rules in `firebaseSandbox/emulators/` are never deployed; their success says nothing about
+  the unknown production rules. Fresh Auth/Firestore emulators are destroyed at the end; no debug logs,
+  passwords, tokens or account database are uploaded.
+- Both APKs' provenance, the unchanged AN-01 UI/upgrade suite, existing web security gates and all 41
+  public web asset hashes/real Jekyll isolation remain required. CI runs on standard public-repo runners.
+- The emulator-only APK is not useful on Pako's phone and is not delivered as a real account app.
+  Google Credential Manager/Firebase registration, certificate ownership, stable signing, production
+  rules compatibility and actual account-safe offline synchronization remain separately accepted work.
+
+### Minimum web-quality native acceptance queue
+
+Do not stop at an accumulating collection of demos. AN-02a makes the adapter/session path testable before
+connecting any real account. Next cuts must bring the supported Google account/UID and one production
+client configuration through its scoped approval gate; complete core task parity (date/edit/delete,
+order, search and history), then stable signing/upgrades, recoverable per-account offline/sync and
+mobile UX/accessibility/error quality. Calendar/Kanban remain later native-first features, with a
+compatible maintained PC client. Preserve real tasks and the existing web entry throughout.
+No new account, registration, permission, backend-rule deployment, credential, charge or Play Store
+publication is implicit in a successful emulator test.
+
+Sources checked 2026-12-26: [Auth Emulator](https://firebase.google.com/docs/emulator-suite/connect_auth),
+[Firestore Emulator](https://firebase.google.com/docs/emulator-suite/connect_firestore),
+[Android Google sign-in](https://firebase.google.com/docs/auth/android/google-signin),
+[Firebase Android releases](https://firebase.google.com/support/release-notes/android).

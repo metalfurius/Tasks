@@ -131,3 +131,122 @@ jobs:
             android/app/build/outputs/androidTest-results/
             android/app/build/reports/
             android/app/build/evidence/
+
+  firebase-emulator:
+    name: Native Firebase identity and task compatibility (emulator only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Install exact Gradle with official pinned checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 3 --proto '=https' --tlsv1.2 https://services.gradle.org/distributions/gradle-9.6.0-bin.zip -o "$RUNNER_TEMP/gradle.zip"
+          echo "bbaeb2fef8710818cf0e261201dab964c572f92b942812df0c3620d62a529a01  $RUNNER_TEMP/gradle.zip" | sha256sum --check --strict
+          unzip -q "$RUNNER_TEMP/gradle.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/gradle-9.6.0/bin" >> "$GITHUB_PATH"
+      - name: Bootstrap the pinned Android command-line SDK
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3
+        with:
+          cmdline-tools-version: '17093898'
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Keep emulator runner on the same pinned command-line SDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned="$ANDROID_HOME/cmdline-tools/17093898"
+          test -x "$pinned/bin/sdkmanager"
+          # The pinned emulator action prepends cmdline-tools/latest to PATH.
+          # Replace only the ephemeral runner alias, not the downloaded tools.
+          if [ -e "$ANDROID_HOME/cmdline-tools/latest" ]; then
+            mv "$ANDROID_HOME/cmdline-tools/latest" "$RUNNER_TEMP/taskify-original-cmdline-tools"
+          fi
+          ln -s "$pinned" "$ANDROID_HOME/cmdline-tools/latest"
+          "$pinned/bin/sdkmanager" --version
+      - name: Install fixed Android SDK packages
+        run: sdkmanager "platforms;android-37.1" "build-tools;37.0.0"
+      - name: Remember JDK 21 for Android Gradle
+        run: echo "TASKIFY_GRADLE_JAVA_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Install existing locked Firebase CLI and browser test tooling
+        run: npm ci
+      - name: Install real Chromium for cross-client Web SDK round trip
+        run: npx playwright install --with-deps chromium
+      - name: Build emulator-only Firebase adapter and its JVM tests/lint
+        working-directory: android
+        run: gradle --no-daemon --stacktrace --info :firebaseSandbox:testDebugUnitTest :firebaseSandbox:lintDebug :firebaseSandbox:assembleDebug :firebaseSandbox:assembleDebugAndroidTest
+      - name: Enable emulator hardware acceleration on the standard runner
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-taskify-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Set up JDK 25 for isolated Firebase emulators
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Real Android account/task UI and Web SDK round trip through local Firebase emulators
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2
+        env:
+          XDG_CONFIG_HOME: ${{ runner.temp }}/taskify-firebase-config
+          FIREBASE_CLI_DISABLE_UPDATE_CHECK: 'true'
+          FIREBASE_TOKEN: ''
+          GOOGLE_APPLICATION_CREDENTIALS: ''
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          WORKFLOW_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        with:
+          api-level: '36'
+          arch: x86_64
+          target: google_apis
+          profile: pixel_2
+          ram-size: 2048M
+          heap-size: 512M
+          disk-size: 4096M
+          pre-emulator-launch-script: |
+            adb start-server
+            "$ANDROID_HOME/emulator/emulator" -accel-check
+          disable-animations: true
+          emulator-options: -no-window -no-snapshot -gpu swangle -noaudio -no-boot-anim -camera-back none
+          script: |
+            adb shell getprop ro.build.version.release
+            adb shell getprop ro.build.version.sdk
+            node node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --config android/firebaseSandbox/emulators/firebase.json --project demo-taskify-native --only auth,firestore "node scripts/native-firebase-roundtrip.mjs"
+      - name: Verify emulator-only APK identity and public provenance
+        env:
+          SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          WORKFLOW_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: python3 android/scripts/firebase-provenance.py
+      - name: Upload emulator-only Firebase test APK
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: taskify-firebase-emulator-${{ github.event.pull_request.head.sha || github.sha }}
+          retention-days: 7
+          if-no-files-found: error
+          path: |
+            android/firebaseSandbox/build/outputs/apk/debug/firebaseSandbox-debug.apk
+            android/firebaseSandbox/build/evidence/apk-provenance.json
+            android/firebaseSandbox/build/evidence/SHA256SUMS.txt
+      - name: Upload synthetic Firebase native evidence, never emulator debug logs or accounts
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: taskify-firebase-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          retention-days: 7
+          if-no-files-found: warn
+          path: |
+            android/firebaseSandbox/build/test-results/
+            android/firebaseSandbox/build/outputs/androidTest-results/
+            android/firebaseSandbox/build/reports/
+            android/firebaseSandbox/build/evidence/

@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-26-native-firebase-emulator",
+  "date": "2026-12-26",
+  "impact": "update",
+  "summary": "Add isolated native Firebase Auth/Firestore emulator account/session and task CRUD compatibility before real identity integration; preserve desktop web and local demo.",
+  "documents": [
+    "README.md"
+  ],
+  "evidence": [
+    "android/README.md",
+    "contracts/README.md",
+    ".github/workflows/android.yml",
+    "android/firebaseSandbox/src/main/java/es/codeoverdose/taskify/emulator/FirebaseTaskAdapter.kt",
+    "android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseJourneyTest.kt",
+    "scripts/native-firebase-roundtrip.mjs"
+  ]
+}

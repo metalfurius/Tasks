@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import pathlib
+import re
 import subprocess
 
 root = pathlib.Path(__file__).resolve().parents[1]
@@ -32,7 +33,7 @@ metadata = {
     "workflowRunUrl": os.environ.get("WORKFLOW_RUN_URL", ""),
     "apkSha256": digest,
     "signing": "ephemeral-ci-debug-key-not-a-stable-release-identity",
-    "certificateSha256": [line.split(": ", 1)[1] for line in certificates.splitlines() if "certificate SHA-256 digest:" in line],
+    "certificateSha256": [line.rsplit(": ", 1)[1].strip().lower() for line in certificates.splitlines() if "certificate SHA-256 digest:" in line],
     "versionCode": 2,
     "googleAuth": False,
     "firebaseProduction": False,
@@ -40,7 +41,7 @@ metadata = {
     "physicalAndroidTested": False,
     "minimumSdk": 26,
 }
-if not metadata["certificateSha256"]:
+if not metadata["certificateSha256"] or any(not re.fullmatch(r"[a-f0-9]{64}", value) for value in metadata["certificateSha256"]):
     raise SystemExit("No verified signing certificate")
 (output / "apk-provenance.json").write_text(json.dumps(metadata, indent=2) + "\n", encoding="utf-8")
 (output / "SHA256SUMS.txt").write_text(digest + "  app-debug.apk\n", encoding="utf-8")

@@ -1,0 +1,33 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+const read = path => fs.readFile(path, 'utf8');
+
+test('emulator SDK module is isolated from the local no-network demo and Pages', async () => {
+    const demo = await read('android/app/build.gradle.kts');
+    const demoManifest = await read('android/app/src/main/AndroidManifest.xml');
+    assert.doesNotMatch(demo, /firebase-(?:auth|firestore)|firebase-bom|google-services/);
+    assert.doesNotMatch(demoManifest, /android.permission.INTERNET/);
+    const sandbox = await read('android/firebaseSandbox/build.gradle.kts');
+    assert.match(sandbox, /applicationId = "es.codeoverdose.taskify.emulator"/);
+    assert.match(sandbox, /withBuildType\("release"\)\)\) \{ it.enable = false/);
+    assert.doesNotMatch(sandbox, /google-services/);
+    const backend = await read('android/firebaseSandbox/src/main/java/es/codeoverdose/taskify/emulator/EmulatorBackend.kt');
+    assert.match(backend, /PROJECT = "demo-taskify-native"/);
+    assert.match(backend, /HOST = "10\.0\.2\.2"/);
+    assert.match(backend, /Build.HARDWARE == "ranchu"/);
+    assert.match(backend, /auth.useEmulator\(HOST, AUTH_PORT\)/);
+    assert.match(backend, /db.useEmulator\(HOST, FIRESTORE_PORT\)/);
+    assert.doesNotMatch(backend, /System.getenv|intent|google-services.json|firebaseapp.com/);
+    const config = JSON.parse(await read('android/firebaseSandbox/emulators/firebase.json'));
+    assert.deepEqual(config.emulators.auth, { host: '127.0.0.1', port: 9099 });
+    assert.deepEqual(config.emulators.firestore, { host: '127.0.0.1', port: 8080 });
+    const pages = await read('_config.yml');
+    assert.match(pages, /- android/);
+    assert.match(pages, /- contracts/);
+    const workflow = await read('.github/workflows/android.yml');
+    assert.match(workflow, /--project demo-taskify-native --only auth,firestore/);
+    assert.doesNotMatch(workflow, /continue-on-error: true|secrets\./);
+    assert.match(workflow, /firebaseSandbox:lintDebug/);
+    assert.match(workflow, /:app:connectedDebugAndroidTest/);
+});
