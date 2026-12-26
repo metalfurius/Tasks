@@ -16,6 +16,9 @@ const documents = host + '/v1/projects/' + project + '/databases/(default)/docum
 const password = 'Local-emulator-only-36!';
 const root = process.cwd();
 const fixture = JSON.parse(await fs.readFile('contracts/task-v1-fixtures.json', 'utf8'));
+// Firestore persists microseconds, not arbitrary nanoseconds; retain a non-millisecond fraction.
+const originalOverdue = { seconds: 1577836800, nanoseconds: 123456000 };
+assert.notEqual(originalOverdue.nanoseconds % 1000000, 0);
 const evidence = 'android/firebaseSandbox/build/evidence';
 await fs.mkdir(evidence, { recursive: true });
 const server = http.createServer((req, res) => {
@@ -67,7 +70,7 @@ try {
         const { id, ...data } = task;
         data.userId = task.userId === fixture.owner ? owners.A : owners.B;
         if (id === 'fixture-7') data.extensionMarker = 'preserve-me';
-        if (id === 'fixture-2') data.dueDate = { seconds: 1577836800, nanoseconds: 123456789 };
+        if (id === 'fixture-2') data.dueDate = { ...originalOverdue };
         const response = await fetch(documents + '/tasks/' + id, {
             method: 'PATCH', headers: { authorization: 'Bearer owner', 'content-type': 'application/json' },
             body: JSON.stringify({ fields: fields(data) }),
@@ -75,22 +78,27 @@ try {
         assert.equal(response.status, 200, 'Local fixture seed failed');
     }
     // Web SDK reads and updates actual emulator documents before native login.
-    await page.evaluate(async () => {
+    const overduePrecisionBefore = await page.evaluate(async () => {
         const { auth, db, authSdk, storeSdk, password } = window.testClient;
         await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-a@example.invalid', password);
         await storeSdk.updateDoc(storeSdk.doc(db, 'tasks', 'fixture-1'), { text: 'Tarea web compatible' });
+        const due = (await storeSdk.getDocFromServer(storeSdk.doc(db, 'tasks', 'fixture-2'))).data().dueDate;
         await authSdk.signOut(auth);
+        return { seconds: due.seconds, nanoseconds: due.nanoseconds };
     });
+    assert.deepEqual(overduePrecisionBefore, originalOverdue, 'Seed must retain supported sub-millisecond precision');
     const result = spawnSync('gradle', [
         '-p', 'android', '--no-daemon', ':firebaseSandbox:connectedDebugAndroidTest',
         '-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true',
     ], { stdio: 'inherit', timeout: 600000, env: { ...process.env, JAVA_HOME: process.env.TASKIFY_GRADLE_JAVA_HOME } });
     assert.equal(result.status, 0, 'Actual Android Firebase UI/integration suite failed');
-    const pull = spawnSync('adb', [
-        'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/firebase-native-journey.png',
-        path.join(root, evidence, 'firebase-native-journey.png'),
-    ], { stdio: 'inherit', timeout: 30000 });
-    assert.equal(pull.status, 0, 'Missing actual emulator screenshot');
+    for (const screenshot of ['firebase-native-journey.png', 'firebase-native-entry.png']) {
+        const pull = spawnSync('adb', [
+            'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/' + screenshot,
+            path.join(root, evidence, screenshot),
+        ], { stdio: 'inherit', timeout: 30000 });
+        assert.equal(pull.status, 0, 'Missing actual emulator screenshot: ' + screenshot);
+    }
     const roundtrip = await page.evaluate(async () => {
         const { auth, db, authSdk, storeSdk, password } = window.testClient;
         const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-a@example.invalid', password);
@@ -117,7 +125,7 @@ try {
     assert.equal(boundary.dueDate, '2026-12-31T23:15:00.000Z');
     const overdue = roundtrip.records.find(task => task.id === 'fixture-2');
     assert.equal(overdue.text, 'Tarea vencida editada sin perder precisión');
-    assert.deepEqual(overdue.duePrecision, { seconds: 1577836800, nanoseconds: 123456789 });
+    assert.deepEqual(overdue.duePrecision, overduePrecisionBefore, 'Native text edit must preserve the exact stored instant');
     for (const action of ['Task created', 'Task edited', 'Task completed', 'Task marked incomplete', 'Task deleted']) {
         assert.ok(roundtrip.actions.includes(action), 'Compatible history action absent: ' + action);
     }

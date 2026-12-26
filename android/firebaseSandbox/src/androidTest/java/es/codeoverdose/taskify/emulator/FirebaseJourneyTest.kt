@@ -142,9 +142,14 @@ class FirebaseJourneyTest {
             scroll(hasText("Android round trip retained"))
             compose.onNodeWithText("Android round trip retained").assertIsDisplayed()
             val evidence = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
-            val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
-            File(evidence, "firebase-native-journey.png").outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
-            bitmap.recycle()
+            fun capture(name: String) {
+                val bitmap = checkNotNull(InstrumentationRegistry.getInstrumentation().uiAutomation.takeScreenshot())
+                File(evidence, name).outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                bitmap.recycle()
+            }
+            capture("firebase-native-journey.png")
+            compose.onNodeWithTag("firebase-list").performScrollToIndex(0)
+            capture("firebase-native-entry.png")
         }
     }
     @Test fun sdkRulesRejectForeignOwnersAndFieldScopedEditsPreserveTimestampAndExtensions() = runBlocking {

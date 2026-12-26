@@ -28,3 +28,11 @@ strings. Field-scoped edits preserve timestamps, identity, optional priority and
 Synthetic test rules enforce authenticated ownership; client `userId` alone is never authorization.
 A real pinned Web SDK/Android SDK round trip supplements the original pure projection fixtures.
 This does not authorize production rules/schema changes, user-data migration or Google login.
+
+Firestore network evidence distinguishes SDK timestamp representation from persisted precision:
+[Firestore dates are stored to microseconds](https://firebase.google.com/docs/firestore/manage-data/data-types),
+with any finer fraction rounded down by the database. The network fixture uses nanos `123456000`
+(a genuine sub-millisecond fraction), captures the exact server read-back before native editing and
+compares seconds/nanoseconds unchanged afterward. It never normalizes the assertion to JavaScript
+Date milliseconds or to the UI's minute display. The SDK-neutral local codec still preserves every
+provided nanosecond in its synthetic projection tests; this does not promise finer database storage.
