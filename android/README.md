@@ -1,6 +1,6 @@
 # Task0s native Android — current personal client and isolated test foundations
 
-The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desktop web client**, on 2026-12-25. The current personal composition and Gravity UI are described in AN-03e through AN-06c below. The original AN-01 section is historical test-foundation documentation, not the current product status.
+The owner chose **Kotlin + Jetpack Compose Android-first, with a maintained desktop web client**, on 2026-12-25. The current personal composition and Gravity UI are described in AN-03e through AN-07a below. The original AN-01 section is historical test-foundation documentation, not the current product status.
 
 ## What this slice does
 - Native launcher, Compose task list, create, complete and reopen.
@@ -1020,3 +1020,35 @@ Mandatory 320dp/150% Compose screenshots/contracts, pure admission/recovery/owne
 real SDK capacity contract and all previous tests/Pages 41-byte-asset isolation remain. The
 private personal prerelease compiles9 (0.9.3-capacity), synthetic same-signer upgrade10. Physical
 Google/device acceptance and stable release remain separate.
+
+
+### AN-07a — History paging without a full-window claim
+
+The live product uses only readHistorySegment/watchHistorySegment with an opaque snapshot
+cursor scoped to exact adapter, SessionTicket and HistoryWindow. Old direct bounded history
+methods are retained only for synthetic compatibility checks; unavailable new transport fails
+closed, never falls back to a full query. The existing query order is timestamp DESC plus the
+SDK's implicit document-name direction; the view filters without re-sorting. All returned
+rows including the +1 lookahead are validated. The unfiltered last visible raw document is
+exclusive cursor; no additional index or production schema change. Fixed civil cutoff/zone
+are model/session-local and refreshed only on leaving/re-entering the view.
+
+The segment is one active bounded SDK query, limit 51/101/151/201/251, explicitly expanded
+from the same anchor. The previous confirmed prefix must match the new read exactly; the old
+listener guards the read until replacement, then the new listener must first confirm matching
+rows/hasMore without cache/pending metadata. Its identity/epoch invalidates queued work on
+change/metadata/error/close/pause/signout/disposal. Initial stale metadata never publishes and
+has a read deadline. At250, explicit older segment replaces prior rows from the last raw cursor;
+no retained anchor chain, no prefetch, no hidden cap at500. Each model keeps at most 250
+rendered history rows and one listener; candidate read result bounded251. Read failure or
+mismatch leaves prior rows/time historical and disables old cursor until deliberate restart
+from the beginning of that exact cutoff. Outside the active segment, backdated/new records
+can change independently and require explicit refresh. No atomic current whole-window claim.
+
+History search shows only the actual loaded segment; no-match is not global and More remains
+reachable. Pure traversal/race/cutoff/owner tests, actual 320dp/150% segment controls and synthetic
+SDK D >500 boundary/cursor/listener tests compare stable traversal with pinned Web SDK. A/B/C
+legacy SDK contracts, 200 task capacity/create admission/WriteFence and prior UI evidence remain.
+No writes, retention changes, production data, paid services, new privileges or Web changes.
+Candidate10 (0.9.4-history), actual synthetic upgrade11; independent exact proof and private signing
+required separately.

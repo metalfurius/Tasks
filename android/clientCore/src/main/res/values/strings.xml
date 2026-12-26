@@ -221,4 +221,14 @@
     <string name="history_fixed_cutoff">Desde %1$s (30 días al abrir esta vista).</string>
     <string name="history_last_confirmed">Última lectura del historial: %1$s. Los resultados son históricos.</string>
     <string name="history_last_known_empty">No había coincidencias en la última lectura de esta ventana. El estado actual no está disponible.</string>
+    <string name="history_restart">Volver al inicio</string>
+    <string name="history_changed">El historial cambió. Actualiza desde el inicio; los registros anteriores son históricos.</string>
+    <string name="history_confirmed_at">Este tramo se confirmó: %1$s.</string>
+    <string name="history_unavailable">No hay una lectura confirmada de este tramo. Actualiza desde el inicio.</string>
+    <string name="history_scope">Tramo %1$d · Cargados: %2$d</string>
+    <string name="history_scope_detail">Búsqueda solo en este tramo, no en todo el historial. No se conservan los tramos anteriores; los cambios fuera de este tramo requieren actualizar.</string>
+    <string name="history_segment_no_matches">Sin coincidencias en los registros cargados de este tramo.</string>
+    <string name="history_load_more">Cargar anteriores</string>
+    <string name="history_older_segment">Mostrar tramo anterior</string>
+    <string name="history_end">Fin de esta lectura. Puedes volver al inicio y actualizar.</string>
 </resources>

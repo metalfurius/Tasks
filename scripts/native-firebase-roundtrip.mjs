@@ -46,7 +46,7 @@ try {
         storeSdk.connectFirestoreEmulator(db, '127.0.0.1', 8080);
         window.testClient = { auth, db, authSdk, storeSdk, password };
         const ids = {};
-        for (const account of ['A', 'B', 'C']) {
+        for (const account of ['A', 'B', 'C', 'D']) {
             const user = await authSdk.createUserWithEmailAndPassword(auth, 'taskify-test-' + account.toLowerCase() + '@example.invalid', password);
             ids[account] = user.user.uid;
             await authSdk.signOut(auth);
@@ -149,7 +149,7 @@ try {
     ], { stdio: 'inherit', timeout: 600000, env: { ...process.env, JAVA_HOME: process.env.TASKIFY_GRADLE_JAVA_HOME } });
     const nativePassed = result.status === 0;
     if (!nativePassed) console.log('Collecting available synthetic screenshots from failed suite; no passing receipt will be written.');
-    for (const nativeEvidence of ['firebase-capacity-contract.json', 'firebase-calendar-contract.json', 'firebase-calendar-stale.png', 'firebase-read-continuity-draft.png', 'firebase-read-continuity-contract.json', 'firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png', 'firebase-native-feedback.png', 'firebase-native-home-density.json', 'firebase-native-focus-target.png', 'firebase-native-gravity-empty.png', 'firebase-native-gravity-error.png', 'firebase-native-date-picker.png', 'firebase-native-time-picker.png', 'firebase-native-date-selected.png', 'firebase-native-date-contract.json', 'firebase-native-theme-light.png', 'firebase-native-theme-sepia.png', 'firebase-native-theme-midnight.png', 'firebase-native-theme-midnight-restored.png', 'firebase-native-theme-dark.png', 'firebase-native-theme-contract.json']) {
+    for (const nativeEvidence of ['firebase-history-paging-contract.json', 'firebase-capacity-contract.json', 'firebase-calendar-contract.json', 'firebase-calendar-stale.png', 'firebase-read-continuity-draft.png', 'firebase-read-continuity-contract.json', 'firebase-native-journey.png', 'firebase-native-entry.png', 'firebase-native-history.png', 'firebase-native-order.png', 'firebase-native-editor.png', 'firebase-native-feedback.png', 'firebase-native-home-density.json', 'firebase-native-focus-target.png', 'firebase-native-gravity-empty.png', 'firebase-native-gravity-error.png', 'firebase-native-date-picker.png', 'firebase-native-time-picker.png', 'firebase-native-date-selected.png', 'firebase-native-date-contract.json', 'firebase-native-theme-light.png', 'firebase-native-theme-sepia.png', 'firebase-native-theme-midnight.png', 'firebase-native-theme-midnight-restored.png', 'firebase-native-theme-dark.png', 'firebase-native-theme-contract.json']) {
         const pull = spawnSync('adb', [
             'pull', '/sdcard/Android/data/es.codeoverdose.taskify.emulator/files/evidence/' + nativeEvidence,
             path.join(root, evidence, nativeEvidence),
@@ -162,6 +162,34 @@ try {
     const nativeDate = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-native-date-contract.json'), 'utf8'));
     const readContinuity = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-read-continuity-contract.json'), 'utf8'));
     assert.deepEqual(readContinuity, { realSdkCommit: true, actualServerReadFailedOffline: true, priorProjectionRetained: true, readOnlyUntilServer: true, noReplay: true, oneCreateOneHistory: true, explicitRecovery: true, durableOffline: false });
+    const historyPaging = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-history-paging-contract.json'), 'utf8'));
+    const { finalIds, ...historyProof } = historyPaging;
+    assert.deepEqual(historyProof, { actualSdk:true, isolatedSyntheticOwner:true, boundaryCounts:[0,49,50,51,100,500,501,563], progressiveLimits:[50,100,150,200,250], rawSdkOrder:true, tiesAndInclusiveCutoff:true, wrongCursorRejected:true, headMiddleTailLive:true, cachePendingNotConfirmed:true, offlineServerReadRejected:true, foreignReadDenied:true, readQueriesNoWrites:true, beforeCutoffRetained:true, productionData:false });
+    assert.equal(finalIds.length, 567); assert.equal(new Set(finalIds).size, 567);
+    // Independently traverse the exact same fixed owner/cutoff with the pinned Web SDK.
+    // Only the synthetic local D owner is used; deployed PC runtime remains unchanged.
+    const webHistoryIds = await page.evaluate(async () => {
+        const { auth, db, authSdk, storeSdk, password } = window.testClient;
+        const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-d@example.invalid', password);
+        const owner = user.user.uid;
+        const base = storeSdk.query(storeSdk.collection(db, 'history'), storeSdk.where('userId','==',owner),
+            storeSdk.where('timestamp','>=',new storeSdk.Timestamp(1600000000,123456000)), storeSdk.orderBy('timestamp','desc'));
+        const ids = []; let after = null;
+        try {
+            for (let i=0;i<20;i++) {
+                const q = after === null ? storeSdk.query(base,storeSdk.limit(51)) : storeSdk.query(base,storeSdk.startAfter(after),storeSdk.limit(51));
+                const snapshot = await storeSdk.getDocsFromServer(q);
+                if(snapshot.metadata.fromCache || snapshot.metadata.hasPendingWrites) throw Error('Unconfirmed Web history');
+                const shown = snapshot.docs.slice(0,50);
+                if(shown.some(doc => doc.data().userId !== owner)) throw Error('Foreign Web history');
+                ids.push(...shown.map(doc => doc.id));
+                if(snapshot.size<=50) return ids;
+                after=shown[shown.length-1];
+            }
+            throw Error('Synthetic Web paging exceeded expected bound');
+        } finally { await authSdk.signOut(auth); }
+    });
+    assert.deepEqual(webHistoryIds, finalIds, 'Exact Android/Web SDK cursor ordering and complete stable synthetic traversal');
     const capacityContract = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-capacity-contract.json'), 'utf8'));
     assert.deepEqual(capacityContract, { actualSdk:true, isolatedSyntheticOwner:true, tasksBeforeCreate:199, tasksFull:200, fullCreateNoWrite:true, existingMutationsAtFull:true, taskOverflowAtLeast:201, taskWatchNoPartial:true, historyFull:500, historyOverflowAtLeast:501, historyWatchNoPartial:true, historyCutoffInclusive:true, taskFixturesCleaned:true, productionData:false });
     const calendarAgenda = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-calendar-contract.json'), 'utf8'));
@@ -273,8 +301,8 @@ try {
         status: 'passed', project, production: false, googleSignIn: false, physicalAndroid: false,
         androidRuntimeApi: 36, taskCount: roundtrip.records.length, nativeWebSdkRoundTrip: true, nativeHomeVisibleRows,
         nativeDatePickerCivil: true, nativeDatePickerDuePrecision: true, nativePersistedDateClear: true, nativeProvisionalDateRotation: true, nativeLocalThemes: nativeThemes.modes, nativeThemeRestored: nativeThemes.restored, nativeThemePrivateDiskPreference: true, nativeThemeRenderedBarContrast: true,
-        realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda, nativeCapacity: capacityContract,
-        historyReadOnly30DayWindow: true, historyConfirmedLiveUpdate: true, historyFixtureCount: roundtrip.recentFixtureIds.length,
+        realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda, nativeCapacity: capacityContract, nativeHistoryPaging: historyProof, historyExactWebSdkOrder: true, historyStableSyntheticRows: finalIds.length,
+        historyReadOnly30DayWindow: true, historyConfirmedLiveChange: true, historyExplicitRefresh: true, historyFixtureCount: roundtrip.recentFixtureIds.length,
         unicodeLiteralTaskSearch: true, historyForeignReadDenied: true,
         nativeWebSdkPendingOrder: true, orderFixtureCount: orderAfter.records.length, pendingOrderIds: expectedOrder,
         orderExistingFieldsPreserved: true, orderNoHistoryMutation: true,

@@ -48,6 +48,12 @@ interface ClientTaskRepository {
     fun watch(ticket: SessionTicket, changed: (List<TaskRecord>?, Exception?, Boolean) -> Unit): ClientSubscription
     suspend fun listHistory(ticket: SessionTicket, cutoff: TaskInstant): List<HistoryRecord>
     fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit): ClientSubscription
+    // The actual product uses bounded ordered segments only. The older bounded methods above
+    // remain direct compatibility probes; there is deliberately NO fallback to a full-list read.
+    suspend fun readHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int): HistorySegment =
+        error("History segment transport unavailable")
+    fun watchHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int,
+        changed: (HistorySegment?, Exception?, Boolean) -> Unit): ClientSubscription = error("History segment transport unavailable")
     suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String
     suspend fun edit(ticket: SessionTicket, id: String, text: String, due: TaskInstant?, changeDue: Boolean = true)
     suspend fun setCompleted(ticket: SessionTicket, id: String, completed: Boolean)

@@ -18,14 +18,12 @@ current product or a migration destination. Read [the native contract](android/R
 for identity, uncertainty, signing, reminder and privacy limits. Desktop web remains available
 at [codeoverdose.es/Tasks](https://codeoverdose.es/Tasks/), with unchanged published assets.
 
-**The next release is a prerelease, not stable 1.0.** Android makes its existing capacity
-boundaries explicit instead of treating a full list as a generic error. A confirmed total
-of 200 tasks includes pending and completed items: new creates stop, while existing supported
-edits, completion/reopening and deliberate deletion remain available. Completion does not free
-a slot. Confirmed overflow reports only a known lower bound, never a fabricated total or
-partial current calendar/list. The last successful same-model owner projection remains
-historical read-only until a complete server retry. History has a distinct 500-record cap
-within its 30-day-at-open browsing window and preserves only that window's prior reading.
+**The next release is a prerelease, not stable 1.0.** History is now a bounded, read-only
+segmented feed rather than rejecting more than 500 recent entries. Each explicit load reads
+and verifies one current segment (50 to 250 ordered entries, one extra lookahead). At 250,
+“Mostrar tramo anterior” advances from the last displayed exact server cursor and replaces
+the retained segment; no cumulative full-history claim or hidden 500 stop. The independent
+200-total-task limit, safe create refusal and task read/write recovery remain unchanged.
 
 ### Gates toward a real 1.0
 
@@ -425,3 +423,42 @@ read-only history, exact retry and safe existing mutations. A/B cross-client evi
 unchanged; the local C audit stays append-only until emulator teardown. Web 41 assets, production
 schema/rules, permissions, storage, signing and cost policy are unchanged. Candidate versionCode
 9 / 0.9.3-capacity, synthetic upgrade 10; no physical-device or stable-1.0 claim.
+
+
+### AN-07a — Bounded native History segments (prerelease)
+
+History uses the existing owner equality, inclusive timestamp cutoff and descending timestamp
+query. The civil 30-day cutoff and display zone are frozen when the browsing view opens. The
+actual Firestore SDK result order (including its implicit descending document-name tie order)
+is preserved through rendering/search. Cursor tokens are opaque, process-only and bound to
+exact adapter, owner ticket, cutoff and browsing generation; they anchor the last delivered
+unfiltered raw document snapshot, never a filtered row or the invisible lookahead. There is
+no new explicit ordering field/index, date quantization, schema/rule change or production data.
+
+Explicit earlier loads reread the current segment at 50/100/150/200/250 plus one lookahead.
+Known old rows must be an exact prefix; a replacement is published only after its single
+confirmed no-pending-writes live query matches the candidate. The previous listener guards the
+in-flight read and is then retired before installing the next. Any active-segment content/order,
+identity or has-more change, failed/stale read or lifecycle pause invalidates its cursor and
+keeps at most its previous confirmed rows as historical. No automatic merge, silent retry or
+head replay. Deliberate refresh returns to the first segment of the exact same frozen cutoff;
+leave/reenter starts a new cutoff. At 250 the next explicit segment replaces the old one, with
+one listener, at most 250 rendered rows / 251 query docs, no unbounded stack or prefetch.
+
+Search is explicitly scoped to loaded rows of this segment and never alters the cursor. Other
+segments are not retained; out-of-segment/backdated changes require refresh, and independent
+page reads cannot provide a globally atomic current history. The terminal marker is the end
+of that confirmed reading, not a total count. A first unavailable read, locally unmatched
+search, historical empty and verified initial empty are distinct. Actual synthetic D SDK
+coverage demonstrates stable ordered traversal beyond 500, exact ties/cutoff, live head/middle/
+tail changes, offline/cache/owner cursor fences and pinned Web SDK agreement. Existing PC web
+has its own historic pagination cutoff inconsistency; deployed Web bytes are untouched, and
+cross-client evidence uses the same explicitly bounded query contract. Task capacity and all
+previous task recovery/security tests remain. The legacy direct 500-bound SDK probe is retained
+for regression evidence, not called by the personal product's new History path.
+
+No new infrastructure, permission, paid configuration or durable storage; page reads are
+bounded but free quota is not a guarantee of unlimited reads. The candidate is versionCode 10
+/ 0.9.4-history, with compiled synthetic same-signer upgrade 11. Actual UI/SDK tests and two
+independent exact reviews, green main and private signature remain required; no stable1.0 or
+physical Google/device claim.

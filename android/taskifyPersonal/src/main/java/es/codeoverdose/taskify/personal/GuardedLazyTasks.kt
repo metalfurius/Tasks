@@ -31,6 +31,16 @@ internal class GuardedLazyTasks(
         repository(ticket).watchHistory(ticket, cutoff) { rows, error, stale ->
             if (gate.accepts(ticket, session.current())) changed(rows, error, stale)
         }
+    override suspend fun readHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int): HistorySegment {
+        val segment = repository(ticket).readHistorySegment(ticket, window, after, limit)
+        repository(ticket) // check the accepted lease again after the suspended SDK read
+        return segment
+    }
+    override fun watchHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int,
+        changed: (HistorySegment?, Exception?, Boolean) -> Unit) =
+        repository(ticket).watchHistorySegment(ticket, window, after, limit) { segment, error, stale ->
+            if (gate.accepts(ticket, session.current())) changed(segment, error, stale)
+        }
     override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?) = repository(ticket).create(ticket, text, due)
     override suspend fun edit(ticket: SessionTicket, id: String, text: String, due: TaskInstant?, changeDue: Boolean) =
         repository(ticket).edit(ticket, id, text, due, changeDue)

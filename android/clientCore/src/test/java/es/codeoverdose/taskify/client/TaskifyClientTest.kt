@@ -83,6 +83,16 @@ class TaskifyClientTest {
             check(ticket); historyWatchers += changed
             return ClientSubscription { closed += 1 }
         }
+        override suspend fun readHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int): HistorySegment {
+            check(ticket); require(after == null && validHistorySegmentLimit(limit)); return HistorySegment(history(ticket.uid), false, null)
+        }
+        override fun watchHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int,
+            changed: (HistorySegment?, Exception?, Boolean) -> Unit): ClientSubscription {
+            check(ticket); require(after == null && validHistorySegmentLimit(limit))
+            val watch: (List<HistoryRecord>?, Exception?, Boolean) -> Unit = { rows, error, stale -> changed(rows?.let { HistorySegment(it, false, null) }, error, stale) }
+            historyWatchers += watch; watch(history(ticket.uid), null, false)
+            return ClientSubscription { closed += 1 }
+        }
         override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String {
             check(ticket); creates += 1
             if (!suppressCreatedRow) records[ticket.uid] = rows(ticket.uid) + TaskRecord("new-" + creates, text.trim(), false, ticket.uid, 1000.0, TaskInstant(2, 0), due)

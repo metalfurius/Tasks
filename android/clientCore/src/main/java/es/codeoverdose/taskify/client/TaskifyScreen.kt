@@ -241,13 +241,23 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
     }
 
     LaunchedEffect(state.uid, tab) {
-        if (state.uid != null && tab == "history") model.openHistory() else model.closeHistory()
+        if (state.uid != null && tab == "history") model.enterHistory() else model.closeHistory()
+    }
+    DisposableEffect(lifecycle, tab) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (tab == "history" && (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP)) model.pauseHistory()
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
     }
     LaunchedEffect(state.formReset) {
         if (consumedFormReset != state.formReset) {
             closeEditor()
             consumedFormReset = state.formReset
         }
+    }
+    LaunchedEffect(state.historySegment) {
+        if (tab == "history") listState.scrollToItem(0)
     }
     LaunchedEffect(state.createRefusedReset) {
         if (consumedCreateRefusal != state.createRefusedReset) {
@@ -698,8 +708,9 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                     item {
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                             Text(stringResource(R.string.history_window), Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                            TextButton(onClick = { retireShownFeedback(); model.openHistory() }, enabled = !state.historyLoading, modifier = Modifier.heightIn(min = 48.dp).testTag("history-retry")) {
-                                Text(stringResource(R.string.refresh))
+                            TextButton(onClick = { retireShownFeedback(); model.openHistory(); scope.launch { listState.scrollToItem(0) } },
+                                enabled = !state.historyLoading && !state.saving, modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp).testTag("history-retry")) {
+                                Text(stringResource(if (state.historySegment > 1 || state.historyChanged || state.historyStale) R.string.history_restart else R.string.refresh))
                             }
                         }
                     }
@@ -708,7 +719,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                         Text(stringResource(R.string.history_loading), Modifier.testTag("history-busy").semantics { liveRegion = LiveRegionMode.Polite })
                     }
                     state.historyCutoff?.let { cutoff -> item(key = "history-cutoff") {
-                        Text(stringResource(R.string.history_fixed_cutoff, formatInstant(cutoff)), style = MaterialTheme.typography.labelSmall,
+                        Text(stringResource(R.string.history_fixed_cutoff, formatInstant(cutoff, state.historyCutoffZone?.let(ZoneId::of) ?: ZoneId.systemDefault())), style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } }
                     if (state.historyStale) item(key = "history-stale") {
@@ -718,22 +729,29 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                     if (state.historyError) item(key = "history-error") {
                         Text(stringResource(taskCopy.historyError), Modifier.testTag("history-error").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
                     }
-                    state.historyOverflowAtLeast?.let { lowerBound -> item(key = "history-capacity-overflow") {
-                        Text(pluralStringResource(R.plurals.history_capacity_overflow, lowerBound, lowerBound, MAX_HISTORY_ITEMS),
-                            Modifier.testTag("history-capacity-overflow").semantics { liveRegion = LiveRegionMode.Polite }, color = MaterialTheme.colorScheme.error)
-                    } }
-                    if (state.historyCapacityFull) item(key = "history-capacity-full") {
-                        Text(pluralStringResource(R.plurals.history_capacity_full, MAX_HISTORY_ITEMS, MAX_HISTORY_ITEMS), Modifier.testTag("history-capacity-full"),
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    if (state.historyChanged) item(key = "history-changed") {
+                        Text(stringResource(R.string.history_changed), Modifier.testTag("history-changed").semantics { liveRegion = LiveRegionMode.Polite },
+                            color = MaterialTheme.colorScheme.error)
                     }
-                    if (state.historyStale) state.historyLastConfirmedAt?.let { stamp -> item(key = "history-last-confirmed") {
-                        Text(stringResource(R.string.history_last_confirmed, confirmationLabel(stamp)), Modifier.testTag("history-last-confirmed"),
+                    state.historyLastConfirmedAt?.let { stamp -> item(key = "history-last-confirmed") {
+                        Text(stringResource(if (state.historyStale) R.string.history_last_confirmed else R.string.history_confirmed_at,
+                            confirmationLabel(stamp)), Modifier.testTag(if (state.historyStale) "history-last-confirmed" else "history-confirmed-at"),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } }
-                    if (state.historyOverflowAtLeast != null) item(key = "history-capacity-web") { CapacityWebLink("history-capacity-web") }
-                    val shownHistory = state.historyCutoff?.let { cutoff -> TaskifyViews.history(state.history, state.uid, cutoff, search) }.orEmpty()
+                    if (!state.historyLoaded && !state.historyLoading && state.historyLastConfirmedAt == null) item(key = "history-unavailable") {
+                        Text(stringResource(R.string.history_unavailable), Modifier.testTag("history-unavailable"))
+                    }
+                    val shownHistory = state.historyCutoff?.let { cutoff -> TaskifyViews.historySegment(state.history, state.uid, cutoff, search) }.orEmpty()
                     if (state.historyLoaded || state.historyLastConfirmedAt != null) {
-                        if (shownHistory.isEmpty() && state.historyLoaded && !state.historyError && !state.historyStale) item { EmptyView(if (search.isBlank()) R.string.history_empty else R.string.no_matches, "history-empty") }
+                        item(key = "history-scope") {
+                            Text(stringResource(R.string.history_scope, state.historySegment, state.history.size), Modifier.testTag("history-scope").semantics { heading() },
+                                style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(stringResource(R.string.history_scope_detail), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        if (shownHistory.isEmpty() && state.historyLoaded && !state.historyError && !state.historyStale) item(key = "history-empty-state") {
+                            if (state.history.isEmpty() && state.historySegment == 1) EmptyView(R.string.history_empty, "history-empty")
+                            else Text(stringResource(R.string.history_segment_no_matches), Modifier.testTag("history-segment-no-matches"))
+                        }
                         if (shownHistory.isEmpty() && state.historyStale && state.historyLastConfirmedAt != null) item {
                             Text(stringResource(R.string.history_last_known_empty), Modifier.testTag("history-last-known-empty"))
                         }
@@ -745,6 +763,16 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                     Text(formatInstant(row.timestamp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                             }
+                        }
+                        if (state.historyHasMore && !state.historyStale) item(key = "history-more") {
+                            TextButton(onClick = { retireShownFeedback(); model.loadOlderHistory() }, enabled = state.canLoadOlderHistory,
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("history-more")) {
+                                Text(stringResource(if (state.historyLimit == HISTORY_SEGMENT_MAX) R.string.history_older_segment else R.string.history_load_more))
+                            }
+                        }
+                        if (state.historyLoaded && !state.historyLoading && !state.historyStale && !state.historyHasMore) item(key = "history-end") {
+                            Text(stringResource(R.string.history_end), Modifier.testTag("history-end"), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 } else {
@@ -970,8 +998,8 @@ private fun EmptyView(label: Int, tag: String) {
     }
 }
 
-private fun formatInstant(value: es.codeoverdose.taskify.demo.TaskInstant): String =
-    Instant.ofEpochSecond(value.seconds, value.nanoseconds.toLong()).atZone(ZoneId.systemDefault())
+private fun formatInstant(value: es.codeoverdose.taskify.demo.TaskInstant, zone: ZoneId = ZoneId.systemDefault()): String =
+    Instant.ofEpochSecond(value.seconds, value.nanoseconds.toLong()).atZone(zone)
         .format(DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm"))
 
 @Composable

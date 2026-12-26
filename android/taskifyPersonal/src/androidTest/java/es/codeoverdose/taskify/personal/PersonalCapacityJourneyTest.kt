@@ -68,27 +68,22 @@ class PersonalCapacityJourneyTest {
 
     private class Rows(private val identity: ClientIdentity, initial: List<TaskRecord>, initialHistory: List<HistoryRecord>) : ClientTaskRepository {
         var records = initial
-        var historyRecords = initialHistory
+        val pages = SyntheticHistoryPages(identity, initialHistory)
+        var historyRecords: List<HistoryRecord>
+            get() = pages.records
+            set(value) { pages.records = value }
         var fullOnCreate: TaskRecord? = null
         var overflowOnCreate: List<TaskRecord>? = null
         var createAttempts = 0
         var writes = 0
-        val cutoffs = mutableListOf<TaskInstant>()
         private var watcher: ((List<TaskRecord>?, Exception?, Boolean) -> Unit)? = null
         var lateWatcher: ((List<TaskRecord>?, Exception?, Boolean) -> Unit)? = null
-            private set
-        private var historyWatcher: ((List<HistoryRecord>?, Exception?, Boolean) -> Unit)? = null
-        var lateHistoryWatcher: ((List<HistoryRecord>?, Exception?, Boolean) -> Unit)? = null
             private set
         private fun admit(ticket: SessionTicket) { check(ticket.uid == identity.uid && ticket.lease == identity.lease) }
 
         fun publishTaskOverflow() {
             check(records.size > MAX_DEMO_TASKS)
             checkNotNull(watcher)(null, ConfirmedCapacityExceeded(CapacityKind.TASKS, records.size), false)
-        }
-        fun publishHistoryOverflow() {
-            check(historyRecords.size > MAX_HISTORY_ITEMS)
-            checkNotNull(historyWatcher)(null, ConfirmedCapacityExceeded(CapacityKind.HISTORY, historyRecords.size), false)
         }
         override fun hasRecovery(ticket: SessionTicket): Boolean { admit(ticket); return false }
         override fun recover(ticket: SessionTicket): Boolean { admit(ticket); return false }
@@ -101,15 +96,15 @@ class PersonalCapacityJourneyTest {
             admit(ticket); watcher = changed; lateWatcher = changed
             return ClientSubscription { if (watcher === changed) watcher = null }
         }
-        override suspend fun listHistory(ticket: SessionTicket, cutoff: TaskInstant): List<HistoryRecord> {
-            admit(ticket); cutoffs += cutoff
-            if (historyRecords.size > MAX_HISTORY_ITEMS) throw ConfirmedCapacityExceeded(CapacityKind.HISTORY, historyRecords.size)
-            return historyRecords
-        }
-        override fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit): ClientSubscription {
-            admit(ticket); historyWatcher = changed; lateHistoryWatcher = changed
-            return ClientSubscription { if (historyWatcher === changed) historyWatcher = null }
-        }
+        override suspend fun listHistory(ticket: SessionTicket, cutoff: TaskInstant): List<HistoryRecord> =
+            error("Product history must use bounded segments")
+        override fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit): ClientSubscription =
+            error("Product history must use bounded segments")
+        override suspend fun readHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int): HistorySegment =
+            pages.read(ticket, window, after, limit)
+        override fun watchHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int,
+            changed: (HistorySegment?, Exception?, Boolean) -> Unit): ClientSubscription =
+            pages.watch(ticket, window, after, limit, changed)
         override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String {
             admit(ticket); createAttempts++
             overflowOnCreate?.let { incoming ->
@@ -347,10 +342,10 @@ class PersonalCapacityJourneyTest {
         } finally { compose.runOnUiThread { store.clear() }; TaskThemePreferences.write(context, original) }
     }
 
-    @Test fun historyCapacityOverflowRetainsExactHistorical500AndFixedCutoffUntilRetry() {
+    @Test fun historyAboveFormer500LimitShowsBoundedHistoricalSegmentAndRetryKeepsFixedCutoff() {
         val original = TaskThemePreferences.read(context)
         TaskThemePreferences.write(context, TaskTheme.DARK)
-        val store = ViewModelStore(); val rows = Rows(owner, tasks(owner, 1), history(owner, 500))
+        val store = ViewModelStore(); val rows = Rows(owner, tasks(owner, 1), history(owner, 501))
         lateinit var vm: TaskifyViewModel
         compose.runOnUiThread { vm = model(store, Session(owner), rows) }
         var density = 1f
@@ -364,50 +359,47 @@ class PersonalCapacityJourneyTest {
             }
             ready(vm, 1)
             node("history").performClick()
-            compose.waitUntil(20_000) { vm.state.value.historyLoaded && vm.state.value.history.size == 500 }
-            scroll("history-capacity-full")
-            assertNull(vm.state.value.historyOverflowAtLeast)
+            compose.waitUntil(20_000) { vm.state.value.historyLoaded && vm.state.value.history.size == HISTORY_PAGE_SIZE }
+            assertTrue(vm.state.value.historyHasMore)
             val before = vm.state.value.history.toList()
             val stamp = checkNotNull(vm.state.value.historyLastConfirmedAt)
             val cutoff = checkNotNull(vm.state.value.historyCutoff)
-            compose.runOnUiThread {
-                rows.historyRecords = before + history(owner, 501).last()
-                rows.publishHistoryOverflow()
-            }
-            compose.waitUntil(20_000) { vm.state.value.historyOverflowAtLeast == 501 && vm.state.value.historyStale }
+            assertEquals(rows.historyRecords.sortedWith(SyntheticHistoryPages.rawOrder).take(50), before)
+            scroll("history-scope").assertTextEquals("Tramo 1 · Cargados: 50")
+            target(scroll("history-more").assertIsEnabled(), density)
+            compose.runOnUiThread { rows.pages.error() }
+            compose.waitUntil(20_000) { vm.state.value.historyStale && vm.state.value.historyError }
             assertEquals(before, vm.state.value.history)
             assertEquals(stamp, vm.state.value.historyLastConfirmedAt)
             assertEquals(cutoff, vm.state.value.historyCutoff)
-            scroll("history-capacity-overflow").assertTextContains("al menos 501", substring = true)
-            node("history-capacity-full").assertDoesNotExist()
             node("history-empty").assertDoesNotExist()
             node("history-last-known-empty").assertDoesNotExist()
+            scroll("history-last-confirmed")
             capture("capacity-history-320.png")
-            scroll("history-last-confirmed").assertTextContains("Última lectura del historial", substring = true)
-            scroll("history-record-000")
             target(scroll("history-retry").assertIsEnabled(), density); node("history-retry").performClick()
-            compose.waitUntil(20_000) { !vm.state.value.historyLoading && vm.state.value.historyOverflowAtLeast == 501 }
-            assertEquals(before, vm.state.value.history); assertEquals(stamp, vm.state.value.historyLastConfirmedAt)
+            compose.waitUntil(20_000) { vm.state.value.historyLoaded && !vm.state.value.historyStale && vm.state.value.history.size == 50 }
+            assertEquals(before, vm.state.value.history)
             assertEquals(cutoff, vm.state.value.historyCutoff)
-            val replacement = before.take(499).map { it.copy(taskText = "Confirmado " + it.id) }
+            val replacement = rows.historyRecords.take(499).map { it.copy(taskText = "Confirmado " + it.id) }
             compose.runOnUiThread { rows.historyRecords = replacement }
             scroll("history-retry").performClick()
-            compose.waitUntil(20_000) { vm.state.value.historyLoaded && !vm.state.value.historyStale && vm.state.value.history.size == 499 }
-            assertEquals(replacement, vm.state.value.history)
-            assertNull(vm.state.value.historyOverflowAtLeast)
+            compose.waitUntil(20_000) {
+                vm.state.value.historyLoaded && !vm.state.value.historyStale &&
+                    vm.state.value.history == replacement.sortedWith(SyntheticHistoryPages.rawOrder).take(50)
+            }
             assertEquals(cutoff, vm.state.value.historyCutoff)
-            assertTrue(rows.cutoffs.size >= 3)
-            assertTrue(rows.cutoffs.all { it == cutoff })
-            node("history-capacity-overflow").assertDoesNotExist(); node("history-last-confirmed").assertDoesNotExist()
+            assertTrue(rows.pages.reads.size >= 3)
+            assertTrue(rows.pages.reads.all { it.window.cutoff == cutoff })
+            node("history-last-confirmed").assertDoesNotExist()
             assertEquals(1, vm.state.value.tasks.size); assertEquals(0, rows.writes)
-            proof("capacity-history-contract.json", """{"history500Complete":true,"history501NotPartial":true,"sameFixedCutoffAcrossRetry":true,"historicalTimestampPreserved":true,"replaced499":true,"taskProjectionIndependent":true,"writes":0}""")
+            proof("capacity-history-contract.json", """{"aboveFormer500LimitAccessible":true,"bounded50Initially":true,"sameFixedCutoffAcrossRetry":true,"historicalTimestampPreserved":true,"explicitRefreshReplaced":true,"taskProjectionIndependent":true,"writes":0}""")
         } finally { compose.runOnUiThread { store.clear() }; TaskThemePreferences.write(context, original) }
     }
 
     @Test fun coldOverflowIsUnavailableWithoutInventingEmptyAndOwnerLeaseResetRejectsLateCallbacks() {
         val firstStore = ViewModelStore(); val secondStore = ViewModelStore()
         val session = Session(owner)
-        val rows = Rows(owner, tasks(owner, 201), history(owner, 501))
+        val rows = Rows(owner, tasks(owner, 201), history(owner, 501)).also { it.pages.failNextRead = true }
         val next = owner.copy(lease = 2)
         val nextRows = Rows(next, emptyList(), emptyList())
         lateinit var first: TaskifyViewModel; lateinit var second: TaskifyViewModel
@@ -423,21 +415,21 @@ class PersonalCapacityJourneyTest {
             assertNull(first.state.value.lastConfirmedAt); assertFalse(first.state.value.loaded)
             scroll("task-capacity-overflow"); node("empty").assertDoesNotExist()
             node("last-confirmed").assertDoesNotExist(); node("add-task").assertIsNotEnabled()
-            // Independent history can report its own cold overflow even if no task set is known.
+            // Independent history can fail its first segment even if task capacity is unavailable.
             node("history").performClick()
-            compose.waitUntil(20_000) { first.state.value.historyOverflowAtLeast == 501 && !first.state.value.historyLoading }
+            compose.waitUntil(20_000) { first.state.value.historyError && !first.state.value.historyLoading }
             assertTrue(first.state.value.history.isEmpty())
             assertNull(first.state.value.historyLastConfirmedAt)
-            scroll("history-capacity-overflow")
+            scroll("history-unavailable")
             node("history-empty").assertDoesNotExist(); node("history-last-confirmed").assertDoesNotExist()
             compose.runOnUiThread { rows.historyRecords = emptyList() }
             scroll("history-retry").performClick()
             compose.waitUntil(20_000) { first.state.value.historyLoaded && first.state.value.history.isEmpty() }
             scroll("history-empty")
             val emptyStamp = checkNotNull(first.state.value.historyLastConfirmedAt)
-            val lateHistory = checkNotNull(rows.lateHistoryWatcher)
-            compose.runOnUiThread { rows.historyRecords = history(owner, 501); rows.publishHistoryOverflow() }
-            compose.waitUntil(20_000) { first.state.value.historyOverflowAtLeast == 501 && first.state.value.historyStale }
+            val lateHistory = checkNotNull(rows.pages.late)
+            compose.runOnUiThread { rows.historyRecords = history(owner, 501); rows.pages.error() }
+            compose.waitUntil(20_000) { first.state.value.historyError && first.state.value.historyStale }
             assertEquals(emptyStamp, first.state.value.historyLastConfirmedAt)
             assertTrue(first.state.value.history.isEmpty())
             scroll("history-last-known-empty")
@@ -450,12 +442,12 @@ class PersonalCapacityJourneyTest {
                 rows.records = tasks(owner, 201); rows.publishTaskOverflow()
                 session.lose()
                 lateTasks(null, ConfirmedCapacityExceeded(CapacityKind.TASKS, 201), false)
-                lateHistory(null, ConfirmedCapacityExceeded(CapacityKind.HISTORY, 501), false)
+                lateHistory(null, IllegalStateException("Late history error"), false)
             }
             wait("signed-out")
             assertTrue(first.state.value.tasks.isEmpty()); assertTrue(first.state.value.history.isEmpty())
             assertNull(first.state.value.lastConfirmedAt); assertNull(first.state.value.historyLastConfirmedAt)
-            assertNull(first.state.value.taskOverflowAtLeast); assertNull(first.state.value.historyOverflowAtLeast)
+            assertNull(first.state.value.taskOverflowAtLeast); assertFalse(first.state.value.historyChanged)
             assertNull(first.state.value.historyCutoff)
             compose.runOnUiThread { chosen.value = second }
             ready(second, 0)
@@ -465,9 +457,9 @@ class PersonalCapacityJourneyTest {
             node("history").performClick()
             compose.waitUntil(20_000) { second.state.value.historyLoaded }
             scroll("history-empty")
-            assertNull(second.state.value.historyOverflowAtLeast)
+            assertFalse(second.state.value.historyChanged); assertFalse(second.state.value.historyHasMore)
             assertEquals(0, rows.writes + nextRows.writes)
-            proof("capacity-contract.json", """{"cold201UnavailableNotEmpty":true,"cold501UnavailableNotEmpty":true,"emptyOnlyAfterCompleteRead":true,"knownEmptyBecomesHistorical":true,"exactOwnerLeaseReset":true,"lateCallbacksRejected":true,"independentHistory":true,"navigationWrites":0,"syntheticOnly":true}""")
+            proof("capacity-contract.json", """{"cold201UnavailableNotEmpty":true,"coldHistoryReadUnavailableNotEmpty":true,"emptyOnlyAfterCompleteRead":true,"knownEmptyBecomesHistorical":true,"exactOwnerLeaseReset":true,"lateCallbacksRejected":true,"independentHistory":true,"navigationWrites":0,"syntheticOnly":true}""")
         } finally { compose.runOnUiThread { firstStore.clear(); secondStore.clear() } }
     }
 }

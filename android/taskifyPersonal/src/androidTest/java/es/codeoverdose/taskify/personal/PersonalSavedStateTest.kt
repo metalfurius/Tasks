@@ -55,6 +55,13 @@ class PersonalSavedStateTest {
         override fun watch(ticket: SessionTicket, changed: (List<TaskRecord>?, Exception?, Boolean) -> Unit) = ClientSubscription {}
         override suspend fun listHistory(ticket: SessionTicket, cutoff: TaskInstant) = emptyList<HistoryRecord>()
         override fun watchHistory(ticket: SessionTicket, cutoff: TaskInstant, changed: (List<HistoryRecord>?, Exception?, Boolean) -> Unit) = ClientSubscription {}
+        override suspend fun readHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int): HistorySegment {
+            check(after == null && validHistorySegmentLimit(limit)); return HistorySegment(emptyList(), false, null)
+        }
+        override fun watchHistorySegment(ticket: SessionTicket, window: HistoryWindow, after: HistoryCursor?, limit: Int,
+            changed: (HistorySegment?, Exception?, Boolean) -> Unit): ClientSubscription {
+            check(after == null && validHistorySegmentLimit(limit)); changed(HistorySegment(emptyList(), false, null), null, false); return ClientSubscription {}
+        }
         override suspend fun create(ticket: SessionTicket, text: String, due: TaskInstant?): String = error("No writes")
         override suspend fun edit(ticket: SessionTicket, id: String, text: String, due: TaskInstant?, changeDue: Boolean) { error("No writes") }
         override suspend fun setCompleted(ticket: SessionTicket, id: String, completed: Boolean) { error("No writes") }

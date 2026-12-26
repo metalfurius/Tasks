@@ -799,7 +799,7 @@ class FirebaseJourneyTest {
             val gate = SessionGate()
             val ticket = checkNotNull(gate.change(clients.session.current()))
             val adapter = FirebaseTaskAdapter(clients.auth, clients.db, gate, clients.writes) { clients.session.current() }
-            val rows = adapter.listHistory(ticket, TaskifyViews.cutoff())
+            val rows = adapter.readHistorySegment(ticket, HistoryWindow(TaskifyViews.cutoff(), "sdk-small-history-proof"), null, HISTORY_PAGE_SIZE).rows
             assertTrue(rows.size >= 7)
             val fixtureRows = rows.filter { it.id.startsWith("view-history-a-") }
             assertEquals((7 downTo 1).map { "view-history-a-" + it }, fixtureRows.map { it.id })
@@ -817,14 +817,18 @@ class FirebaseJourneyTest {
             compose.onNodeWithText("Hístoria 🐙 <script>literal</script>").assertIsDisplayed()
             compose.onAllNodesWithText("Actividad privada B").assertCountEquals(0)
             type("search", "actividad vencida")
-            scroll(hasTestTag("history-empty"))
-            compose.onNodeWithTag("history-empty").assertIsDisplayed()
+            scroll(hasTestTag("history-segment-no-matches"))
+            compose.onNodeWithTag("history-segment-no-matches").assertIsDisplayed()
             click("clear-search")
-            // An out-of-band SDK write is observed through confirmed realtime history, without tab refresh.
+            // An out-of-band SDK write is detected, but the old segment remains historical
+            // until explicit refresh. Never merge a different query moment into the old page.
             clients.db.collection("history").document("history-live-proof").set(mapOf(
                 "userId" to ticket.uid, "action" to "Task edited", "taskText" to "Actualización en vivo",
                 "timestamp" to com.google.firebase.firestore.FieldValue.serverTimestamp(),
             )).confirmed()
+            waitVisible("history-changed")
+            compose.onAllNodesWithText("Actualización en vivo").assertCountEquals(0)
+            click("history-retry"); waitHistoryReady()
             type("search", "actualización en vivo")
             compose.waitUntil(20000) {
                 try {
@@ -859,8 +863,8 @@ class FirebaseJourneyTest {
             openSearch()
             assertEquals("", compose.onNodeWithTag("search").fetchSemanticsNode().config[SemanticsProperties.EditableText].text)
             type("search", "hístoria")
-            scroll(hasTestTag("history-empty"))
-            compose.onNodeWithTag("history-empty").assertIsDisplayed()
+            scroll(hasTestTag("history-segment-no-matches"))
+            compose.onNodeWithTag("history-segment-no-matches").assertIsDisplayed()
             click("sign-out")
         }
     }
