@@ -55,7 +55,7 @@ fun TaskifyApp(model: TaskifyViewModel, onThemeMode: (Boolean) -> Unit = {}) {
     var themeId by rememberSaveable { mutableStateOf(TaskThemePreferences.read(context).id) }
     val theme = TaskTheme.fromId(themeId)
     val scheme = remember(theme) { theme.colorScheme() }
-    LaunchedEffect(theme) { onThemeMode(theme.dark) }
+    SideEffect { onThemeMode(theme.dark) }
     MaterialTheme(colorScheme = scheme) {
         val state by model.state.collectAsStateWithLifecycle()
         key(state.uid, state.sessionLease) {

@@ -390,19 +390,25 @@ The account menu now offers Light/Dark/Sepia/Midnight appearances based on the f
 desktop CSS themes. More legible foreground accents/outlines are intentional native adaptations
 of those palettes, not changes to the web CSS. The preference is a single validated enum saved in
 app-private SharedPreferences, independent of UID, tasks and backend; the default remains Dark.
-Changing appearance does not mutate tasks, account state, or Firestore. Status/navigation icon
-appearance follows the theme; all four palettes have explicit foreground/background contrast
-tests and actual API36 screenshots, with selection preserved after recreation and a newly
-launched Activity. No new library, network permission or cloud preference transfer.
+Changing appearance does not mutate tasks, account state, or Firestore. The Activity reapplies
+the current theme's system-bar style on a palette change and when regaining window focus after
+dialogs/menus, rather than retaining the old creation-time style. All four palettes have
+explicit foreground/background contrast tests and actual API36 screenshots. The test checks
+rendered status and navigation inset pixels (at least 3:1 icon contrast in the expected polarity
+on the selected background), not solely controller flags, with a bounded wait for SystemUI's
+actual surface. Selection is preserved after recreation and a freshly launched Activity; the
+synthetic app-private preference file is checked on disk after selection (not a claim of real
+process death/physical restart). Midnight is checked again after launching the Activity anew. No new library, network permission or cloud preference transfer.
 The unconfigured candidate cannot offer account/settings/task controls and stays fail closed.
 
 Real native journeys exercise a calendar against an unchanged overdue task, cancellation and
-recreation while selecting a date, 24-hour clock/alternate native input, explicit clear, actual
-create/edit date, unchanged creation timestamp, expected exact local civil timestamp read back
+recreation while selecting a date, 24-hour clock/alternate native input, explicit persisted clear/read-back with same record and creation
+timestamp, actual create/edit date, selected nondefault calendar and provisional time rotation,
+expected exact local civil timestamp read back
 by the Web SDK, and all four visual themes without account task changes. The Home still must
 show at least four fully visible normal rows above the FAB. Screenshot capture now waits for
 applied display frames before saving, including the successful personality strip, native calendar,
-clock, selected date and each appearance. Actual physical-device, broad font-scale/landscape and
+clock, selected date and each appearance. A transient local Auth SDK error is retried once only through the visible signed-out UI after verifying the error and absence of both accepted and raw account; all successful owner/task assertions remain required. Actual physical-device, broad font-scale/landscape and
 Google/Firebase production verification are not claimed. Remaining actual web parity includes
 foreground upcoming/overdue notices, bulk cleanup and richer ordering gestures; real auth,
 signing/private update and crash-durable operations remain separate gates.

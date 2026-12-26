@@ -15,6 +15,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
@@ -100,10 +102,13 @@ internal fun TaskDueControl(
         DatePickerDialog(
             onDismissRequest = ::discardSelection,
             confirmButton = {
+                val focus = LocalFocusManager.current
+                val keyboard = LocalSoftwareKeyboardController.current
                 val chosen = pickerState.selectedDateMillis
                 TextButton(
                     onClick = {
                         if (chosen != null && selectable.isSelectableDate(chosen)) {
+                            focus.clearFocus(); keyboard?.hide()
                             pendingDay = chosen
                             pickerError = null
                             onStage("time")
@@ -113,7 +118,13 @@ internal fun TaskDueControl(
                     modifier = Modifier.testTag("date-next"),
                 ) { Text(stringResource(R.string.choose_time)) }
             },
-            dismissButton = { TextButton(onClick = ::discardSelection, modifier = Modifier.testTag("cancel-date-picker")) { Text(stringResource(R.string.cancel)) } },
+            dismissButton = {
+                val focus = LocalFocusManager.current
+                val keyboard = LocalSoftwareKeyboardController.current
+                TextButton(onClick = { focus.clearFocus(); keyboard?.hide(); discardSelection() }, modifier = Modifier.testTag("cancel-date-picker")) {
+                    Text(stringResource(R.string.cancel))
+                }
+            },
         ) {
             DatePicker(state = pickerState, modifier = Modifier.testTag("calendar-picker"),
                 title = { Text(stringResource(R.string.choose_date), Modifier.padding(start = 24.dp, end = 12.dp, top = 16.dp), style = MaterialTheme.typography.titleMedium) })
@@ -127,7 +138,8 @@ internal fun TaskDueControl(
                 Column(Modifier.verticalScroll(rememberScrollState()).testTag("time-picker-dialog"),
                     verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(stringResource(R.string.date_local_zone, zone.id), style = MaterialTheme.typography.bodySmall)
-                    Text(TaskDatePolicy.pickerDay(pendingDay).toString(), style = MaterialTheme.typography.titleMedium)
+                    Text(TaskDatePolicy.summarize(TaskDatePolicy.pickerCivil(pendingDay, 0, 0)).substringBefore(" · "),
+                        style = MaterialTheme.typography.titleMedium, modifier = Modifier.testTag("time-date-summary"))
                     if (inputMode) TimeInput(state = timeState, modifier = Modifier.testTag("time-input"))
                     else TimePicker(state = timeState, modifier = Modifier.testTag("time-clock"))
                     TextButton(onClick = { inputMode = !inputMode; pickerError = null }, modifier = Modifier.testTag("toggle-time-input")) {
@@ -140,26 +152,34 @@ internal fun TaskDueControl(
                 }
             },
             confirmButton = {
+                val focus = LocalFocusManager.current
+                val keyboard = LocalSoftwareKeyboardController.current
                 TextButton(onClick = {
                     try {
                         val chosen = TaskDatePolicy.pickerCivil(pendingDay, timeState.hour, timeState.minute)
                         // A no-op selection keeps the existing exact instant (including seconds,
                         // nanos or an overlap offset). A newly chosen civil time is always validated.
                         if (chosen != date) TaskDatePolicy.parseDue(chosen, zone)
+                        focus.clearFocus(); keyboard?.hide()
                         onDate(chosen)
                         discardSelection()
                     } catch (failure: DueDateException) { pickerError = failure.problem }
-                }, enabled = timeState.isInputValid, modifier = Modifier.testTag("apply-date")) {
+                }, enabled = !inputMode || timeState.isInputValid, modifier = Modifier.testTag("apply-date")) {
                     Text(stringResource(R.string.apply_date))
                 }
             },
             dismissButton = {
+                val focus = LocalFocusManager.current
+                val keyboard = LocalSoftwareKeyboardController.current
                 Row {
                     TextButton(onClick = {
-                        if (timeState.isInputValid) { pendingHour = timeState.hour; pendingMinute = timeState.minute }
+                        focus.clearFocus(); keyboard?.hide()
+                        if (!inputMode || timeState.isInputValid) { pendingHour = timeState.hour; pendingMinute = timeState.minute }
                         pickerError = null; onStage("date")
                     }, modifier = Modifier.testTag("time-back")) { Text(stringResource(R.string.back_to_date)) }
-                    TextButton(onClick = ::discardSelection, modifier = Modifier.testTag("cancel-time-picker")) { Text(stringResource(R.string.cancel)) }
+                    TextButton(onClick = { focus.clearFocus(); keyboard?.hide(); discardSelection() }, modifier = Modifier.testTag("cancel-time-picker")) {
+                        Text(stringResource(R.string.cancel))
+                    }
                 }
             },
         )

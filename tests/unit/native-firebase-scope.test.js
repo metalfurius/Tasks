@@ -40,11 +40,12 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(screen, /TaskDueControl\(/);
     assert.match(screen, /model.edit\(id, draft, date, originalDate, ZoneId.of\(editorZoneId\)\)/);
     assert.match(screen, /TaskThemePreferences.write\(context, selection\)/);
+    assert.match(screen, /SideEffect \{ onThemeMode\(theme.dark\) \}/);
     const picker = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskDuePicker.kt');
     assert.match(picker, /DatePickerDialog\(/);
     assert.match(picker, /TimePicker\(/);
     assert.match(picker, /TimeInput\(/);
-    assert.match(picker, /enabled = timeState.isInputValid/);
+    assert.match(picker, /enabled = !inputMode \|\| timeState.isInputValid/);
     const datePolicy = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskDatePolicy.kt');
     assert.match(datePolicy, /atOffset\(ZoneOffset.UTC\).toLocalDate\(\)/);
     assert.match(datePolicy, /getValidOffsets\(date\)/);
@@ -64,6 +65,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(candidateManifest, /android:allowBackup="false"/);
     const candidateEntry = await read('android/taskify/src/main/java/es/codeoverdose/taskify/TaskifyActivity.kt');
     assert.match(candidateEntry, /ClientProfile.CANDIDATE_UNCONFIGURED/);
+    assert.match(candidateEntry, /SystemBarStyle.auto\(transparent, transparent\) \{ darkBars \}/);
+    assert.match(candidateEntry, /if \(hasFocus\) applyThemeBars\(\)/);
     assert.doesNotMatch(candidateEntry, /FirebaseApp|FirebaseAuth|CredentialManager|EmulatorBackend/);
     const manifest = await read('android/firebaseSandbox/src/main/AndroidManifest.xml');
     assert.match(manifest, /android:allowBackup="false"/);

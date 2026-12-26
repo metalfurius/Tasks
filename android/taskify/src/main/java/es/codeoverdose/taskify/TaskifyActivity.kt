@@ -25,19 +25,38 @@ class TaskifyActivity : ComponentActivity() {
             }
         }
     }
+    private var darkBars = true
+
+    private fun applyThemeBars() {
+        val transparent = android.graphics.Color.TRANSPARENT
+        // The configuration listener retains this detector; it must read the current
+        // palette, not the theme chosen at Activity creation.
+        val style = SystemBarStyle.auto(transparent, transparent) { darkBars }
+        enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !darkBars
+            isAppearanceLightNavigationBars = !darkBars
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val transparent = android.graphics.Color.TRANSPARENT
-        val initial = if (TaskThemePreferences.read(applicationContext).dark) SystemBarStyle.dark(transparent)
-            else SystemBarStyle.light(transparent, transparent)
-        enableEdgeToEdge(statusBarStyle = initial, navigationBarStyle = initial)
+        darkBars = TaskThemePreferences.read(applicationContext).dark
+        applyThemeBars()
         setContent {
             TaskifyApp(model) { dark ->
-                WindowCompat.getInsetsController(window, window.decorView).apply {
-                    isAppearanceLightStatusBars = !dark
-                    isAppearanceLightNavigationBars = !dark
+                if (darkBars != dark) {
+                    darkBars = dark
+                    applyThemeBars()
                 }
             }
         }
+    }
+
+    // Dialogs/menus have their own Window. When the app regains focus, restore the
+    // current app palette after SystemUI drops the dialog's previous appearance.
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyThemeBars()
     }
 }
