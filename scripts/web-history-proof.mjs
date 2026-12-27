@@ -116,7 +116,10 @@ export async function runDesktopHistoryBrowserProof({page,phase,evidence,ownerB}
         assert.equal((await state()).rows.length,50);
         assert.equal(await page.locator('#history-rows .history-item').count(),50);
         assert.match(await page.locator('#history-read-status').textContent(),/Last server-confirmed read/);
-        assert.match(await page.locator('#history-scope').textContent(),/Search matches only this loaded segment/);
+        const scope=page.locator('#history-tasks .history-scope');
+        assert.equal(await scope.count(),1);
+        assert.equal(await scope.isVisible(),true);
+        assert.match(await scope.textContent(),/Search matches only this loaded segment/);
         assert.equal(await page.locator('#history-rows script,#history-rows b').count(),0,'Stored markup must remain literal');
         await search.fill('not a match anywhere in F');
         await page.waitForFunction(()=>document.querySelector('#history-rows .empty-state')?.textContent?.includes('loaded segment'));
