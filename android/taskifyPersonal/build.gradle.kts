@@ -7,9 +7,9 @@ plugins {
 // No private file, build property, environment variable or secret can configure it.
 val enableTemplate = providers.gradleProperty("taskifyPersonalTemplate").orNull == "true"
 val upgradeProbe = providers.gradleProperty("taskifyPersonalTemplateUpgradeProbe").orNull
-check(upgradeProbe == null || (enableTemplate && upgradeProbe == "12" &&
+check(upgradeProbe == null || (enableTemplate && upgradeProbe == "13" &&
     providers.environmentVariable("GITHUB_ACTIONS").orNull == "true")) {
-    "Only the public synthetic upgrade probe may compile version 12"
+    "Only the public synthetic upgrade probe may compile version 13"
 }
 check(!providers.gradleProperty("taskifyPersonalEnable").isPresent &&
     !providers.gradleProperty("taskifyPersonalConfigFile").isPresent) {
@@ -30,8 +30,8 @@ android {
         applicationId = "es.codeoverdose.taskify"
         minSdk = 26
         targetSdk = 37
-        versionCode = if (upgradeProbe == "12") 12 else 11
-        versionName = "0.9.5-kanban"
+        versionCode = if (upgradeProbe == "13") 13 else 12
+        versionName = "0.9.6-locales"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     flavorDimensions += "connection"
@@ -54,6 +54,15 @@ android {
             signingConfig = null
         }
     }
+    // Every supported language ships offline in this APK; no Play Core downloads.
+    bundle { language { enableSplit = false } }
+    // AGP's supported locale generation owns the API-33 manifest attribute.
+    // Exclude unsupported language families inherited from SDK resources.
+    androidResources {
+        generateLocaleConfig = true
+        localeFilters += listOf("es", "en", "fr")
+    }
+    sourceSets.getByName("main").kotlin.directories.add("../platformLocale/src/main/kotlin")
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -93,6 +102,9 @@ dependencies {
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.11.0")
     androidTestImplementation("androidx.test:runner:1.7.0")
     androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    // The genuine selected-day semantics test uses the same bundled Material3
+    // formatter. clientCore's implementation dependency is not exposed to tests.
+    androidTestImplementation("androidx.compose.material3:material3")
     androidTestImplementation("androidx.compose.ui:ui-test-junit4")
     debugImplementation("androidx.compose.ui:ui-test-manifest")
 }

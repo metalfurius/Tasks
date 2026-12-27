@@ -327,7 +327,7 @@ class FirebaseJourneyTest {
             // At a month boundary, move forward only if the exact target isn't already
             // present in the actual displayed month; never select the default today instead.
             if (compose.onAllNodes(cell).fetchSemanticsNodes().isEmpty() && day.month != LocalDate.now().month) {
-                compose.onNodeWithContentDescription("next month", substring = true, ignoreCase = true).assertIsDisplayed().assertIsEnabled().performClick()
+                compose.onNodeWithContentDescription("mes siguiente", substring = true, ignoreCase = true).assertIsDisplayed().assertIsEnabled().performClick()
             }
             waitFor(cell)
             compose.onAllNodes(cell).assertCountEquals(1)

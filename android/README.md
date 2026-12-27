@@ -1101,3 +1101,36 @@ the same synthetic data. No A/B/C/D fixture or desktop runtime changes, no new b
 rules, persistence, permissions or paid services. Candidate versionCode 11 / 0.9.5-kanban,
 with separately compiled offline synthetic same-signer upgrade12. The private configured
 signed release, physical device and actual Google consent remain separate acceptance.
+
+## TF-04c — Native Android localization
+
+The prerelease candidate versionCode 12 / 0.9.6-locales exposes Spanish, English and French
+on actual Android screens. AGP generates the compiled locale config for exactly the es/en/fr choices (Spanish unqualified fallback); in the signed-out
+screen and the existing account menu, Language opens native Android Settings (per-app on
+API 33+, system on API 26–32). Android owns the preference and Activity recreation. Explicit
+Spanish resources equal the base/fallback copy; unsupported locale preferences fall back to
+the first supported Android language or Spanish if none. AGP may omit the optional
+`defaultLocale` metadata in a versioned resource; the actual compiled locale-config
+values must each contain exactly es/en/fr, any declared default must be Spanish,
+and at least one value must declare it. This does not guarantee a non-null Android
+`LocaleConfig.getDefaultLocale()` on every API. The app's explicit effective-locale policy
+and Spanish base resources provide the app fallback independently. The shared APK application context factory is compiled into each actual client application
+with language splits disabled, so all locale copy is available offline without an on-demand download.
+The shared Compose resource context and date formatters use that effective locale without changing process-global Locale, owner,
+task/history content, canonical input, exact timestamp/nanosecond, search, timezone, order
+or write/ACK behavior. History's fixed zone/ISO numeric 24h labels remain unambiguous.
+
+Application-owned resources include safety, coverage boundaries, errors, accessibility,
+Glad0s personality, four themes, Calendar/Kanban/history and reminder settings. Notification
+body/title/public text use the effective locale at delivery, and the name/description of an
+already enabled channel refresh when returning to the app; neither consent nor scheduling
+changes, and no new channel is created solely because of language. Old posted notifications
+are not rewritten. The public Material3 DatePicker state and formatter receive the effective locale, with saved civil selection/month/input mode preserved across recreation. Time controls remain 24h and numeric; Android/Google system dialogs and system keyboard localization are platform/provider controlled.
+
+CI validates resource keys/plural categories/indexed formats and explicit Spanish parity;
+legacy synthetic assertions use a deliberate ES app locale rather than changing production
+defaults. Real PersonalActivity locale changes and compact UI evidence verify actual
+ES/EN/FR and unsupported fallback, preserved accepted synthetic owner/tasks/history and
+reminder channel settings. Offline signed synthetic template 12→13 tests actual retained
+French OS locale and unchanged installer identity. This is not a physical-device, old-API
+or real account claim; desktop localization remains pending and all 41 web assets unchanged.

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="personal_app_name">Task0s</string>
+    <string name="reminder_channel">Rappels locaux de Task0s</string>
+    <string name="reminder_channel_detail">Rappels indicatifs basés sur votre dernière liste confirmée</string>
+    <string name="reminder_title">Task0s · Rappel</string>
+    <string name="reminder_body">L’horloge a fait sa part. D’après votre dernière liste confirmée, vous devriez consulter Task0s.</string>
+    <string name="reminder_generic_public">Consultez Task0s.</string>
+</resources>

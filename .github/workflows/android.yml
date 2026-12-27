@@ -223,6 +223,7 @@ jobs:
           script: |
             adb shell getprop ro.build.version.release
             adb shell getprop ro.build.version.sdk
+            bash android/scripts/set-test-locale.sh firebase
             node node_modules/firebase-tools/lib/bin/firebase.js emulators:exec --config android/firebaseSandbox/emulators/firebase.json --project demo-taskify-native --only auth,firestore "node scripts/native-firebase-roundtrip.mjs"
       - name: Verify emulator-only APK identity and public provenance
         env:
@@ -308,6 +309,8 @@ jobs:
             echo "Unexpected accepted private configuration property"; exit 1
           fi
           grep -Fq 'Private metadata is not accepted by the template build' "$RUNNER_TEMP/taskify-disabled-build.txt"
+      - name: Check exact ES/EN/FR resource and placeholder completeness
+        run: python3 android/scripts/check-locale-resources.py
       - name: Build common client and unconfigured candidate, JVM contracts and lint
         working-directory: android
         run: gradle --no-daemon --stacktrace --info :clientCore:testDebugUnitTest :clientCore:lintDebug :firebaseClient:lintDebug :taskify:lintDebug :taskify:assembleDebug :taskify:assembleDebugAndroidTest :googleIdentity:testDebugUnitTest :googleIdentity:lintDebug :googleIdentity:assembleDebug :googleIdentity:assembleDebugAndroidTest :taskifyPersonal:testFixtureDebugUnitTest :taskifyPersonal:lintFixtureDebug :taskifyPersonal:assembleFixtureDebug :taskifyPersonal:assembleFixtureDebugAndroidTest
@@ -316,7 +319,7 @@ jobs:
       - name: Build exact nondebuggable unconfigured unsigned personal template
         working-directory: android
         run: gradle --no-daemon --stacktrace :taskifyPersonal:lintPersonalRelease :taskifyPersonal:assemblePersonalRelease -PtaskifyPersonalTemplate=true
-      - name: Verify public unsigned template and preserve exact version-eleven artifact
+      - name: Verify public unsigned template and preserve exact version-twelve artifact
         env:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           WORKFLOW_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
@@ -343,6 +346,7 @@ jobs:
           emulator-options: -no-window -no-snapshot -gpu swangle -noaudio -no-boot-anim -camera-back none
           script: |
             adb shell getprop ro.build.version.sdk
+            bash android/scripts/set-test-locale.sh candidate
             gradle -p android --no-daemon :taskify:connectedDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true
             mkdir -p android/taskify/build/evidence
             adb pull /sdcard/Android/data/es.codeoverdose.taskify/files/evidence/candidate-unconfigured.png android/taskify/build/evidence/candidate-unconfigured.png
@@ -351,10 +355,13 @@ jobs:
             gradle -p android --no-daemon :googleIdentity:connectedDebugAndroidTest
             # The actual personal composition and shared UI compile, but this run uses
             # a separately packaged no-network synthetic fixture, never a real release.
+            # The historical proof is Spanish; new tests switch the real app
+            # through all three locales and restore this explicit OS preference.
+            bash android/scripts/set-test-locale.sh fixture
             gradle -p android --no-daemon :taskifyPersonal:connectedFixtureDebugAndroidTest -Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true || { mkdir -p android/taskifyPersonal/build/evidence; adb pull /sdcard/Android/data/es.codeoverdose.taskify.personalfixture/files/evidence/ android/taskifyPersonal/build/evidence/ || true; exit 1; }
             mkdir -p android/taskifyPersonal/build/evidence
             adb pull /sdcard/Android/data/es.codeoverdose.taskify.personalfixture/files/evidence/ android/taskifyPersonal/build/evidence/
-            for proof in kanban-move-contract.json kanban-navigation-contract.json kanban-stale-contract.json kanban-wide-contract.json kanban-320-font.png kanban-stale.png kanban-wide.png history-paging-contract.json history-read-continuity-contract.json history-boundary-contract.json history-owner-contract.json history-segment-320.png history-stale-320.png history-more-320.png capacity-contract.json capacity-create-contract.json capacity-editor-overflow-contract.json capacity-task-contract.json capacity-history-contract.json capacity-full-320.png capacity-overflow-320.png capacity-history-320.png calendar-contract.json calendar-compact-contract.json calendar-stale-contract.json calendar-edit-contract.json calendar-owner-contract.json calendar-agenda-dark.png calendar-agenda-light.png calendar-agenda-sepia.png calendar-agenda-midnight.png calendar-320-font.png calendar-stale.png read-continuity-delete-contract.json read-continuity-delete.png read-continuity-contract.json read-continuity-last-known.png read-continuity-editor.png read-continuity-recovered.png gravity-motion-contract.json gravity-haptics-contract.json gravity-search-ime-contract.json gravity-motion-search-ime-shown.png gravity-motion-search-ime-hidden.png gravity-motion-searched-feedback.png gravity-motion-selection-before.png gravity-motion-selection-intermediate.png gravity-motion-selection-settled.png gravity-motion-selection-zero-scale.png gravity-motion-theme-snap.png gravity-motion-theme-snap-reverse.png gravity-motion-pressed.png local-reminder-contract.json local-reminder-settings.png local-reminder-notification.png gravity-e-native-dark.png gravity-e-native-light.png gravity-e-native-sepia.png gravity-e-native-midnight.png gravity-e-fidelity-contract.json gravity-e-320-font.png gravity-e-320-font-light.png gravity-e-320-font-sepia.png; do test -s "android/taskifyPersonal/build/evidence/evidence/$proof" || { echo "Missing synthetic proof: $proof"; exit 1; }; done
+            for proof in locale-contract.json locale-platform-contract.json locale-es-320.png locale-en-320.png locale-fr-320.png locale-picker-es.png locale-picker-en.png locale-picker-fr.png locale-picker-fallback.png locale-picker-es-semantics.txt locale-picker-en-semantics.txt locale-picker-fr-semantics.txt locale-picker-fallback-semantics.txt kanban-move-contract.json kanban-navigation-contract.json kanban-stale-contract.json kanban-wide-contract.json kanban-320-font.png kanban-stale.png kanban-wide.png history-paging-contract.json history-read-continuity-contract.json history-boundary-contract.json history-owner-contract.json history-segment-320.png history-stale-320.png history-more-320.png capacity-contract.json capacity-create-contract.json capacity-editor-overflow-contract.json capacity-task-contract.json capacity-history-contract.json capacity-full-320.png capacity-overflow-320.png capacity-history-320.png calendar-contract.json calendar-compact-contract.json calendar-stale-contract.json calendar-edit-contract.json calendar-owner-contract.json calendar-agenda-dark.png calendar-agenda-light.png calendar-agenda-sepia.png calendar-agenda-midnight.png calendar-320-font.png calendar-stale.png read-continuity-delete-contract.json read-continuity-delete.png read-continuity-contract.json read-continuity-last-known.png read-continuity-editor.png read-continuity-recovered.png gravity-motion-contract.json gravity-haptics-contract.json gravity-search-ime-contract.json gravity-motion-search-ime-shown.png gravity-motion-search-ime-hidden.png gravity-motion-searched-feedback.png gravity-motion-selection-before.png gravity-motion-selection-intermediate.png gravity-motion-selection-settled.png gravity-motion-selection-zero-scale.png gravity-motion-theme-snap.png gravity-motion-theme-snap-reverse.png gravity-motion-pressed.png local-reminder-contract.json local-reminder-settings.png local-reminder-notification.png gravity-e-native-dark.png gravity-e-native-light.png gravity-e-native-sepia.png gravity-e-native-midnight.png gravity-e-fidelity-contract.json gravity-e-320-font.png gravity-e-320-font-light.png gravity-e-320-font-sepia.png; do test -s "android/taskifyPersonal/build/evidence/evidence/$proof" || { echo "Missing synthetic proof: $proof"; exit 1; }; done
             # Real signed-out personal launcher with only offline synthetic configuration and
             # throwaway signer. No production metadata or credentials, no provider selection.
             bash android/scripts/check-personal-template.sh
@@ -363,7 +370,7 @@ jobs:
           SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
           WORKFLOW_RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: python3 android/scripts/candidate-provenance.py
-      - name: Upload unconfigured unsigned version-eleven template, never a configured or signed APK
+      - name: Upload unconfigured unsigned version-twelve template, never a configured or signed APK
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: task0s-personal-template-${{ github.event.pull_request.head.sha || github.sha }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}

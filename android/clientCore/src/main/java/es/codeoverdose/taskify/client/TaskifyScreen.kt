@@ -61,6 +61,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import android.os.Handler
 import android.os.Looper
+import android.os.Build
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import es.codeoverdose.taskify.demo.TaskRecord
@@ -74,7 +75,17 @@ import java.time.format.DateTimeFormatter
 
 @Composable
 fun TaskifyApp(model: TaskifyViewModel, reminders: ClientReminderUi? = null,
-    calendarTime: () -> TaskCalendarClock = { TaskCalendarClock.system() }, onThemeMode: (Boolean) -> Unit = {}) {
+    calendarTime: () -> TaskCalendarClock = { TaskCalendarClock.system() },
+    localeContextFactory: TaskLocaleContextFactory? = null,
+    onLanguageSettings: (() -> Unit)? = null, onThemeMode: (Boolean) -> Unit = {}) {
+    TaskLocaleContent(localeContextFactory) {
+        TaskifyLocalizedApp(model, reminders, calendarTime, onLanguageSettings, onThemeMode)
+    }
+}
+
+@Composable
+private fun TaskifyLocalizedApp(model: TaskifyViewModel, reminders: ClientReminderUi?,
+    calendarTime: () -> TaskCalendarClock, onLanguageSettings: (() -> Unit)?, onThemeMode: (Boolean) -> Unit) {
     val context = LocalContext.current.applicationContext
     var themeId by rememberSaveable { mutableStateOf(TaskThemePreferences.read(context).id) }
     // The durable per-device opt-out is authoritative, not a restored Compose
@@ -105,7 +116,7 @@ fun TaskifyApp(model: TaskifyViewModel, reminders: ClientReminderUi? = null,
     MaterialTheme(colorScheme = scheme) {
         val state by model.state.collectAsStateWithLifecycle()
         key(model.saveableSessionNamespace, state.uid, state.sessionLease) {
-            TaskifyTasks(state, model, theme, touchFeedback, touchRevision, reminders, calendarTime,
+            TaskifyTasks(state, model, theme, touchFeedback, touchRevision, reminders, calendarTime, onLanguageSettings,
                 onTouchFeedback = { allowed ->
                     touchRevision.longValue++
                     touchFeedback = allowed
@@ -148,8 +159,9 @@ private data class ArmedFeedback(val marker: FeedbackMarker, val preferenceRevis
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: TaskTheme,
-    touchFeedback: Boolean, touchRevision: LongState, reminders: ClientReminderUi?, calendarTime: () -> TaskCalendarClock, onTouchFeedback: (Boolean) -> Unit, onTheme: (TaskTheme) -> Unit) {
+    touchFeedback: Boolean, touchRevision: LongState, reminders: ClientReminderUi?, calendarTime: () -> TaskCalendarClock, onLanguageSettings: (() -> Unit)?, onTouchFeedback: (Boolean) -> Unit, onTheme: (TaskTheme) -> Unit) {
     val profile = model.profile
+    val locale = taskUiLocale()
     val taskCopy = profile.taskCopy()
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -378,11 +390,11 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
             }
         }
         Box(Modifier.fillMaxWidth().testTag("task-" + task.id)) {
-            if (featured) GravityHero(task, TaskDatePolicy.relativeSummary(dateText(task), previewNow), theme,
+            if (featured) GravityHero(task, relativeDueSummary(dateText(task), previewNow), theme,
                 enabled = enabled, updating = state.saving, onEdit = { openEditor(task) }, actions = controls)
-            else if (kanbanView) GravityKanbanCard(task, task.dueDate?.let { TaskDatePolicy.summarize(dateText(task)) },
+            else if (kanbanView) GravityKanbanCard(task, task.dueDate?.let { TaskDatePolicy.summarize(dateText(task), locale) },
                 theme, enabled = enabled, onEdit = { openEditor(task) }, actions = controls)
-            else GravityTaskPill(task, task.dueDate?.let { TaskDatePolicy.summarize(dateText(task, if (calendarView) calendarClock.value.zone else ZoneId.systemDefault())) }, theme,
+            else GravityTaskPill(task, task.dueDate?.let { TaskDatePolicy.summarize(dateText(task, if (calendarView) calendarClock.value.zone else ZoneId.systemDefault()), locale) }, theme,
                 first = first, last = last, enabled = enabled,
                 onEdit = { openEditor(task) }, actions = controls)
         }
@@ -555,6 +567,10 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                                     onClick = { accountMenu = false; themeDialog = true }, modifier = Modifier.testTag("appearance-settings"))
                                 if (reminders != null) DropdownMenuItem(text = { Text(stringResource(R.string.reminder_settings)) },
                                     onClick = { accountMenu = false; reminderDialog = true }, modifier = Modifier.testTag("reminder-settings"))
+                                if (onLanguageSettings != null) DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.language_settings)) },
+                                    onClick = { accountMenu = false; onLanguageSettings() },
+                                    modifier = Modifier.heightIn(min = 48.dp).testTag("language-settings"))
                                 DropdownMenuItem(text = { Text(stringResource(R.string.sign_out)) }, onClick = { accountMenu = false; model.signOut() },
                                     modifier = Modifier.testTag("sign-out"))
                             }
@@ -669,6 +685,14 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             }
                         }
                     }
+                }
+                if (onLanguageSettings != null) item(key = "language") {
+                    TextButton(onClick = onLanguageSettings,
+                        modifier = Modifier.heightIn(min = 48.dp).testTag("language-settings")) {
+                        Text(stringResource(R.string.language_settings))
+                    }
+                    Text(stringResource(if (Build.VERSION.SDK_INT >= 33) R.string.language_settings_detail else R.string.language_device_detail),
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
 
@@ -904,7 +928,7 @@ private fun TaskifyTasks(state: TaskifyUiState, model: TaskifyViewModel, theme: 
                             }
                             for (day in calendar.days) {
                                 item(key = "calendar-day:" + day.date) {
-                                    Text(calendarDayLabel(day.date), Modifier.testTag("calendar-day-" + day.date).semantics { heading() },
+                                    Text(calendarDayLabel(day.date, locale), Modifier.testTag("calendar-day-" + day.date).semantics { heading() },
                                         style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 itemsIndexed(day.tasks, key = { _, task -> "task:" + task.id }) { index, task -> renderTask(task, false, index == 0, index == day.tasks.lastIndex) }
@@ -1030,8 +1054,16 @@ private fun TaskEditor(
     }
 }
 
+@Composable
 private fun confirmationLabel(confirmed: Instant) = confirmed.atZone(ZoneId.systemDefault()).format(
-    DateTimeFormatter.ofPattern("d MMM uuuu · HH:mm:ss z", java.util.Locale.forLanguageTag("es-ES")))
+    DateTimeFormatter.ofPattern("d MMM uuuu · HH:mm:ss z", taskUiLocale()))
+
+@Composable
+private fun relativeDueSummary(input: String, now: Instant): String = when (TaskDatePolicy.relativeDay(input, now)) {
+    RelativeDueDay.TODAY -> stringResource(R.string.relative_today, TaskDatePolicy.clockLabel(input))
+    RelativeDueDay.TOMORROW -> stringResource(R.string.relative_tomorrow, TaskDatePolicy.clockLabel(input))
+    RelativeDueDay.OTHER -> TaskDatePolicy.summarize(input, taskUiLocale())
+}
 
 @Composable
 private fun CapacityWebLink(tag: String) {

@@ -14,6 +14,9 @@ android {
         versionName = "0.3-candidate-unconfigured"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
+    // Every supported language ships offline in this APK; no Play Core downloads.
+    bundle { language { enableSplit = false } }
+    sourceSets.getByName("main").kotlin.directories.add("../platformLocale/src/main/kotlin")
     buildFeatures { compose = true }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

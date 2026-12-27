@@ -131,21 +131,28 @@ first_install() {
     adb shell dumpsys package "$package" | tr -d '\r' | awk '/firstInstallTime=/{if(!found){print;found=1}}'
 }
 assert_state() {
-    local expected="$1" name="$2"
+    local expected="$1" name="$2" locale="${3:-es}"
     adb shell am force-stop "$package"
     adb shell am start -W -n "$package/es.codeoverdose.taskify.personal.PersonalActivity" >/dev/null
     for _ in $(seq 1 20); do
         if adb shell uiautomator dump /sdcard/task0s-template-probe.xml >/dev/null 2>&1 &&
             adb exec-out cat /sdcard/task0s-template-probe.xml > "$work/current.xml" &&
-            python3 - "$work/current.xml" "$expected" <<'PY'
+            python3 - "$work/current.xml" "$expected" "$locale" <<'PY'
 import sys, xml.etree.ElementTree as ET
 root = ET.parse(sys.argv[1]).getroot()
 texts = {value for node in root.iter() for value in (node.get("text"), node.get("content-desc")) if value}
-closed = "CONFIGURACIÓN NO VERIFICADA" in texts and "Conexión no disponible" in texts
-ready = "CUENTA GOOGLE · ACCESO PERSONAL" in texts and "Sin sesión iniciada" in texts and "Continuar con Google" in texts
-assert not any(text in texts for text in ("Pendientes", "Completadas", "Historial", "Nueva tarea", "Añadir tarea"))
+labels = {
+    "es": ("CONFIGURACIÓN NO VERIFICADA", "Conexión no disponible", "CUENTA GOOGLE · ACCESO PERSONAL",
+           "Sin sesión iniciada", "Continuar con Google", ("Pendientes", "Completadas", "Historial", "Nueva tarea", "Añadir tarea")),
+    "fr": ("CONFIGURATION NON VÉRIFIÉE", "Connexion indisponible", "COMPTE GOOGLE · ACCÈS PERSONNEL",
+           "Non connecté", "Continuer avec Google", ("À faire", "Terminées", "Historique", "Nouvelle tâche", "Ajouter une tâche")),
+}
+badge, title, accepted, signed_out, login, forbidden = labels[sys.argv[3]]
+closed = badge in texts and title in texts
+ready = accepted in texts and signed_out in texts and login in texts
+assert not any(text in texts for text in forbidden)
 if sys.argv[2] == "closed":
-    assert closed and not ready and "Continuar con Google" not in texts
+    assert closed and not ready and login not in texts
 else:
     assert ready and not closed
 PY
@@ -160,7 +167,9 @@ PY
     echo "Expected synthetic $name launcher state not observed"; return 1
 }
 adb install "$work/absent-signed.apk"
-adb shell dumpsys package "$package" | grep 'versionCode=11 '
+adb shell cmd locale set-app-locales "$package" --user 0 --locales es
+adb shell cmd locale get-app-locales "$package" --user 0 | grep -F " [es]"
+adb shell dumpsys package "$package" | grep 'versionCode=12 '
 initial="$(first_install)"
 test -n "$initial"
 assert_state closed absent
@@ -171,30 +180,36 @@ done
 adb install -r "$work/matching-signed.apk"
 assert_state ready matching
 test "$(first_install)" = "$initial"
+adb shell cmd locale set-app-locales "$package" --user 0 --locales fr
+adb shell cmd locale get-app-locales "$package" --user 0 | grep -F " [fr]"
+assert_state ready matching-fr fr
 
-# Compile a separate synthetic version 12, never modify an APK manifest or the
-# copied, verified version-11 public artifact. No test behavior is in the runtime.
+# Compile a separate synthetic version 13, never modify an APK manifest or the
+# copied, verified version-12 public artifact. No test behavior is in the runtime.
 gradle -p android --no-daemon :taskifyPersonal:assemblePersonalRelease \
-    -PtaskifyPersonalTemplate=true -PtaskifyPersonalTemplateUpgradeProbe=12
+    -PtaskifyPersonalTemplate=true -PtaskifyPersonalTemplateUpgradeProbe=13
 shopt -s nullglob
-v12=(android/taskifyPersonal/build/outputs/apk/personal/release/*-unsigned.apk)
-test "${#v12[@]}" -eq 1
-cp "${v12[0]}" "$work/v12-template.apk"
-"$tools/aapt2" dump badging "$work/v12-template.apk" | grep -E "^package: name='es.codeoverdose.taskify' versionCode='12'"
-v12sha="$(sha256sum "$work/v12-template.apk" | cut -d ' ' -f1)"
-python3 "$helper" inject --template "$work/v12-template.apk" --template-sha256 "$v12sha" \
-    --config "$work/matching.json" --out "$work/v12-unsigned.apk" >/dev/null
-sign "$work/v12-unsigned.apk" v12
-python3 "$helper" verify --template "$work/v12-template.apk" --template-sha256 "$v12sha" \
-    --config "$work/matching.json" --apk "$work/v12-aligned.apk" >/dev/null
-python3 "$helper" verify --template "$work/v12-template.apk" --template-sha256 "$v12sha" \
-    --config "$work/matching.json" --apk "$work/v12-signed.apk" --signed >/dev/null
-adb install -r "$work/v12-signed.apk"
-adb shell dumpsys package "$package" | grep 'versionCode=12 '
+v13=(android/taskifyPersonal/build/outputs/apk/personal/release/*-unsigned.apk)
+test "${#v13[@]}" -eq 1
+cp "${v13[0]}" "$work/v13-template.apk"
+"$tools/aapt2" dump badging "$work/v13-template.apk" | grep -E "^package: name='es.codeoverdose.taskify' versionCode='13'"
+v13sha="$(sha256sum "$work/v13-template.apk" | cut -d ' ' -f1)"
+python3 "$helper" inject --template "$work/v13-template.apk" --template-sha256 "$v13sha" \
+    --config "$work/matching.json" --out "$work/v13-unsigned.apk" >/dev/null
+sign "$work/v13-unsigned.apk" v13
+python3 "$helper" verify --template "$work/v13-template.apk" --template-sha256 "$v13sha" \
+    --config "$work/matching.json" --apk "$work/v13-aligned.apk" >/dev/null
+python3 "$helper" verify --template "$work/v13-template.apk" --template-sha256 "$v13sha" \
+    --config "$work/matching.json" --apk "$work/v13-signed.apk" --signed >/dev/null
+adb install -r "$work/v13-signed.apk"
+adb shell dumpsys package "$package" | grep 'versionCode=13 '
 test "$(first_install)" = "$initial"
+adb shell cmd locale get-app-locales "$package" --user 0 | grep -F " [fr]"
+assert_state ready upgraded-fr fr
+adb shell cmd locale set-app-locales "$package" --user 0 --locales es
 assert_state ready upgraded
 test "$(sha256sum "$template" | cut -d ' ' -f1)" = "$original_sha"
-printf '%s\n' '{"offline":true,"absentClosed":true,"malformedClosed":true,"wrongSignerClosed":true,"matchingReadyWithoutLogin":true,"signerMatched":true,"onlyV2V3":true,"entriesPreserved":true,"version11To12SameInstall":true,"preferencesNotExercised":true,"publicTemplateUnchanged":true}' \
+printf '%s\n' '{"offline":true,"absentClosed":true,"malformedClosed":true,"wrongSignerClosed":true,"matchingReadyWithoutLogin":true,"signerMatched":true,"onlyV2V3":true,"entriesPreserved":true,"version12To13SameInstall":true,"localePreferenceRetained":true,"otherPreferencesNotExercised":true,"publicTemplateUnchanged":true}' \
     > "$evidence/synthetic-personal-template-contract.json"
 adb shell am force-stop "$package"
 adb uninstall "$package"
