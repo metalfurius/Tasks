@@ -1,5 +1,5 @@
-import historyService from '../../services/historyService.js?v=tasks-untrusted-content-rendering-v1';
-import DataCleanupService from '../../services/dataCleanupService.js?v=tasks-untrusted-content-rendering-v1';
+import historyService from '../../services/historyService.js?v=tasks-history-integrity-v1';
+import DataCleanupService from '../../services/dataCleanupService.js?v=tasks-history-integrity-v1';
 import DestructiveConfirmation from './destructiveConfirmation.js?v=tasks-untrusted-content-rendering-v1';
 import ToastService from '../../services/toastService.js?v=tasks-untrusted-content-rendering-v1';
 import MessageProvider from '../../services/messageProvider.js?v=tasks-untrusted-content-rendering-v1';

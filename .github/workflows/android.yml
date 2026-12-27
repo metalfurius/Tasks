@@ -32,7 +32,7 @@ jobs:
         with:
           source: .
           destination: ./_site
-      - name: Reject native binaries, tooling and fixtures; verify unchanged web bytes
+      - name: Reject native binaries, tooling and fixtures; verify exact declared desktop release bytes
         run: node scripts/check-pages-isolation.mjs _site
 
   native-demo:

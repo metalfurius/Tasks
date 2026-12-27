@@ -93,8 +93,8 @@ This is the single ordered roadmap and delivery queue, not a list of already-shi
 | AN-03 | Signing/upgrades and recovery | Stable private signing/upgrades and same-process read continuity delivered; durable offline/cold recovery still separate design gate |
 | TF-04a | Native Calendar/agenda with existing task operations | Delivered; preserve exact date/owner/read-continuity contract |
 | TF-04b | Native two-state Kanban with existing completion/reopen operations | Delivered; preserve exact owner/lease and actual acknowledgement contract |
-| TF-04c | Actual EN/ES/FR localization | Native bounded prerelease candidate; desktop translation separately pending |
-| TF-04d | Desktop History cutoff and imported Unicode document-key cursor integrity | Planned separate desktop compatibility slice; native paging is independent |
+| TF-04c | Actual EN/ES/FR localization | Native bounded prerelease delivered; desktop translation separately pending |
+| TF-04d | Desktop History cutoff and imported Unicode document-key cursor integrity | Bounded desktop release candidate; actual authenticated emulator and exact reviews required, native v12 untouched |
 | TF-03 | Per-account durable data, conflicts/replay/deletion and honest pending state | Native-first; separate retention/backend gates where applicable |
 | TF-05a / TF-05b | Collaboration and Android reminders/widgets | Design gates for access/backend/notification permissions |
 | TF-01b | Further mobile-web/PWA/offline-shell expansion | Frozen; preserve existing web identity and regression |
@@ -125,8 +125,86 @@ This is the first mobile installation UX slice, not a complete PWA or APK releas
   document-key comparator/cursor discrepancy at imported non-ASCII equal-timestamp boundaries.
   It must traverse exact records without missing/duplicate entries, with a separately reviewed
   desktop regression contract, including representative canonical auto-generated ASCII IDs and
-  synthetic imported Unicode ties. No desktop source, SDK upgrade, schema, index or rules change
-  is part of the native History delivery.
+  synthetic imported Unicode ties. The native History delivery left desktop bytes unchanged;
+  the following separate desktop cut changes only the history read path, view and required
+  delivery/refresh glue. No SDK version upgrade, schema, index or rules change.
+
+### TF-04d — desktop history integrity (bounded release candidate)
+
+The previous desktop listener did not establish its first cursor, could repeat the
+first page, omit the 30-day cutoff on later pages and overwrite appended records.
+Separately, actual authenticated emulator evidence from the unchanged Full Firebase SDK
+9.23.0 showed 570 of 571 records when a supplementary/BMP equal-time pair straddled a cursor.
+The Full SDK's UTF-16 local view can itself discard/limit server members, so locally sorting
+a Full SDK snapshot cannot establish completeness. This candidate uses the official
+**same pinned 9.23.0 Firestore Lite** client only for History reads: the existing FirebaseApp
+and its existing Auth provider, direct authenticated RunQuery server membership/order,
+no manual token, new project, rules, indexes, writes or SDK version upgrade. The Full SDK
+continues all existing tasks, audit writes, and deletion/cleanup policy. Lite is lazy-loaded
+only when history needs a read, so a failed history dependency does not disable other tasks.
+
+Opening the visible History tab starts a frozen inclusive **lower** cutoff thirty local
+calendar days earlier, retaining the starting offset in a valid autumn overlap and
+resolving nonexistent spring times forward, consistent with the native civil-window
+policy (browser cutoff millisecond precision; fetched seconds/nanoseconds exact).
+There is no artificial upper bound; display time zone is captured. Explicit Refresh restarts
+at the beginning of this same window; leave/reenter or a new owner clears old records,
+retires pending requests and starts a new window. The old 30×24-hour scheduled deletion
+cutoff and all destructive semantics remain unchanged; a browsing cutoff is not permission
+to delete data. After a possibly destructive history cleanup, discard the old projection
+before a visible server refresh; do not render possibly erased rows as current or historical.
+The actual verified deletion result remains independent of a failed History presentation
+refresh; a history network failure cannot roll back already-confirmed deleted task rows.
+Existing task-refresh rejection semantics and all write/deletion queries are preserved.
+
+Each actual Lite response is validated for exact owner, inclusive cutoff, strict timestamp
+seconds/nanos then UTF-8 descending document key order, uniqueness and bound. Never sort
+or invent missing membership; use the opaque last **delivered** raw Lite snapshot, NOT
+the +1 witness or filtered row, as the older-segment cursor. Read 50 rows plus one
+lookahead; explicit “Load up to 200 more” grows a *single coherent server response*
+from 50 to at most 250, requiring the previous exact prefix **and** observed lookahead.
+A vanished/changed witness or prefix is not quietly merged: retain the last confirmed
+same-owner projection as historical and require explicit Refresh. At 250, Show older
+segment first revalidates the bounded old prefix/witness then reads the next segment
+from the last delivered raw cursor; the next first record must match that witness.
+Replace only after success. Strictly bounded one actual pending read/request chain,
+30-second UI deadline, no overlapping retries, no fallback to cache, no late prior-owner
+or same-UID-old-session publication. Mark an acknowledged own audit write as an
+invalidation, without auto-fetching.
+
+The desktop view clearly labels last server-confirmed time, current loaded segment,
+historical/unavailable read failures and local-only search. Load up to 200 more stays available
+even when search has zero matches. External changes require Refresh; retired segments
+and separate requests are not a global atomic snapshot or an assurance of current
+unloaded records. The former Full SDK head listener is not retained solely to duplicate
+reads or falsely certify Unicode membership, so there is no background browse listener,
+automatic retry, prefetch or hidden-tab read. Incremental 51-row append would cost at
+most 255 returned documents per 250 but could splice individually timed pages while
+previously displayed records changed; a single growing snapshot verifies the known
+prefix within one response. For desktop the explicit 50→250 growth (up to 200 more)
+costs at most 51+251=302 returned documents per full segment, rather than 755 for
+50-row progressive growth. A deliberately requested segment transition rechecks up
+to 251 then reads up to 51 (at most 302 returned for that action).
+There is no hidden total record cap or automatic traversal: the per-session total
+depends on explicit user decisions to load, refresh or retry. Existing free quota remains
+applicable; no billing, subscription or new paid dependency is activated.
+
+Acceptance requires actual authenticated isolated-emulator D 571-record exact native
+membership/timestamps/server order through this product Lite reader, cold and after
+warming the Full SDK cache (50/250), while preserving the old Full 570 known-negative
+receipt. A distinct F fixture with 627 same-timestamp records, more than any one segment,
+tests exact UTF-8 imported keys and sub-ms/inclusive timestamps, actual desktop History
+UI/search/older actions, true offline failure and explicit refresh, actual changed-prefix freeze, actual held loopback
+RunQuery across owner changes and same-UID relogin, and no read mutation or expired-row
+deletion. Deterministic pure controller tests cover boundary sizes, Madrid/New York
+DST, disappeared witness, malformed/foreign responses, timeout/no overlap and
+discard-before-destructive refresh. Fresh desktop release hash and Pages containment
+are required; native v12 is not rebuilt for private delivery merely for this web-only
+cut. Physical production web/Google data is not used for CI.
+
+Separate isolation follow-up (hypothesis requiring reproduction/review, not part of
+this read-only cut): inspect initiating owner binding of the existing pending-task
+bulk-erasure audit write after an awaited deletion/account switch.
 
 ### TF-03 — durable, account-safe offline task experience
 
@@ -478,8 +556,9 @@ Web SDK 9.23 demonstrably omits the supplementary-character key when paging at e
 570 unique records, no other omissions, duplicate or unexpected records, and all 569 ASCII
 records in exact Android order. The separate known-negative oracle must reproduce precisely this
 limitation, not assert complete Web Unicode paging. Android preserves the raw server SDK order
-and must not omit any record. Desktop cutoff consistency and Unicode cursor integrity are
-separate TF-04d backlog items; deployed Web bytes are untouched, not claimed fixed.
+and must not omit any record. Desktop cutoff consistency and Unicode cursor integrity were tracked as
+separate TF-04d backlog items in this native delivery; no Web bytes were changed by it.
+The later separate TF-04d desktop candidate is documented above.
 The unlimited raw comparison query is only a synthetic emulator test oracle. Task capacity and all
 previous task recovery/security tests remain. The legacy direct 500-bound SDK probe is retained
 for regression evidence, not called by the personal product's new History path.
