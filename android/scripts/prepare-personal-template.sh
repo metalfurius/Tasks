@@ -22,11 +22,11 @@ if grep -q '^application-debuggable' "$directory/badging.txt"; then echo 'Unexpe
 "$tools/aapt2" dump xmltree --file AndroidManifest.xml "$target" > "$directory/manifest.txt"
 grep -Fq 'android:localeConfig' "$directory/manifest.txt"
 # Release resources have shortened ZIP paths. Bind the manifest's actual
-# resource ID to the generated locale-config resource table entry and its
-# unique compiled XML file, rather than guessing a source resource path.
+# resource ID to the generated locale-config resource table entry and every
+# actual versioned compiled XML value, rather than guessing source paths.
 "$tools/aapt2" dump resources "$target" > "$directory/resources.txt"
-locale_xml="$(python3 - "$directory" "$target" <<'PY2'
-import pathlib, re, sys, zipfile
+python3 - "$directory" "$target" <<'PY2'
+import json, pathlib, re, sys, zipfile
 folder = pathlib.Path(sys.argv[1])
 table = (folder / "resources.txt").read_text()
 manifest = (folder / "manifest.txt").read_text()
@@ -44,26 +44,48 @@ references = re.findall(
 )
 assert [ref.lower() for ref in references] == [resource_id], (resource_id, references)
 paths = re.findall(r'\(file\)\s+(res/[^\s]+\.xml)(?:\s+type=XML)?', block)
-assert len(paths) == 1, paths
+values = re.findall(r'^[ \t]*\(([^)\r\n]*)\)[ \t]+\(file\)[ \t]+(res/[^\s]+\.xml)(?:[ \t]+type=XML)?', block, flags=re.M)
+variants = [(qualifier or "default", path) for qualifier, path in values]
+# AAPT2 emits both an older-compatible and a newer API resource when
+# defaultLocale was introduced. Prove ALL file values, not just one chosen path.
+assert sorted(path for _, path in variants) == sorted(paths), (variants, paths)
+assert len(variants) >= 2 and len({q for q, _ in variants}) == len(variants), variants
+assert len(set(paths)) == len(paths), paths
+assert sum(q == "default" for q, _ in variants) == 1, variants
+assert all(q == "default" or re.fullmatch(r"v[0-9]+", q) for q, _ in variants), variants
+assert any(q != "default" and int(q[1:]) >= 35 for q, _ in variants), variants
 with zipfile.ZipFile(sys.argv[2]) as apk:
-    assert apk.namelist().count(paths[0]) == 1, paths
-print(paths[0])
+    assert all(apk.namelist().count(path) == 1 for path in paths), paths
+print("Verified manifest locale-config reference " + resource_id + ": " + repr(variants))
+(folder / "locale-variants.json").write_text(json.dumps({"resourceId":resource_id, "variants":variants}), encoding="utf-8")
+(folder / "locale-variants.tsv").write_text("".join(f"{i}\t{q}\t{path}\n" for i, (q, path) in enumerate(variants)), encoding="utf-8")
 PY2
-)"
-"$tools/aapt2" dump xmltree --file "$locale_xml" "$target" > "$directory/locale-config.txt"
+while IFS=$'\t' read -r index qualifier locale_xml; do
+    "$tools/aapt2" dump xmltree --file "$locale_xml" "$target" > "$directory/locale-config-$index.txt"
+done < "$directory/locale-variants.tsv"
 mkdir -p android/taskifyPersonal/build/evidence
-python3 - "$directory" "$locale_xml" <<'PY2'
+python3 - "$directory" <<'PY2'
 import json, pathlib, re, sys
 folder = pathlib.Path(sys.argv[1])
-config = (folder / "locale-config.txt").read_text()
-tags = re.findall(r'A:\s+(?:http://schemas\.android\.com/apk/res/)?android:name(?:\([^)]+\))?="([^"]+)"', config)
-assert sorted(tags) == ["en", "es", "fr"], tags
+manifest_link = json.loads((folder / "locale-variants.json").read_text())
+verified = []
+namespace = r'(?:http://schemas\.android\.com/apk/res/)?android:'
+for index, (qualifier, path) in enumerate(manifest_link["variants"]):
+    config = (folder / f"locale-config-{index}.txt").read_text()
+    tags = re.findall(r'A:\s+' + namespace + r'name(?:\([^)]+\))?="([^"]+)"', config)
+    assert sorted(tags) == ["en", "es", "fr"], (qualifier, tags)
+    defaults = re.findall(r'A:\s+' + namespace + r'defaultLocale(?:\([^)]+\))?="([^"]+)"', config)
+    api35 = qualifier != "default" and int(qualifier[1:]) >= 35
+    assert defaults == (["es"] if api35 else []), (qualifier, defaults)
+    verified.append({"configuration":qualifier, "binaryXmlPath":path, "declaredLocaleTags":sorted(tags),
+                     "defaultLocale":defaults[0] if defaults else None})
 badging = (folder / "badging.txt").read_text()
 line = next(line for line in badging.splitlines() if line.startswith("locales:"))
 packaged = set(re.findall(r"'([^']+)'", line)) - {"--_--"}
 assert packaged == {"es", "en", "fr"}, packaged
 proof = {"generatedCompiledLocaleConfig": True, "manifestReferenceVerified": True,
-         "binaryXmlPath": sys.argv[2], "declaredLocaleTags": sorted(tags), "packagedLocales": sorted(packaged)}
+         "resourceId":manifest_link["resourceId"], "variants":verified, "declaredLocaleTags":["en","es","fr"],
+         "packagedLocales":sorted(packaged)}
 pathlib.Path("android/taskifyPersonal/build/evidence/locale-template-config-contract.json").write_text(
     json.dumps(proof, indent=2) + "\n", encoding="utf-8")
 PY2
