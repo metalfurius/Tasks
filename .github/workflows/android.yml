@@ -113,7 +113,7 @@ jobs:
       - name: Upload isolated debug APK and public provenance
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: taskify-native-demo-${{ github.event.pull_request.head.sha || github.sha }}
+          name: taskify-native-demo-${{ github.event.pull_request.head.sha || github.sha }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
           retention-days: 7
           if-no-files-found: error
           path: |
@@ -124,7 +124,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: taskify-native-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          name: taskify-native-evidence-${{ github.event.pull_request.head.sha || github.sha }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
           retention-days: 7
           if-no-files-found: warn
           path: |
@@ -232,7 +232,7 @@ jobs:
       - name: Upload emulator-only Firebase test APK
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: taskify-firebase-emulator-${{ github.event.pull_request.head.sha || github.sha }}
+          name: taskify-firebase-emulator-${{ github.event.pull_request.head.sha || github.sha }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
           retention-days: 7
           if-no-files-found: error
           path: |
@@ -243,7 +243,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: taskify-firebase-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          name: taskify-firebase-evidence-${{ github.event.pull_request.head.sha || github.sha }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
           retention-days: 7
           if-no-files-found: warn
           path: |
@@ -366,7 +366,7 @@ jobs:
       - name: Upload unconfigured unsigned version-eleven template, never a configured or signed APK
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: task0s-personal-template-${{ github.event.pull_request.head.sha || github.sha }}
+          name: task0s-personal-template-${{ github.event.pull_request.head.sha || github.sha }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
           retention-days: 7
           if-no-files-found: error
           path: |
@@ -377,7 +377,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
-          name: taskify-unconfigured-candidate-evidence-${{ github.event.pull_request.head.sha || github.sha }}
+          name: taskify-unconfigured-candidate-evidence-${{ github.event.pull_request.head.sha || github.sha }}${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}
           retention-days: 7
           if-no-files-found: warn
           path: |
