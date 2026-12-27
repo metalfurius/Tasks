@@ -49,9 +49,10 @@ class GravityProjectionTest {
     @Test fun relativeChipUsesExactCurrentLocalDayAndNeverInventsToday() {
         val zone = java.time.ZoneId.of("Europe/Madrid")
         val now = Instant.parse("2026-12-26T23:30:00Z") // already the next local day
-        assertEquals("Hoy, 18:00", TaskDatePolicy.relativeSummary("2026-12-27 18:00", now, zone))
-        assertEquals("Mañana, 18:00", TaskDatePolicy.relativeSummary("2026-12-28 18:00", now, zone))
-        assertEquals(TaskDatePolicy.summarize("2026-12-26 18:00"), TaskDatePolicy.relativeSummary("2026-12-26 18:00", now, zone))
+        assertEquals(RelativeDueDay.TODAY, TaskDatePolicy.relativeDay("2026-12-27 18:00", now, zone))
+        assertEquals("18:00", TaskDatePolicy.clockLabel("2026-12-27 18:00"))
+        assertEquals(RelativeDueDay.TOMORROW, TaskDatePolicy.relativeDay("2026-12-28 18:00", now, zone))
+        assertEquals(RelativeDueDay.OTHER, TaskDatePolicy.relativeDay("2026-12-26 18:00", now, zone))
     }
 
     private fun luminance(rgb: Long): Double {

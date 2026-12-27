@@ -12,26 +12,31 @@ import java.time.format.DateTimeFormatter
 import java.time.format.ResolverStyle
 import java.util.Locale
 
+internal enum class RelativeDueDay { TODAY, TOMORROW, OTHER }
+
 enum class DueDateProblem { MALFORMED, OUT_OF_RANGE, NONEXISTENT, AMBIGUOUS }
 class DueDateException(val problem: DueDateProblem) : IllegalArgumentException(problem.name)
 
 /** Civil dates are selected in UTC calendar-day coordinates, then combined with local wall time. */
 object TaskDatePolicy {
     private val canonical = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm", Locale.ROOT).withResolverStyle(ResolverStyle.STRICT)
-    private val readable = DateTimeFormatter.ofPattern("d MMM uuuu · HH:mm", Locale.forLanguageTag("es-ES"))
 
     fun civil(input: String): LocalDateTime = try {
         LocalDateTime.parse(input.trim(), canonical)
     } catch (_: DateTimeException) { throw DueDateException(DueDateProblem.MALFORMED) }
 
-    fun summarize(input: String): String = civil(input).format(readable)
-    fun relativeSummary(input: String, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): String {
-        val date = civil(input); val today = now.atZone(zone).toLocalDate()
-        val time = date.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
-        return when (date.toLocalDate()) {
-            today -> "Hoy, " + time
-            today.plusDays(1) -> "Mañana, " + time
-            else -> date.format(readable)
+    fun summarize(input: String, locale: Locale = SPANISH_LOCALE): String =
+        civil(input).format(DateTimeFormatter.ofPattern("d MMM uuuu · HH:mm", locale))
+
+    internal fun clockLabel(input: String): String =
+        civil(input).format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
+
+    internal fun relativeDay(input: String, now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): RelativeDueDay {
+        val today = now.atZone(zone).toLocalDate()
+        return when (civil(input).toLocalDate()) {
+            today -> RelativeDueDay.TODAY
+            today.plusDays(1) -> RelativeDueDay.TOMORROW
+            else -> RelativeDueDay.OTHER
         }
     }
     fun format(value: TaskInstant, zone: ZoneId = ZoneId.systemDefault()): String =

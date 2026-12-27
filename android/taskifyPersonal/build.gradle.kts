@@ -7,9 +7,9 @@ plugins {
 // No private file, build property, environment variable or secret can configure it.
 val enableTemplate = providers.gradleProperty("taskifyPersonalTemplate").orNull == "true"
 val upgradeProbe = providers.gradleProperty("taskifyPersonalTemplateUpgradeProbe").orNull
-check(upgradeProbe == null || (enableTemplate && upgradeProbe == "12" &&
+check(upgradeProbe == null || (enableTemplate && upgradeProbe == "13" &&
     providers.environmentVariable("GITHUB_ACTIONS").orNull == "true")) {
-    "Only the public synthetic upgrade probe may compile version 12"
+    "Only the public synthetic upgrade probe may compile version 13"
 }
 check(!providers.gradleProperty("taskifyPersonalEnable").isPresent &&
     !providers.gradleProperty("taskifyPersonalConfigFile").isPresent) {
@@ -30,8 +30,8 @@ android {
         applicationId = "es.codeoverdose.taskify"
         minSdk = 26
         targetSdk = 37
-        versionCode = if (upgradeProbe == "12") 12 else 11
-        versionName = "0.9.5-kanban"
+        versionCode = if (upgradeProbe == "13") 13 else 12
+        versionName = "0.9.6-locales"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     flavorDimensions += "connection"

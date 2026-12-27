@@ -285,8 +285,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(personal, /!enableTemplate \|\| it.buildType != "release"/);
     assert.match(personal, /isDebuggable = false/);
     assert.match(personal, /signingConfig = null/);
-    assert.match(personal, /versionCode = if \(upgradeProbe == "12"\) 12 else 11/);
-    assert.match(personal, /upgradeProbe == "12" &&[\s\S]*?GITHUB_ACTIONS"\).orNull == "true"/);
+    assert.match(personal, /versionCode = if \(upgradeProbe == "13"\) 13 else 12/);
+    assert.match(personal, /upgradeProbe == "13" &&[\s\S]*?GITHUB_ACTIONS"\).orNull == "true"/);
     assert.match(personal, /withFlavor\("connection" to "fixture"\)\)[\s\S]*?if \(it.buildType != "debug"\) it.enable = false/);
     assert.match(personal, /implementation\(project\(":googleIdentity"\)\)/);
     assert.match(personal, /implementation\(project\(":firebaseClient"\)\)/);
@@ -480,6 +480,19 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(workflow, /:googleIdentity:connectedDebugAndroidTest/);
     assert.doesNotMatch(workflow, /android\/googleIdentity\/build\/outputs\/apk/);
     assert.doesNotMatch(workflow, /android\/taskify\/build\/outputs\/apk/);
+    const localeSetup = await read('android/scripts/set-test-locale.sh');
+    for (const profile of ['candidate', 'firebase', 'fixture'])
+        assert.ok(workflow.includes('bash android/scripts/set-test-locale.sh ' + profile));
+    assert.match(localeSetup, /GITHUB_ACTIONS/);
+    assert.match(localeSetup, /adb shell getprop ro.kernel.qemu/);
+    assert.match(localeSetup, /adb shell getprop ro.build.version.sdk/);
+    assert.match(localeSetup, /adb install -r "\$\{apks\[0\]\}"/);
+    assert.match(localeSetup, /cmd locale set-app-locales "\$package" --user 0 --locales es/);
+    assert.match(localeSetup, /Unknown synthetic test APK/);
+    assert.match(workflow, /python3 android\/scripts\/check-locale-resources.py/);
+    for (const proof of ['locale-contract.json', 'locale-platform-contract.json', 'locale-es-320.png', 'locale-en-320.png', 'locale-fr-320.png'])
+        assert.ok(workflow.includes(proof));
+
     assert.match(workflow, /:taskifyPersonal:testFixtureDebugUnitTest/);
     assert.match(workflow, /:taskifyPersonal:connectedFixtureDebugAndroidTest/);
     assert.match(workflow, /:taskifyPersonal:lintPersonalRelease :taskifyPersonal:assemblePersonalRelease -PtaskifyPersonalTemplate=true/);
@@ -503,8 +516,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(templateProbe, /airplane-mode enable/);
     assert.match(templateProbe, /--v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true/);
     assert.match(templateProbe, /:taskifyPersonal:assemblePersonalRelease/);
-    assert.match(templateProbe, /-PtaskifyPersonalTemplateUpgradeProbe=12/);
-    assert.match(templateProbe, /adb install -r "\$work\/v12-signed.apk"/);
+    assert.match(templateProbe, /-PtaskifyPersonalTemplateUpgradeProbe=13/);
+    assert.match(templateProbe, /adb install -r "\$work\/v13-signed.apk"/);
     assert.match(templateProbe, /test "\$\(first_install\)" = "\$initial"/);
     assert.match(workflow, /:taskifyPersonal:tasks -PtaskifyPersonalEnable=true/);
     assert.match(personal, /androidx.work:work-runtime-ktx:2.12.0/);

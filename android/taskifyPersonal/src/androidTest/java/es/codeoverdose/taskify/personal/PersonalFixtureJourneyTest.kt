@@ -2,6 +2,8 @@ package es.codeoverdose.taskify.personal
 
 import android.Manifest
 import android.app.KeyguardManager
+import android.app.LocaleManager
+import android.os.LocaleList
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.graphics.Rect
 import android.os.ParcelFileDescriptor
@@ -199,6 +201,27 @@ class PersonalFixtureJourneyTest {
                 FixtureProof.nextLoginIssue = ClientAuthIssue.WRONG_ACCOUNT
             }
             capture(context, "personal-fixture-signed-out.png")
+            // The real signed-out language entry launches Android's own per-app
+            // Settings activity. No test intent interception or custom selector.
+            compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("language-settings"))
+            ready("language-settings")
+            compose.onNodeWithTag("language-settings").assertTextEquals("Idioma").performClick()
+            val instrumentation = InstrumentationRegistry.getInstrumentation()
+            awaitCondition("Android app language settings opened") {
+                instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString() == "com.android.settings"
+            }
+            instrumentation.sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            awaitCondition("Returned from language settings to the fixture") {
+                instrumentation.uiAutomation.rootInActiveWindow?.packageName?.toString() == context.packageName
+            }
+            compose.waitUntil(20_000) { compose.onAllNodesWithTag("firebase-list").fetchSemanticsNodes().isNotEmpty() }
+            compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("login-google"))
+            ready("login-google")
+            compose.runOnIdle {
+                assertEquals(0, FixtureProof.opened)
+                assertEquals(0, FixtureProof.chooserCalls)
+                assertEquals(0, FixtureProof.taskFactories)
+            }
             compose.onNodeWithTag("login-google").performClick()
             ready("login-google")
             compose.onNodeWithTag("personal-auth-status").assertTextEquals("La identidad no coincide con la cuenta autorizada. Selecciona la cuenta correcta o revisa su vinculación.")
@@ -257,6 +280,7 @@ class PersonalFixtureJourneyTest {
             scenario.recreate()
             ready("add-task")
             compose.onNodeWithTag("task-personal-task-1").assertIsDisplayed()
+            verifyPlatformLocales(context, scenario)
             compose.onNodeWithText("Nueva tarea personal sintética").performClick()
             ready("draft")
             compose.onNodeWithTag("draft").performTextReplacement("Tarea personal editada")
@@ -316,6 +340,104 @@ class PersonalFixtureJourneyTest {
             assertTrue(FirebaseApp.getApps(context).isEmpty())
         }
     }
+    /** This is the genuine Android 13+ app-language service, not a replaced resource context.
+     * Existing synthetic account and task remain accepted through configuration recreation. */
+    private fun verifyPlatformLocales(context: Context, scenario: ActivityScenario<PersonalActivity>) {
+        check(android.os.Build.VERSION.SDK_INT >= 33) { "The platform locale test requires Android 13+" }
+        val manager = checkNotNull(context.getSystemService(LocaleManager::class.java))
+        val initial = manager.applicationLocales
+        val baseline = listOf(FixtureProof.opened, FixtureProof.chooserCalls, FixtureProof.taskFactories)
+        val notifications = checkNotNull(context.getSystemService(NotificationManager::class.java))
+        val channel = checkNotNull(notifications.getNotificationChannel(REMINDER_CHANNEL))
+        val grant = checkNotNull(ReminderStorage(context).read().grant)
+        fun select(language: String, pending: String, completed: String, history: String, menu: String, settings: String,
+            channelName: String, channelDetail: String) {
+            lateinit var previous: PersonalActivity
+            scenario.onActivity { activity ->
+                previous = activity
+                checkNotNull(activity.getSystemService(LocaleManager::class.java)).applicationLocales = LocaleList.forLanguageTags(language)
+            }
+            // The platform applies locales asynchronously. Wait for the real replacement
+            // Activity before asking Compose for roots (the old hierarchy may be gone).
+            awaitCondition("The launcher must recreate for $language") {
+                var recreated = false
+                try {
+                    scenario.onActivity { activity ->
+                        recreated = activity !== previous && activity.resources.configuration.locales[0]?.language == language
+                    }
+                } catch (_: IllegalStateException) { /* ActivityScenario between real lifecycle instances. */ }
+                recreated
+            }
+            compose.waitUntil(20_000) {
+                compose.onAllNodes(hasTestTag("pending") and hasContentDescription(pending)).fetchSemanticsNodes().isNotEmpty()
+            }
+            scenario.onActivity { activity ->
+                assertNotSame("Locale change must recreate the real launcher", previous, activity)
+                assertEquals(language, checkNotNull(activity.getSystemService(LocaleManager::class.java)).applicationLocales[0]?.language)
+                assertEquals(language, activity.resources.configuration.locales[0]?.language)
+            }
+            ready("add-task")
+            awaitCondition("The existing notification channel must use $language copy") {
+                val current = notifications.getNotificationChannel(REMINDER_CHANNEL)
+                current != null && current.name.toString() == channelName && current.description == channelDetail
+            }
+            val localized = checkNotNull(notifications.getNotificationChannel(REMINDER_CHANNEL))
+            assertEquals(channel.id, localized.id)
+            assertEquals(channel.importance, localized.importance)
+            assertEquals(channel.canShowBadge(), localized.canShowBadge())
+            assertEquals(grant, ReminderStorage(context).read().grant)
+            compose.onNodeWithTag("pending").assertContentDescriptionEquals(pending).assertIsDisplayed()
+            compose.onNodeWithTag("completed").assertContentDescriptionEquals(completed).assertIsDisplayed()
+            compose.onNodeWithTag("history").assertContentDescriptionEquals(history).assertIsDisplayed()
+            compose.onNodeWithTag("account-menu").assertContentDescriptionEquals(menu).performClick()
+            ready("language-settings")
+            compose.onNodeWithTag("language-settings").assertTextEquals(settings).assertIsDisplayed()
+            InstrumentationRegistry.getInstrumentation().sendKeyDownUpSync(android.view.KeyEvent.KEYCODE_BACK)
+            compose.waitUntil(20_000) { compose.onAllNodesWithTag("language-settings").fetchSemanticsNodes().isEmpty() }
+            compose.onNodeWithTag("login-google").assertDoesNotExist()
+            compose.onNodeWithTag("task-personal-task-1").assertIsDisplayed()
+            compose.onAllNodesWithText("Nueva tarea personal sintética").assertCountEquals(1)
+            compose.onNodeWithText("Nueva tarea personal sintética").assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(baseline, listOf(FixtureProof.opened, FixtureProof.chooserCalls, FixtureProof.taskFactories))
+            }
+        }
+        assertEquals("es", initial[0]?.language)
+        try {
+            select("en", "Pending", "Completed", "History", "Account menu", "Language",
+                "Task0s local reminders", "Advisory reminders from your last confirmed list")
+            select("fr", "À faire", "Terminées", "Historique", "Menu du compte", "Langue",
+                "Rappels locaux de Task0s", "Rappels indicatifs basés sur votre dernière liste confirmée")
+            select("es", "Pendientes", "Completadas", "Historial", "Menú de cuenta", "Idioma",
+                "Avisos locales de Task0s", "Recordatorios orientativos de tu última lista confirmada")
+            scenario.recreate()
+            ready("add-task")
+            assertEquals("es", manager.applicationLocales[0]?.language)
+            compose.onNodeWithTag("task-personal-task-1").assertIsDisplayed()
+            compose.onNodeWithTag("history").performClick()
+            compose.waitUntil(20_000) {
+                compose.onAllNodesWithTag("history-scope").fetchSemanticsNodes().isNotEmpty()
+            }
+            compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("history-personal-history-2"))
+            compose.onNodeWithTag("history-personal-history-2").assertIsDisplayed()
+            compose.onNodeWithText("Tarea creada").assertIsDisplayed()
+            compose.onNodeWithText("Nueva tarea personal sintética").assertIsDisplayed()
+            compose.onNodeWithTag("firebase-list").performScrollToNode(hasTestTag("history-scope"))
+            compose.onNodeWithTag("history-scope").assertTextEquals("Tramo 1 · Cargados: 1")
+            compose.onNodeWithTag("pending").performClick()
+            ready("add-task")
+            compose.onNodeWithTag("task-personal-task-1").assertIsDisplayed()
+            compose.runOnIdle {
+                assertEquals(baseline, listOf(FixtureProof.opened, FixtureProof.chooserCalls, FixtureProof.taskFactories))
+            }
+            File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
+                .resolve("locale-platform-contract.json")
+                .writeText("""{"platformLocaleManager":true,"systemLanguageSettingsOpened":true,"languages":["es","en","fr","es"],"realActivityRecreated":true,"selectionSurvivedRecreate":true,"sameAcceptedAccount":true,"literalTaskRetained":true,"historyExactlyOneCreation":true,"existingReminderChannelLocalized":true,"reminderGrantAndChannelSettingsPreserved":true}""")
+        } finally {
+            if (manager.applicationLocales != initial) manager.applicationLocales = initial
+        }
+    }
+
     @Test fun workerDispatchUsesOnlyBoundedLocalGrantAndConsumesBeforePosting() {
         val context = ApplicationProvider.getApplicationContext<PersonalApplication>()
         val instrumentation = InstrumentationRegistry.getInstrumentation()

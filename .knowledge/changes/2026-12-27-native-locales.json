@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-27-native-locales",
+  "date": "2026-12-27",
+  "impact": "update",
+  "summary": "Localize existing native Android views, accessibility, presentation dates and generic reminder copy in Spanish, English and French using Android locale settings; preserve exact records, session, permissions and desktop bytes.",
+  "documents": ["README.md"],
+  "evidence": ["android/README.md", "android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskLocale.kt", "android/scripts/check-locale-resources.py", "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalLocaleJourneyTest.kt", "android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalFixtureJourneyTest.kt", "android/scripts/check-personal-template.sh"]
+}

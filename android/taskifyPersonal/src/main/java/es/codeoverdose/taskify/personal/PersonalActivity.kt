@@ -3,6 +3,10 @@ package es.codeoverdose.taskify.personal
 import android.os.Bundle
 import android.Manifest
 import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
+import android.content.ActivityNotFoundException
+import es.codeoverdose.taskify.client.taskResourceContext
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.result.contract.ActivityResultContracts
@@ -74,13 +78,28 @@ class PersonalActivity : ComponentActivity() {
         }
     }
 
+    private fun openLanguageSettings() {
+        // Android owns the preference and Activity recreation. No custom
+        // persisted state, permission, account or network operation is required.
+        val intent = if (Build.VERSION.SDK_INT >= 33)
+            Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.parse("package:$packageName"))
+        else Intent(Settings.ACTION_LOCALE_SETTINGS)
+        try { startActivity(intent) }
+        catch (_: ActivityNotFoundException) {
+            val copy = taskResourceContext(this)
+            Toast.makeText(this, copy.getString(if (Build.VERSION.SDK_INT >= 33)
+                es.codeoverdose.taskify.client.R.string.language_settings_detail
+            else es.codeoverdose.taskify.client.R.string.language_device_detail), Toast.LENGTH_LONG).show()
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         runtime?.attach(this)
         darkBars = TaskThemePreferences.read(applicationContext).dark
         applyThemeBars()
         setContent {
-            TaskifyApp(model, reminders = runtime?.let { remindersUi }) { dark ->
+            TaskifyApp(model, reminders = runtime?.let { remindersUi }, onLanguageSettings = ::openLanguageSettings) { dark ->
                 if (darkBars != dark) {
                     darkBars = dark
                     applyThemeBars()

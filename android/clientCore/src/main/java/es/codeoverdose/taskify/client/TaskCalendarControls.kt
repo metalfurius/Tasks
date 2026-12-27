@@ -64,11 +64,11 @@ internal fun rememberCalendarClock(source: () -> TaskCalendarClock, enabled: Boo
     return value
 }
 
-internal fun calendarMonthLabel(month: YearMonth): String =
-    month.format(DateTimeFormatter.ofPattern("LLLL uuuu", Locale.forLanguageTag("es-ES")))
+internal fun calendarMonthLabel(month: YearMonth, locale: Locale = SPANISH_LOCALE): String =
+    month.format(DateTimeFormatter.ofPattern("LLLL uuuu", locale))
 
-internal fun calendarDayLabel(day: LocalDate): String =
-    day.format(DateTimeFormatter.ofPattern("EEEE d", Locale.forLanguageTag("es-ES")))
+internal fun calendarDayLabel(day: LocalDate, locale: Locale = SPANISH_LOCALE): String =
+    day.format(DateTimeFormatter.ofPattern("EEEE d", locale))
 
 @Composable
 internal fun TaskCalendarControls(
@@ -77,9 +77,10 @@ internal fun TaskCalendarControls(
     onMonth: (YearMonth) -> Unit, onToday: () -> Unit, onUndated: () -> Unit,
 ) {
     var monthMenu by remember { mutableStateOf(false) }
-    val label = calendarMonthLabel(month)
-    val previous = stringResource(R.string.calendar_previous, calendarMonthLabel(month.minusMonths(1)))
-    val next = stringResource(R.string.calendar_next, calendarMonthLabel(month.plusMonths(1)))
+    val locale = taskUiLocale()
+    val label = calendarMonthLabel(month, locale)
+    val previous = stringResource(R.string.calendar_previous, calendarMonthLabel(month.minusMonths(1), locale))
+    val next = stringResource(R.string.calendar_next, calendarMonthLabel(month.plusMonths(1), locale))
     Column(Modifier.fillMaxWidth().testTag("calendar-controls"), verticalArrangement = Arrangement.spacedBy(2.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onMonth(month.minusMonths(1)) }, enabled = month > range.min,
@@ -91,7 +92,7 @@ internal fun TaskCalendarControls(
                 }
                 DropdownMenu(expanded = monthMenu, onDismissRequest = { monthMenu = false }, modifier = Modifier.heightIn(max = 320.dp)) {
                     for (choice in (range.jumpMonths + month).distinct().sorted()) {
-                        DropdownMenuItem(text = { Text(calendarMonthLabel(choice)) },
+                        DropdownMenuItem(text = { Text(calendarMonthLabel(choice, locale)) },
                             onClick = { monthMenu = false; onMonth(choice) },
                             modifier = Modifier.heightIn(min = 48.dp).testTag("calendar-jump-" + choice)
                                 .semantics { selected = choice == month })

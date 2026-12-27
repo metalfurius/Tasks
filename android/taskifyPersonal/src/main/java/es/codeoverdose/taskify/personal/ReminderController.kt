@@ -1,5 +1,7 @@
 package es.codeoverdose.taskify.personal
 
+import es.codeoverdose.taskify.client.taskResourceContext
+
 import android.Manifest
 import android.app.Application
 import android.app.Notification
@@ -218,7 +220,23 @@ internal class ReminderController(
         }
         publishLocked()
     }
-    fun refresh() = synchronized(lock) { refreshLocked() }
+    fun refresh() = synchronized(lock) {
+        refreshLocked()
+        // Locale settings can change while this process/notification channel
+        // exists. Rename only an existing opted-in channel; never enable one.
+        if (ledger.grant != null && !poisoned) runCatching {
+            val channel = notifications.getNotificationChannel(REMINDER_CHANNEL) ?: return@runCatching
+            val copy = taskResourceContext(context)
+            val name = copy.getString(R.string.reminder_channel)
+            val description = copy.getString(R.string.reminder_channel_detail)
+            if (channel.name.toString() != name || channel.description != description) {
+                channel.name = name
+                channel.description = description
+                notifications.createNotificationChannel(channel)
+            }
+        }
+        Unit
+    }
 
     override fun loginStarted() = synchronized(lock) {
         if (authority == null) invalidateLocked(false)
@@ -410,9 +428,10 @@ internal class ReminderController(
         }
         val binding = ReminderBinding.read(context)
         if (binding?.owner != authority?.uid || binding == null) { invalidateLocked(true); publishLocked(); return@synchronized }
-        val channel = NotificationChannel(REMINDER_CHANNEL, context.getString(R.string.reminder_channel),
+        val copy = taskResourceContext(context)
+        val channel = NotificationChannel(REMINDER_CHANNEL, copy.getString(R.string.reminder_channel),
             NotificationManager.IMPORTANCE_DEFAULT).apply {
-            description = context.getString(R.string.reminder_channel_detail)
+            description = copy.getString(R.string.reminder_channel_detail)
             setShowBadge(false)
         }
         try { notifications.createNotificationChannel(channel) } catch (_: Exception) {
@@ -461,12 +480,13 @@ internal class ReminderController(
                 val open = PendingIntent.getActivity(context, 0, Intent(context, PersonalActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+                val copy = taskResourceContext(context)
                 val public = Notification.Builder(context, REMINDER_CHANNEL)
-                    .setSmallIcon(R.drawable.ic_task0s_reminder).setContentTitle(context.getString(R.string.reminder_title))
-                    .setContentText(context.getString(R.string.reminder_generic_public)).build()
-                val body = context.getString(R.string.reminder_body)
+                    .setSmallIcon(R.drawable.ic_task0s_reminder).setContentTitle(copy.getString(R.string.reminder_title))
+                    .setContentText(copy.getString(R.string.reminder_generic_public)).build()
+                val body = copy.getString(R.string.reminder_body)
                 val notification = Notification.Builder(context, REMINDER_CHANNEL)
-                    .setSmallIcon(R.drawable.ic_task0s_reminder).setContentTitle(context.getString(R.string.reminder_title))
+                    .setSmallIcon(R.drawable.ic_task0s_reminder).setContentTitle(copy.getString(R.string.reminder_title))
                     .setContentText(body).setStyle(Notification.BigTextStyle().bigText(body))
                     .setVisibility(Notification.VISIBILITY_SECRET).setPublicVersion(public)
                     .setContentIntent(open).setAutoCancel(true).setOnlyAlertOnce(true)

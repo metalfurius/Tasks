@@ -2,7 +2,7 @@
 
 Taskify is now **Android-first with a maintained desktop web client**. The owner explicitly chose native **Kotlin + Jetpack Compose**, desktop web as the secondary client, and no further PWA investment on 2026-12-25. This supersedes the earlier web-first/conditional-APK sequence. The existing web application stays available; its installation controls and manifest are preserved, not destructively removed.
 
-## Current product — 26 December 2026
+## Current product — 27 December 2026
 
 **Task0s is the personal native Android client**, with the approved compact, calm Gravity E design.
 It supports Google/Firebase identity through its explicit accepted-owner gate; pending/completed
@@ -18,15 +18,21 @@ current product or a migration destination. Read [the native contract](android/R
 for identity, uncertainty, signing, reminder and privacy limits. Desktop web remains available
 at [codeoverdose.es/Tasks](https://codeoverdose.es/Tasks/), with unchanged published assets.
 
-**The next release is a prerelease, not stable 1.0.** The native Kanban candidate adds
-the two existing task lanes (Pendientes and Completadas) through the compact Vistas menu.
-Both lanes show the same confirmed owner projection and literal search, with moves through
-the existing completion/reopen route and no optimistic success. Compact/enlarged screens keep
-both lanes in one readable list with the selected dock lane first; sufficiently wide normal-font
-screens show two actual side-by-side columns. The previously delivered History remains a
-bounded read-only segmented feed (50 to 250 entries plus one lookahead; explicit older segment),
-with no full-history claim or hidden 500 stop. The Calendar/agenda, 200-total-task limit,
-safe create refusal and read/write recovery remain unchanged.
+**The next release is a prerelease, not stable 1.0.** The native localization candidate
+offers Spanish, English and French throughout the actual shared Android UI. Language is
+selected through Android's per-app settings on API 33+ and device language settings on API
+26–32. The first supported locale is used; Spanish is the fallback. App labels, accessibility,
+date/month names, validation, history action labels, safety/status copy, Glad0s and generic
+notification copy are localized; user task/history content, exact timestamps, search and
+backend operations are not translated or changed. The web remains unchanged and its language
+selector is not actual translation.
+
+Delivered Kanban uses the same confirmed owner projection and literal search, with moves
+through existing completion/reopen, not optimistic success. Compact/enlarged screens use
+one readable list; sufficiently wide normal-font screens show two side-by-side columns.
+History remains a bounded read-only segmented feed (50 to 250 entries plus one lookahead;
+explicit older segment). Calendar/agenda, the 200-total-task limit, safe create refusal and
+read/write recovery remain unchanged.
 
 ### Gates toward a real 1.0
 
@@ -86,8 +92,8 @@ This is the single ordered roadmap and delivery queue, not a list of already-shi
 | AN-02b | Supported Android Google identity and exact-owner personal composition | Client/configuration/signing implemented under scoped approval; physical Google consent not certified |
 | AN-03 | Signing/upgrades and recovery | Stable private signing/upgrades and same-process read continuity delivered; durable offline/cold recovery still separate design gate |
 | TF-04a | Native Calendar/agenda with existing task operations | Delivered; preserve exact date/owner/read-continuity contract |
-| TF-04b | Native two-state Kanban with existing completion/reopen operations | Current bounded prerelease candidate; exact evidence, reviews and private release still required |
-| TF-04c | Actual EN/ES/FR localization across supported core clients | Planned |
+| TF-04b | Native two-state Kanban with existing completion/reopen operations | Delivered; preserve exact owner/lease and actual acknowledgement contract |
+| TF-04c | Actual EN/ES/FR localization | Native bounded prerelease candidate; desktop translation separately pending |
 | TF-04d | Desktop History cutoff and imported Unicode document-key cursor integrity | Planned separate desktop compatibility slice; native paging is independent |
 | TF-03 | Per-account durable data, conflicts/replay/deletion and honest pending state | Native-first; separate retention/backend gates where applicable |
 | TF-05a / TF-05b | Collaboration and Android reminders/widgets | Design gates for access/backend/notification permissions |
@@ -517,3 +523,24 @@ compiled synthetic same-signer upgrade to 12. Exact hosted evidence, two indepen
 reviews, green main and private delivery are required; no stable 1.0 claim or physical
 Google/device acceptance. No new permission, infrastructure, billing, production rule,
 data model, or deployed Web change.
+
+
+### Native localization candidate (TF-04c, pre-1.0)
+
+VersionCode **12**, **0.9.6-locales** (synthetic same-signer probe 13) localizes actual Android
+views and notifications through complete application-owned Android resource sets. The Android
+language preference is not duplicated in app storage; no new permission, backend operation, account
+re-authentication or data migration is introduced. Existing notification consent, times, channel ID
+and user settings are preserved; only name/description and future generic notification text follow
+the locale. Already posted notification text is not rewritten. All user-authored content and canonical
+dates remain byte-identical; the display layer alone formats localized date/month/day names and
+relative labels. The history window still shows its exact fixed zone and numeric 24h timestamps.
+System/Google-provided account chooser UI remains the provider's own UI.
+
+Release acceptance retains the complete synthetic regression gate and adds exact resource parity,
+actual LocaleManager-driven Activity recreation, state/owner/history and channel preservation,
+actual compact 320dp/150% rendering with full 48dp actions in all three languages and unsupported
+locale fallback, plus language retention in the real offline synthetic same-signer APK upgrade.
+No physical handset, legacy-API emulator or real Google account interaction is certified by this
+candidate. Desktop translation, durable offline/cold recovery and stable release acceptance remain
+separate; no web assets changed.

@@ -11,7 +11,7 @@ target="$directory/task0s-personal-template-unsigned.apk"
 cp "${apks[0]}" "$target"
 python3 android/scripts/personal-template.py verify-template --apk "$target" > "$directory/zip-boundary.json"
 "$tools/aapt2" dump badging "$target" > "$directory/badging.txt"
-grep -Eq "^package: name='es.codeoverdose.taskify' versionCode='11' versionName='0.9.5-kanban'" "$directory/badging.txt"
+grep -Eq "^package: name='es.codeoverdose.taskify' versionCode='12' versionName='0.9.6-locales'" "$directory/badging.txt"
 grep -Fxq "application-label:'Task0s'" "$directory/badging.txt"
 grep -Fq "uses-permission: name='android.permission.INTERNET'" "$directory/badging.txt"
 grep -Fq "uses-permission: name='android.permission.POST_NOTIFICATIONS'" "$directory/badging.txt"
@@ -20,6 +20,10 @@ if grep -E 'uses-permission:.*(SCHEDULE_EXACT_ALARM|USE_EXACT_ALARM|USE_FULL_SCR
 fi
 if grep -q '^application-debuggable' "$directory/badging.txt"; then echo 'Unexpected debuggable template'; exit 1; fi
 "$tools/aapt2" dump xmltree --file AndroidManifest.xml "$target" > "$directory/manifest.txt"
+grep -Fq 'android:localeConfig' "$directory/manifest.txt"
+grep -Eq "^locales:.*'es'" "$directory/badging.txt"
+grep -Eq "^locales:.*'en'" "$directory/badging.txt"
+grep -Eq "^locales:.*'fr'" "$directory/badging.txt"
 if grep -Fq 'com.google.firebase.provider.FirebaseInitProvider' "$directory/manifest.txt"; then
     echo 'Unexpected automatic Firebase initialization'; exit 1
 fi
@@ -37,7 +41,7 @@ boundary = json.loads((folder / "zip-boundary.json").read_text())
 assert boundary["configurationPresent"] is False and boundary["signingBlockPresent"] is False
 result = {
     "sourceSha": os.environ["SOURCE_SHA"], "workflowRunUrl": os.environ["WORKFLOW_RUN_URL"],
-    "packageName": "es.codeoverdose.taskify", "versionCode": 11, "versionName": "0.9.5-kanban",
+    "packageName": "es.codeoverdose.taskify", "versionCode": 12, "versionName": "0.9.6-locales",
     "unsigned": True, "configurationAbsent": True, "debuggable": False, "autoInitProviderAbsent": True,
     "apkSha256": boundary["apkSha256"], "entries": boundary["entries"]
 }

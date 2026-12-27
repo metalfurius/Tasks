@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="personal_app_name">Task0s</string>
+    <string name="reminder_channel">Task0s local reminders</string>
+    <string name="reminder_channel_detail">Advisory reminders from your last confirmed list</string>
+    <string name="reminder_title">Task0s · Reminder</string>
+    <string name="reminder_body">The clock has done its part. According to your last confirmed list, you should check Task0s.</string>
+    <string name="reminder_generic_public">Check Task0s.</string>
+</resources>
