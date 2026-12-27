@@ -22,6 +22,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.test.core.app.ApplicationProvider
 import es.codeoverdose.taskify.client.*
+import es.codeoverdose.taskify.platform.taskLocaleContext
 import es.codeoverdose.taskify.demo.TaskInstant
 import es.codeoverdose.taskify.demo.TaskRecord
 import org.junit.Assert.*
@@ -192,7 +193,7 @@ class PersonalLocaleJourneyTest {
                     DeviceConfigurationOverride.Locales(LocaleList(requested.value))) {
                     val actual = LocalDensity.current.density
                     SideEffect { density = actual }
-                    TaskifyApp(vm, calendarTime = { TaskCalendarClock(dueInstant, zone) })
+                    TaskifyApp(vm, calendarTime = { TaskCalendarClock(dueInstant, zone) }, localeContextFactory = ::taskLocaleContext)
                 }
             }
             compose.waitUntil(20_000) {

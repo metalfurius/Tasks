@@ -1,6 +1,6 @@
 package es.codeoverdose.taskify.personal
 
-import es.codeoverdose.taskify.client.taskResourceContext
+import es.codeoverdose.taskify.platform.taskResourceContext
 
 import android.Manifest
 import android.app.Application

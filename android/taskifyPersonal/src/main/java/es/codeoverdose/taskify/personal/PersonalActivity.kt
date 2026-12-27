@@ -6,7 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import android.content.ActivityNotFoundException
-import es.codeoverdose.taskify.client.taskResourceContext
+import es.codeoverdose.taskify.platform.taskResourceContext
+import es.codeoverdose.taskify.platform.taskLocaleContext
 import android.os.Build
 import android.provider.Settings
 import androidx.activity.result.contract.ActivityResultContracts
@@ -99,7 +100,7 @@ class PersonalActivity : ComponentActivity() {
         darkBars = TaskThemePreferences.read(applicationContext).dark
         applyThemeBars()
         setContent {
-            TaskifyApp(model, reminders = runtime?.let { remindersUi }, onLanguageSettings = ::openLanguageSettings) { dark ->
+            TaskifyApp(model, reminders = runtime?.let { remindersUi }, localeContextFactory = ::taskLocaleContext, onLanguageSettings = ::openLanguageSettings) { dark ->
                 if (darkBars != dark) {
                     darkBars = dark
                     applyThemeBars()

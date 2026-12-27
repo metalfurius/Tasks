@@ -76,8 +76,9 @@ import java.time.format.DateTimeFormatter
 @Composable
 fun TaskifyApp(model: TaskifyViewModel, reminders: ClientReminderUi? = null,
     calendarTime: () -> TaskCalendarClock = { TaskCalendarClock.system() },
+    localeContextFactory: TaskLocaleContextFactory? = null,
     onLanguageSettings: (() -> Unit)? = null, onThemeMode: (Boolean) -> Unit = {}) {
-    TaskLocaleContent {
+    TaskLocaleContent(localeContextFactory) {
         TaskifyLocalizedApp(model, reminders, calendarTime, onLanguageSettings, onThemeMode)
     }
 }

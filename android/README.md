@@ -1109,8 +1109,9 @@ on actual Android screens. The compiled manifest declares exactly es/en/fr; in t
 screen and the existing account menu, Language opens native Android Settings (per-app on
 API 33+, system on API 26–32). Android owns the preference and Activity recreation. Explicit
 Spanish resources equal the base/fallback copy; unsupported locale preferences fall back to
-the first supported Android language or Spanish if none. The shared Compose resource context
-and date formatters use that effective locale without changing process-global Locale, owner,
+the first supported Android language or Spanish if none. The shared APK application context factory is compiled into each actual client application
+with language splits disabled, so all locale copy is available offline without an on-demand download.
+The shared Compose resource context and date formatters use that effective locale without changing process-global Locale, owner,
 task/history content, canonical input, exact timestamp/nanosecond, search, timezone, order
 or write/ACK behavior. History's fixed zone/ISO numeric 24h labels remain unambiguous.
 

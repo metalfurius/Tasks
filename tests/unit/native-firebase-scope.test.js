@@ -489,6 +489,24 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(localeSetup, /adb install -r "\$\{apks\[0\]\}"/);
     assert.match(localeSetup, /cmd locale set-app-locales "\$package" --user 0 --locales es/);
     assert.match(localeSetup, /Unknown synthetic test APK/);
+    // Each actual application packages all language resources together; the
+    // library must not itself perform application-only Configuration mutation.
+    for (const build of [sandbox, candidate, personal]) {
+        assert.match(build, /bundle \{ language \{ enableSplit = false \} \}/);
+        assert.match(build, /main"\)\.kotlin\.directories\.add\("\.\.\/platformLocale\/src\/main\/kotlin"\)/);
+    }
+    const localeCore = await read('android/clientCore/src/main/java/es/codeoverdose/taskify/client/TaskLocale.kt');
+    const localePlatform = await read('android/platformLocale/src/main/kotlin/es/codeoverdose/taskify/platform/TaskPlatformLocale.kt');
+    assert.doesNotMatch(localeCore, /setLocales\(|Locale\.setDefault\(/);
+    assert.match(localePlatform, /Configuration\(config\)\.apply \{ setLocales\(LocaleList\(locale\)\) \}/);
+    assert.doesNotMatch(localePlatform, /Locale\.setDefault|SharedPreferences|Firebase|PlayCore/);
+    for (const path of [
+        'android/taskify/src/main/java/es/codeoverdose/taskify/TaskifyActivity.kt',
+        'android/firebaseSandbox/src/main/java/es/codeoverdose/taskify/emulator/EmulatorActivity.kt',
+        'android/taskifyPersonal/src/main/java/es/codeoverdose/taskify/personal/PersonalActivity.kt',
+        'android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalLocaleJourneyTest.kt'
+    ]) assert.match(await read(path), /localeContextFactory = ::taskLocaleContext/);
+
     assert.match(workflow, /python3 android\/scripts\/check-locale-resources.py/);
     for (const proof of ['locale-contract.json', 'locale-platform-contract.json', 'locale-es-320.png', 'locale-en-320.png', 'locale-fr-320.png'])
         assert.ok(workflow.includes(proof));

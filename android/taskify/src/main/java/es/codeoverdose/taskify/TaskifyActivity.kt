@@ -11,6 +11,7 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import es.codeoverdose.taskify.client.ClientProfile
 import es.codeoverdose.taskify.client.TaskifyApp
+import es.codeoverdose.taskify.platform.taskLocaleContext
 import es.codeoverdose.taskify.client.TaskifyViewModel
 import es.codeoverdose.taskify.client.TaskThemePreferences
 
@@ -44,7 +45,7 @@ class TaskifyActivity : ComponentActivity() {
         darkBars = TaskThemePreferences.read(applicationContext).dark
         applyThemeBars()
         setContent {
-            TaskifyApp(model) { dark ->
+            TaskifyApp(model, localeContextFactory = ::taskLocaleContext) { dark ->
                 if (darkBars != dark) {
                     darkBars = dark
                     applyThemeBars()
