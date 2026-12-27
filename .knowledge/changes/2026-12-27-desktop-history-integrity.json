@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-27-desktop-history-integrity",
+  "date": "2026-12-27",
+  "impact": "update",
+  "summary": "Separate desktop History read candidate: official pinned Firestore Lite direct server order, frozen inclusive civil cutoff, verified bounded segment and raw cursor, explicit refresh/search/owner and historical state, retaining Full SDK writes and native contracts.",
+  "documents": ["README.md"],
+  "evidence": ["src/services/historyPaging.js", "src/services/historyLiteRead.js", "src/components/history/historyView.js", "tests/unit/history-paging.test.js", "scripts/native-firebase-roundtrip.mjs", "scripts/web-history-proof.mjs", "site-revision.json", "android/README.md"]
+}

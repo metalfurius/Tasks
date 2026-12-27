@@ -1,65 +1,56 @@
 // src/services/historyService.js
 import { RateLimiter } from './rateLimiter.js?v=tasks-untrusted-content-rendering-v1';
 import { Validator } from '../utils/validation.js?v=tasks-untrusted-content-rendering-v1';
-import { db } from './firebase.js?v=tasks-untrusted-content-rendering-v1';
+import { auth, db } from './firebase.js?v=tasks-untrusted-content-rendering-v1';
+import { createHistoryController } from './historyPaging.js?v=tasks-history-integrity-v1';
 import authService from './authService.js?v=tasks-untrusted-content-rendering-v1';
 import ToastService from './toastService.js?v=tasks-untrusted-content-rendering-v1';
 import { runOwnedDeletion } from './dataDeletion.js?v=tasks-untrusted-content-rendering-v1';
 import {
-    collection, addDoc, query, where, onSnapshot,
-    orderBy, writeBatch, getDocs, limit, startAfter
+    collection, addDoc, query, where, writeBatch, getDocs, limit
 } from "https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js";
 
-const HISTORY_PER_PAGE = 5;
-let lastHistoryDoc = null;
-let hasMore = true;
-const MAX_HISTORY_AGE = 30 * 24 * 60 * 60 * 1000; // 30 days
+const MAX_HISTORY_AGE = 30 * 24 * 60 * 60 * 1000; // Existing deletion policy, independent of civil browsing window.
+let liteReader;
+const acceptedOwner = () => authService.currentUser && auth.currentUser === authService.currentUser ? authService.currentUser : null;
+const controller = createHistoryController({
+    getOwner: acceptedOwner,
+    read: async request => {
+        // History alone depends on Lite; a failed CDN import must not break
+        // the existing Full-SDK application, task operations or cleanup.
+        if (!liteReader) {
+            const {createHistoryLiteReader} = await import('./historyLiteRead.js?v=tasks-history-integrity-v1');
+            liteReader=createHistoryLiteReader(auth.app);
+        }
+        // Importing the optional module is asynchronous; recheck the captured
+        // viewing session before any actual SDK request after that await.
+        if (!request.isCurrent()) throw Error('History viewing session retired');
+        return liteReader(request);
+    }
+});
 const historyService = {
-    historyItems: [],
-    unsubscribe: null,
-    observers: [],
-
+    controller,
     init() {
         authService.onAuthStateChanged(async user => {
+            void controller.ownerChanged();
             if (user) {
-                lastHistoryDoc = null;
-                hasMore = true;
-                this.loadHistory();
                 try {
                     await this.scheduleCleanup();
                 } catch (error) {
                     console.error('Failed to schedule cleanup:', error);
                     ToastService.error('Failed to schedule history cleanup');
                 }
-            } else {
-                if (this.unsubscribe) {
-                    this.unsubscribe();
-                    this.unsubscribe = null;
-                }
-                this.historyItems = [];
-                lastHistoryDoc = null;
-                hasMore = true;
-                this.notifyObservers();
             }
         });
     },
-
-    resetLocalState() {
-        if (this.unsubscribe) {
-            this.unsubscribe();
-            this.unsubscribe = null;
-        }
-        this.historyItems = [];
-        lastHistoryDoc = null;
-        hasMore = true;
-        this.notifyObservers();
+    async refresh(expectedOwner = authService.currentUser) {
+        if (acceptedOwner() !== expectedOwner) return true;
+        // The controller publishes truthful unavailable/historical status on
+        // read failure; audit/task deletion success is not a read result.
+        return controller.refresh();
     },
-
-    async refresh() {
-        this.resetLocalState();
-        if (authService.getCurrentUserId()) {
-            this.loadHistory({ source: 'server' });
-        }
+    async refreshAfterDestruction(expectedOwner) {
+        return controller.refreshAfterDestruction(expectedOwner);
     },
     async scheduleCleanup() {
         // Run cleanup once a day
@@ -74,6 +65,7 @@ const historyService = {
     },
 
     async cleanupOldHistory(clearAll = false, options = {}) {
+        const expectedOwner = authService.currentUser;
         const userId = authService.getCurrentUserId();
         if (!userId) return { status: 'cancelled', deleted: 0, completedCollections: 0 };
 
@@ -112,7 +104,7 @@ const historyService = {
                 onProgress: options.onProgress
             });
 
-            await this.refresh();
+            await this.refreshAfterDestruction(expectedOwner);
             if (result.status === 'complete' && result.deleted > 0) {
                 ToastService.info(`Cleaned up ${result.deleted} history items`);
             } else if (result.status === 'partial-failure') {
@@ -127,6 +119,7 @@ const historyService = {
     },
 
     async logAction(action, taskText) {
+        const expectedOwner = authService.currentUser;
         const userId = authService.getCurrentUserId();
         if (!userId) throw new Error("Authentication required");
 
@@ -142,108 +135,13 @@ const historyService = {
 
             Validator.history(historyData);
             await addDoc(collection(db, 'history'), historyData);
+            controller.invalidate(expectedOwner);
         } catch (error) {
             console.error('Error logging action:', error);
             ToastService.error('Failed to log action');
             throw error;
         }
-    },
-
-    loadHistory({ source = 'cache' } = {}) {
-        const userId = authService.getCurrentUserId();
-        if (!userId) return;
-
-        try {
-            const thirtyDaysAgo = new Date();
-            thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-
-            const q = query(
-                collection(db, 'history'),
-                where('userId', '==', userId),
-                where('timestamp', '>=', thirtyDaysAgo),
-                orderBy('timestamp', 'desc'),
-                limit(HISTORY_PER_PAGE)
-            );
-
-            if (this.unsubscribe) {
-                this.unsubscribe();
-            }
-
-            const snapshotOptions = source === 'server'
-                ? { includeMetadataChanges: true, source: 'server' }
-                : { includeMetadataChanges: true, source: 'cache' };
-            this.unsubscribe = onSnapshot(q, snapshotOptions, async (snapshot) => {
-                if (source !== 'server' && snapshot.empty && !snapshot.metadata.fromCache) {
-                    // Solo buscar en servidor si cache está vacío
-                    const serverSnapshot = await getDocs(q);
-                    this.historyItems = serverSnapshot.docs.map(doc => ({
-                        id: doc.id,
-                        ...doc.data()
-                    }));
-                    this.notifyObservers();
-                } else if (!snapshot.metadata.hasPendingWrites) {
-                    this.historyItems = snapshot.docs.map(doc => ({
-                        id: doc.id,
-                        ...doc.data()
-                    }));
-                    this.notifyObservers();
-                }
-            });
-        } catch (error) {
-            console.error('Error loading history:', error);
-            ToastService.error('Failed to load history');
-        }
-    },
-    async loadMoreHistory() {
-        const userId = authService.getCurrentUserId();
-        if (!userId) return false;
-
-        try {
-            let q = query(
-                collection(db, 'history'),
-                where('userId', '==', userId),
-                orderBy('timestamp', 'desc'),
-                limit(HISTORY_PER_PAGE)
-            );
-
-            if (lastHistoryDoc) {
-                q = query(q, startAfter(lastHistoryDoc));
-            }
-
-            const snapshot = await getDocs(q);
-            lastHistoryDoc = snapshot.docs[snapshot.docs.length - 1] || null;
-            hasMore = snapshot.docs.length === HISTORY_PER_PAGE;
-
-            const newItems = snapshot.docs.map(doc => ({
-                id: doc.id,
-                ...doc.data()
-            }));
-
-            this.historyItems = [...this.historyItems, ...newItems];
-            this.notifyObservers();
-
-            return hasMore;
-        } catch (error) {
-            console.error('Error loading more history:', error);
-            return false;
-        }
-    },
-
-    onHistoryChanged(callback) {
-        this.observers.push(callback);
-        return () => {
-            this.observers = this.observers.filter(observer => observer !== callback);
-        };
-    },
-
-    hasMoreHistory() {
-        return hasMore;
-    },
-
-    notifyObservers() {
-        this.observers.forEach(callback => callback(this.historyItems));
     }
-
 };
 
 historyService.init();

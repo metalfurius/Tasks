@@ -576,3 +576,37 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(personalActivity, /notificationPermission.launch\(Manifest.permission.POST_NOTIFICATIONS\)/);
     assert.match(workflow, /local-reminder-contract.json local-reminder-settings.png local-reminder-notification.png/);
 });
+
+test('desktop history Lite transport is pinned read-only and actual emulator proof preserves Full known defect',async()=>{
+    const reader=await read('src/services/historyLiteRead.js');
+    const service=await read('src/services/historyService.js');
+    const controller=await read('src/services/historyPaging.js');
+    const browser=await read('scripts/web-history-proof.mjs');
+    const roundtrip=await read('scripts/native-firebase-roundtrip.mjs');
+    const cleanup=await read('src/services/dataCleanupService.js');
+    assert.match(reader,/https:\/\/www\.gstatic\.com\/firebasejs\/9\.23\.0\/firebase-firestore-lite\.js/);
+    assert.match(reader,/getFirestore\(app\)/);
+    assert.match(reader,/where\('userId','==',owner\)/);
+    assert.match(reader,/new Timestamp\(cutoff\.seconds,cutoff\.nanoseconds\)/);
+    assert.match(reader,/startAfter\(after\)/);
+    assert.doesNotMatch(reader,/addDoc|setDoc|updateDoc|deleteDoc|writeBatch|onSnapshot|\.sort\(|getIdToken|initializeApp|signIn/);
+    assert.match(service,/await import\('\.\/historyLiteRead\.js\?v=tasks-history-integrity-v1'\)/);
+    assert.match(service,/createHistoryLiteReader\(auth\.app\)/);
+    assert.match(service,/if \(!request\.isCurrent\(\)\) throw/);
+    assert.match(service,/acceptedOwner\(\) !== expectedOwner/);
+    assert.match(cleanup,/historyErased \? historyService\.refreshAfterDestruction\(expectedOwner\) : historyService\.refresh\(expectedOwner\)/);
+    assert.match(cleanup,/reconcileDeletionViews/);
+    assert.match(controller,/const limit=HISTORY_SEGMENT_MAX/);
+    assert.match(controller,/known\.every\(\(entry,index\)=>sameEntry\(entry,raw\[index\]\)\)/);
+    assert.match(controller,/retiredIds\.has\(entry\.row\.id\)/);
+    assert.doesNotMatch(controller,/\.sort\(|addDoc|writeBatch|onSnapshot|localStorage|indexedDB/);
+    assert.match(roundtrip,/liteCold50=await liteTraverse\(50\), liteCold250=await liteTraverse\(250\)/);
+    assert.match(roundtrip,/assert\.deepEqual\(webHistory\[key\],finalRawRecords/);
+    assert.match(roundtrip,/pagedCount:570, missing:\[supplementary\]/);
+    assert.match(roundtrip,/runDesktopHistoryBrowserProof\(\{page,phase,evidence,ownerB:owners\.B\}\)/);
+    assert.match(browser,/page\.context\(\)\.setOffline\(true\)/);
+    assert.match(browser,/route\.fetch\(\)/);
+    assert.match(browser,/assert\.deepEqual\(traversed,expected/);
+    assert.match(browser,/fullSegmentReturnedReadBudget:302/);
+    assert.match(browser,/actualChangedPrefixFrozen:true/);
+});

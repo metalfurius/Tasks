@@ -344,6 +344,15 @@ button:active {
 }
 
 
+.history-status, .history-scope {
+    margin: var(--spacing-sm) 0;
+    color: var(--text-muted);
+    overflow-wrap: anywhere;
+}
+.history-refresh {
+    margin: var(--spacing-sm) 0 var(--spacing-md);
+}
+
 .load-more-btn {
     width: 100%;
     margin-top: var(--spacing-md);

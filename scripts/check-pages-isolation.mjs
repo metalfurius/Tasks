@@ -23,4 +23,4 @@ for (const [name, expected] of Object.entries(release.assets)) {
     assert.equal(sha256(await fs.readFile(path.join(destination, name))), expected, name + ' must remain byte-identical');
 }
 assert.equal(await fs.readFile(path.join(destination, 'site-revision.json'), 'utf8'), await fs.readFile('site-revision.json', 'utf8'));
-console.log('Pages isolation passed: no native/tooling/fixture artifacts; ' + Object.keys(release.assets).length + ' runtime hashes unchanged');
+console.log('Pages isolation passed: no native/tooling/fixture artifacts; ' + Object.keys(release.assets).length + ' runtime hashes match the declared release');

@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright';
 import { createWebPhaseRunner } from './native-web-phase.mjs';
+import { runDesktopHistoryBrowserProof } from './web-history-proof.mjs';
 import { Validator } from '../src/utils/validation.js';
 import { applySnapshotChanges, sortTaskList } from '../src/utils/taskState.js';
 
@@ -24,14 +25,27 @@ const evidence = 'android/firebaseSandbox/build/evidence';
 await fs.mkdir(evidence, { recursive: true });
 // Only this isolated runner's generated Web proof files, never remote CI
 // archives. A failed local/reused workspace cannot advertise an older pass.
-for (const name of ['firebase-roundtrip.json','web-history-paging-oracle.json','web-kanban-oracle.json','web-sdk-phase-progress.json']) {
+for (const name of ['firebase-roundtrip.json','web-history-paging-oracle.json','web-desktop-history-contract.json','web-desktop-history-D-proof.json','web-desktop-history-ui.png','web-kanban-oracle.json','web-sdk-phase-progress.json']) {
     await fs.rm(path.join(evidence,name),{force:true});
 }
-const server = http.createServer((req, res) => {
+// Serve only the exact production history presentation/read modules into the
+// synthetic browser. Never serve or import production Firebase configuration.
+const allowedProofAssets = new Set([
+    '/src/services/historyLiteRead.js','/src/services/historyPaging.js','/src/services/searchService.js',
+    '/src/components/history/historyView.js','/src/components/history/historyRenderer.js',
+    '/src/components/ui/tabs.js','/src/components/search/search.js','/src/utils/dom.js','/styles.css'
+]);
+const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/') {
         res.writeHead(200, { 'content-type': 'text/html' });
         res.end('<!doctype html><title>Taskify synthetic web client</title>');
+    } else if (allowedProofAssets.has(url.pathname)) {
+        try {
+            const bytes=await fs.readFile(path.join(root,url.pathname.slice(1)));
+            res.writeHead(200,{'content-type':url.pathname.endsWith('.css')?'text/css':'text/javascript'});
+            res.end(bytes);
+        } catch { res.writeHead(404);res.end(); }
     } else { res.writeHead(404); res.end(); }
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -48,6 +62,13 @@ async function openWebClient(label) {
     assert.equal(browser, undefined, 'The previous synthetic browser must close before a new one is opened');
     browser = await phase(label+' Chromium launch', () => chromium.launch({ headless:true }),60_000);
     page = await phase(label+' create page', () => browser.newPage(),30_000);
+    await page.route('**/*', route => {
+        const url=new URL(route.request().url());
+        const local=url.hostname==='127.0.0.1' &&
+            [String(server.address().port),'8080','9099'].includes(url.port) && url.protocol==='http:';
+        const pinned=url.origin==='https://www.gstatic.com' && url.pathname.startsWith('/firebasejs/9.23.0/');
+        return local || pinned ? route.continue() : route.abort();
+    });
     // Permit only fixed synthetic progress messages, never arbitrary page log
     // contents, auth parameters or IDs. A phase timeout remains a hard failure.
     page.on('console', message => {
@@ -66,7 +87,7 @@ async function openWebClient(label) {
         authSdk.connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});
         const db = storeSdk.getFirestore(app);
         storeSdk.connectFirestoreEmulator(db,'127.0.0.1',8080);
-        window.testClient = {auth,db,authSdk,storeSdk,password};
+        window.testClient = {app,auth,db,authSdk,storeSdk,password};
     },{project,password});
 }
 
@@ -235,7 +256,7 @@ try {
     // Independently traverse the exact same fixed owner/cutoff with the pinned Web SDK.
     // Only the synthetic local D owner is used; deployed PC runtime remains unchanged.
     const webHistory = await evaluatePhase('post-native D exact history oracle', async expectedOwner => {
-        const { auth, db, authSdk, storeSdk, password } = window.testClient;
+        const { app, auth, db, authSdk, storeSdk, password } = window.testClient;
         console.log('taskify-web-proof D sign-in start');
         const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-d@example.invalid', password);
         const owner = user.user.uid;
@@ -251,9 +272,31 @@ try {
                 return {id:doc.id, seconds:data.timestamp.seconds, nanoseconds:data.timestamp.nanoseconds};
             });
         };
+        // Same FirebaseApp/auth provider, pinned official read-only Lite API.
+        // Connect the same Lite instance before the actual product reader uses it.
+        const liteSdk=await import('https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore-lite.js');
+        const liteDb=liteSdk.getFirestore(app);
+        liteSdk.connectFirestoreEmulator(liteDb,'127.0.0.1',8080);
+        const {createHistoryLiteReader}=await import('/src/services/historyLiteRead.js?v=tasks-history-integrity-v1');
+        const {validateHistoryPage}=await import('/src/services/historyPaging.js?v=tasks-history-integrity-v1');
+        const reader=createHistoryLiteReader(app);
+        window.testClient.historyReader=reader;
+        const cutoff={seconds:1600000000,nanoseconds:123456000};
+        const liteTraverse=async size=>{
+            const ordered=[];let anchor=null;
+            for(let i=0;i<20;i++) {
+                const fetched=await reader({owner,cutoff,after:anchor?.cursor??null,limit:size+1});
+                const checked=validateHistoryPage(fetched,{owner,cutoff,anchor,requested:size+1});
+                const shown=checked.slice(0,size);
+                ordered.push(...shown.map(({row})=>({id:row.id,seconds:row.timestamp.seconds,nanoseconds:row.timestamp.nanoseconds})));
+                if(checked.length<=size) return ordered;
+                anchor=shown.at(-1);
+            }
+            throw Error('Synthetic Lite traversal exceeded expected bound');
+        };
         try {
-            // Unlimited query is a test-only oracle over owner D in the local
-            // emulator, never a production query or pagination implementation.
+            // Cold Lite reads before the Full SDK D query warms its cache.
+            const liteCold50=await liteTraverse(50), liteCold250=await liteTraverse(250);
             console.log('taskify-web-proof D raw start');
             const raw = checkedRows(await storeSdk.getDocsFromServer(base));
             console.log('taskify-web-proof D raw done');
@@ -272,7 +315,11 @@ try {
                 }
                 throw Error('Synthetic Web paging exceeded expected bound');
             };
-            return { paged50:await traverse(50), paged250:await traverse(250), raw };
+            const paged50=await traverse(50), paged250=await traverse(250);
+            // The same read-only Lite adapter also works after the Full SDK's
+            // unbounded synthetic oracle and cursor queries populated cache.
+            return {paged50,paged250,raw,liteCold50,liteCold250,
+                liteWarm50:await liteTraverse(50),liteWarm250:await liteTraverse(250)};
         } finally {
             console.log('taskify-web-proof D sign-out start');
             await authSdk.signOut(auth);
@@ -333,6 +380,17 @@ try {
         sourceSha:process.env.SOURCE_SHA, rawRecords:webHistory.raw,
         paged50:webHistory.paged50, paged250:webHistory.paged250,
         knownUnicodeCursorDefect:knownWebUnicodeCursorDefect
+    },null,2)+'\n');
+    // The Full SDK's characterized defect above is intentionally retained.
+    // The actual product Lite reader must reproduce the exact Android raw
+    // membership and server order, with no local re-sort or waived omission.
+    for (const key of ['liteCold50','liteCold250','liteWarm50','liteWarm250']) {
+        assert.deepEqual(webHistory[key],finalRawRecords,key+' actual Lite reader must traverse all exact native rows');
+    }
+    await fs.writeFile(path.join(evidence,'web-desktop-history-D-proof.json'),JSON.stringify({
+        sourceSha:process.env.SOURCE_SHA,pinnedLiteSdk:'9.23.0',productionData:false,
+        liteCold50:webHistory.liteCold50,liteCold250:webHistory.liteCold250,
+        liteWarm50:webHistory.liteWarm50,liteWarm250:webHistory.liteWarm250
     },null,2)+'\n');
     const capacityContract = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-capacity-contract.json'), 'utf8'));
     assert.deepEqual(capacityContract, { actualSdk:true, isolatedSyntheticOwner:true, tasksBeforeCreate:199, tasksFull:200, fullCreateNoWrite:true, existingMutationsAtFull:true, taskOverflowAtLeast:201, taskWatchNoPartial:true, historyFull:500, historyOverflowAtLeast:501, historyWatchNoPartial:true, historyCutoffInclusive:true, taskFixturesCleaned:true, productionData:false });
@@ -522,11 +580,21 @@ try {
     assert.ok(owned.tasks.every(task => task.userId === owners.A));
     const foreignChanges = [{ type: 'added', id: 'foreign-view', data: { ...hydrated[0], userId: owners.B } }];
     assert.equal(applySnapshotChanges(owned.tasks, foreignChanges, owners.A).tasks.length, owned.tasks.length);
+    const desktopHistoryProof = await runDesktopHistoryBrowserProof({page,phase,evidence,ownerB:owners.B});
+    // This proof contains only synthetic record IDs/content/timestamps; never
+    // credentials, owner UIDs, or production/user data.
+    await fs.writeFile(path.join(evidence,'web-desktop-history-contract.json'),JSON.stringify({
+        sourceSha:process.env.SOURCE_SHA,pinnedLiteSdk:'9.23.0',sameAppAuth:true,productionData:false,
+        fullSdkKnownUnicodeCursorDefect:knownWebUnicodeCursorDefect,
+        D:{liteCold50:webHistory.liteCold50,liteCold250:webHistory.liteCold250,
+            liteWarm50:webHistory.liteWarm50,liteWarm250:webHistory.liteWarm250},
+        F:desktopHistoryProof
+    },null,2)+'\n');
     const receipt = {
         status: 'passed', project, production: false, googleSignIn: false, physicalAndroid: false,
         androidRuntimeApi: 36, taskCount: roundtrip.records.length, nativeWebSdkRoundTrip: true, nativeHomeVisibleRows,
         nativeDatePickerCivil: true, nativeDatePickerDuePrecision: true, nativePersistedDateClear: true, nativeProvisionalDateRotation: true, nativeLocalThemes: nativeThemes.modes, nativeThemeRestored: nativeThemes.restored, nativeThemePrivateDiskPreference: true, nativeThemeRenderedBarContrast: true,
-        realWebRuntimeModified: false, freshPostNativeWebClient:true, boundedWebPhases:true, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda, nativeKanban:kanbanContract, nativeKanbanExactWebSdkReadback:true, nativeCapacity: capacityContract, nativeHistoryPaging: historyProof, historyCrossClientFullRawRecordsVerified:true, historyAndroidRawCursorOrderVerified:true, historyAndroidStableSyntheticRows:finalIds.length, historyWeb923UnicodeCursorKnownDefect:knownWebUnicodeCursorDefect, historyWebUnicodePaginatedCompleteness:false, historyCanonicalAsciiOrderVerified:true,
+        realWebRuntimeModified: true, desktopHistoryLiteReadOnly:true, desktopHistoryLiteStableRows:571, desktopHistoryLargeTieRows:desktopHistoryProof.traversedCount, freshPostNativeWebClient:true, boundedWebPhases:true, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda, nativeKanban:kanbanContract, nativeKanbanExactWebSdkReadback:true, nativeCapacity: capacityContract, nativeHistoryPaging: historyProof, historyCrossClientFullRawRecordsVerified:true, historyAndroidRawCursorOrderVerified:true, historyAndroidStableSyntheticRows:finalIds.length, historyWeb923UnicodeCursorKnownDefect:knownWebUnicodeCursorDefect, historyWebFullSdkUnicodePaginatedCompleteness:false, historyCanonicalAsciiOrderVerified:true,
         historyReadOnly30DayWindow: true, historyConfirmedLiveChange: true, historyExplicitRefresh: true, historyFixtureCount: roundtrip.recentFixtureIds.length,
         unicodeLiteralTaskSearch: true, historyForeignReadDenied: true,
         nativeWebSdkPendingOrder: true, orderFixtureCount: orderAfter.records.length, pendingOrderIds: expectedOrder,

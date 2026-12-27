@@ -2,7 +2,7 @@
 import taskService from '../../services/taskService.js?v=tasks-untrusted-content-rendering-v1';
 import TabManager from '../ui/tabs.js?v=tasks-untrusted-content-rendering-v1';
 import SortableManager from '../../utils/sortable.js?v=tasks-untrusted-content-rendering-v1';
-import TaskItem from './taskItem.js?v=tasks-untrusted-content-rendering-v1';
+import TaskItem from './taskItem.js?v=tasks-history-integrity-v1';
 import ToastService from '../../services/toastService.js?v=tasks-untrusted-content-rendering-v1';
 import searchService from '../../services/searchService.js?v=tasks-untrusted-content-rendering-v1';
 import { createEmptyState, createSearchEmptyState } from '../../utils/dom.js?v=tasks-untrusted-content-rendering-v1';

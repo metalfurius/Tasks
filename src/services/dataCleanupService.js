@@ -1,5 +1,6 @@
 import taskService from './taskService.js?v=tasks-untrusted-content-rendering-v1';
-import historyService from './historyService.js?v=tasks-untrusted-content-rendering-v1';
+import historyService from './historyService.js?v=tasks-history-integrity-v1';
+import { reconcileDeletionViews } from './historyPaging.js?v=tasks-history-integrity-v1';
 import ToastService from './toastService.js?v=tasks-untrusted-content-rendering-v1';
 import authService from './authService.js?v=tasks-untrusted-content-rendering-v1';
 import { runOwnedDeletion } from './dataDeletion.js?v=tasks-untrusted-content-rendering-v1';
@@ -55,14 +56,15 @@ function authRequiredResult(totalCollections = 2) {
 }
 
 const DataCleanupService = {
-    async reconcileLocalState() {
-        await Promise.all([
-            taskService.refresh(),
-            historyService.refresh()
-        ]);
+    async reconcileLocalState({ historyErased = false, expectedOwner = authService.currentUser } = {}) {
+        return reconcileDeletionViews({
+            refreshTasks:()=>taskService.refresh(),
+            refreshHistory:()=>historyErased ? historyService.refreshAfterDestruction(expectedOwner) : historyService.refresh(expectedOwner)
+        });
     },
 
     async deleteAllUserData({ signal, onProgress } = {}) {
+        const expectedOwner = authService.currentUser;
         const userId = authService.getCurrentUserId();
         if (!userId) return authRequiredResult();
 
@@ -76,7 +78,7 @@ const DataCleanupService = {
         });
 
         try {
-            await this.reconcileLocalState();
+            await this.reconcileLocalState({historyErased:true,expectedOwner});
         } catch (error) {
             return {
                 ...result,
@@ -112,6 +114,7 @@ const DataCleanupService = {
     },
 
     async clearPendingTasks({ signal, onProgress } = {}) {
+        const expectedOwner=authService.currentUser;
         const userId = authService.getCurrentUserId();
         if (!userId) return authRequiredResult(1);
 
@@ -143,7 +146,7 @@ const DataCleanupService = {
             );
         } else {
             try {
-                await this.reconcileLocalState();
+                await this.reconcileLocalState({expectedOwner});
             } catch (error) {
                 taskService.restoreState(
                     previousState,
@@ -162,7 +165,7 @@ const DataCleanupService = {
             if (result.deleted > 0) {
                 try {
                     await historyService.logAction('Cleared all pending tasks', `${result.deleted} tasks deleted`);
-                    await historyService.refresh();
+                    await historyService.refresh(expectedOwner);
                 } catch (error) {
                     // The task deletion and its verification are still complete;
                     // surface the audit-log issue without claiming task failure.

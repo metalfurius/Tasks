@@ -1060,7 +1060,7 @@ supplementary-character ID (570 unique records), no other omission/duplicate/une
 and preserve all 569 canonical ASCII keys in exact native order. The separate known-negative
 receipt explicitly characterizes this existing pinned Web limitation; it is not Web Unicode
 paging acceptance. Neither Android product nor Web sources perform a local re-sort. Desktop
-cutoff/cursor integrity is separate TF-04d backlog; no deployed Web change. The unlimited raw
+cutoff/cursor integrity was separate TF-04d backlog in this native delivery; no deployed Web change by that slice. The unlimited raw
 comparison query is only a synthetic emulator test oracle. A/B/C
 legacy SDK contracts, 200 task capacity/create admission/WriteFence and prior UI evidence remain.
 No writes, retention changes, production data, paid services, new privileges or Web changes.
@@ -1134,3 +1134,13 @@ ES/EN/FR and unsupported fallback, preserved accepted synthetic owner/tasks/hist
 reminder channel settings. Offline signed synthetic template 12→13 tests actual retained
 French OS locale and unchanged installer identity. This is not a physical-device, old-API
 or real account claim; desktop localization remains pending and all 41 web assets unchanged.
+
+## TF-04d — separate desktop History compatibility candidate
+
+Native v12 source, package/version and platform scope are unchanged; see the central
+README TF-04d for the read-only pinned Lite desktop cut. The native D571 positive
+and Full SDK9.23 known 570 negative remain immutable independent contracts. New
+actual Lite D cold/warm and F large-tie product/browser proofs must establish
+complete stable server membership without locally repairing a Full SDK snapshot;
+separate segment/read/owner fences remain truthful. No native resign or production
+Firebase changes are implied by desktop publication.
