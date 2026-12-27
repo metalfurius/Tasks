@@ -63,11 +63,19 @@ PY2
 while IFS=$'\t' read -r index qualifier locale_xml; do
     "$tools/aapt2" dump xmltree --file "$locale_xml" "$target" > "$directory/locale-config-$index.txt"
 done < "$directory/locale-variants.tsv"
-mkdir -p android/taskifyPersonal/build/evidence
-python3 - "$directory" <<'PY2'
+# Keep the safe actual locale-only dump even on a strict assertion failure.
+# Do not copy release manifest/configuration or the full resource table.
+locale_evidence="android/taskifyPersonal/build/evidence/locale-binary"
+mkdir -p "$locale_evidence"
+cp "$directory/locale-variants.json" "$directory"/locale-config-*.txt "$locale_evidence/"
+python3 - "$directory" "$locale_evidence" <<'PY2'
 import json, pathlib, re, sys
 folder = pathlib.Path(sys.argv[1])
+evidence = pathlib.Path(sys.argv[2])
 manifest_link = json.loads((folder / "locale-variants.json").read_text())
+badging = (folder / "badging.txt").read_text()
+line = next(line for line in badging.splitlines() if line.startswith("locales:"))
+(evidence / "packaged-locales.txt").write_text(line + "\n", encoding="utf-8")
 verified = []
 namespace = r'(?:http://schemas\.android\.com/apk/res/)?android:'
 for index, (qualifier, path) in enumerate(manifest_link["variants"]):
@@ -76,11 +84,12 @@ for index, (qualifier, path) in enumerate(manifest_link["variants"]):
     assert sorted(tags) == ["en", "es", "fr"], (qualifier, tags)
     defaults = re.findall(r'A:\s+' + namespace + r'defaultLocale(?:\([^)]+\))?="([^"]+)"', config)
     api35 = qualifier != "default" and int(qualifier[1:]) >= 35
-    assert defaults == (["es"] if api35 else []), (qualifier, defaults)
+    # The generated older-compatible XML can also carry defaultLocale=es;
+    # older Android ignores the newer attribute. Neither variant may declare
+    # another language, and API35+ must explicitly declare the Spanish default.
+    assert (defaults == ["es"] if api35 else defaults in ([], ["es"])), (qualifier, defaults)
     verified.append({"configuration":qualifier, "binaryXmlPath":path, "declaredLocaleTags":sorted(tags),
                      "defaultLocale":defaults[0] if defaults else None})
-badging = (folder / "badging.txt").read_text()
-line = next(line for line in badging.splitlines() if line.startswith("locales:"))
 packaged = set(re.findall(r"'([^']+)'", line)) - {"--_--"}
 assert packaged == {"es", "en", "fr"}, packaged
 proof = {"generatedCompiledLocaleConfig": True, "manifestReferenceVerified": True,
