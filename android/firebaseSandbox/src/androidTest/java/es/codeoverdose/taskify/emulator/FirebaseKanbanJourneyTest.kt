@@ -124,7 +124,8 @@ class FirebaseKanbanJourneyTest {
     private fun submitSearch(scenario: ActivityScenario<EmulatorActivity>, query: String) {
         if (compose.onAllNodesWithTag("search").fetchSemanticsNodes().isEmpty()) click("toggle-search")
         scroll(hasTestTag("search"))
-        compose.onNodeWithTag("search").performTextClearance().performTextInput(query)
+        compose.onNodeWithTag("search").performTextClearance()
+        compose.onNodeWithTag("search").performTextInput(query)
         compose.onNodeWithTag("search").performImeAction()
         compose.waitUntil(20_000) { imeHidden(scenario) }
         scroll(hasTestTag("search"))

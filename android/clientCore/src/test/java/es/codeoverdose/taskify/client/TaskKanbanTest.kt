@@ -178,6 +178,27 @@ class TaskKanbanTest {
         } finally { Dispatchers.resetMain() }
     }
 
+    @Test fun sameUidReloginWithIdenticalCardRejectsOldLeaseAtActualModelBoundary() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val f = fixture(); f.model.login("A"); runCurrent()
+            val before = f.model.state.value
+            val oldCard = before.tasks.single { it.id == "move" }
+            f.model.signOut(); f.model.login("A"); runCurrent()
+            val replacement = f.model.state.value
+            assertTrue(replacement.loaded); assertEquals(ownerA, replacement.uid)
+            assertNotEquals(before.sessionLease, replacement.sessionLease)
+            assertEquals(oldCard, replacement.tasks.single { it.id == oldCard.id })
+            // Reject the exact old input and isolate the lease guard even if a
+            // numeric read epoch were to repeat across an accepted identity.
+            assertFalse(f.model.moveBoardTask(oldCard, true, before.sessionLease, before.readInvalidationEpoch))
+            assertFalse(f.model.moveBoardTask(oldCard, true, before.sessionLease, replacement.readInvalidationEpoch))
+            assertEquals(0, f.rows.writes)
+            assertEquals(replacement.tasks, f.model.state.value.tasks); assertNull(f.model.state.value.feedback)
+            f.model.signOut()
+        } finally { Dispatchers.resetMain() }
+    }
+
     @Test fun postCommitReadFailureNeverOptimisticallyMovesOrReplaysBoardCard() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         try {

@@ -383,11 +383,16 @@ class PersonalKanbanJourneyTest {
             node("kanban-unavailable").assertDoesNotExist()
             scroll("clear-search").performClick()
             val delayed = checkNotNull(rows.late)
-            compose.runOnUiThread { session.lose(); delayed(before, null, false); queued() }
+            // The earlier queued semantics action was invoked in the same UI
+            // turn while attached. After scrolling/signout Compose disposes
+            // that Modifier; deliver only the retained SDK observer here.
+            // Direct old-lease action admission is tested at the actual model
+            // boundary (TaskKanbanTest), not via a detached framework wrapper.
+            compose.runOnUiThread { session.lose(); delayed(before, null, false) }
             wait("signed-out")
             assertTrue(first.state.value.tasks.isEmpty()); assertNull(first.state.value.lastConfirmedAt)
             node("kanban-title").assertDoesNotExist()
-            compose.runOnUiThread { selected.value = next; queued() }
+            compose.runOnUiThread { selected.value = next; delayed(before, null, false) }
             compose.waitUntil(20_000) { next.state.value.error != null && !next.state.value.loading }
             node("kanban-title").assertDoesNotExist()
             board(); scroll("kanban-unavailable").assertTextEquals("No hay una lista confirmada para mostrar el tablero.")
@@ -400,11 +405,11 @@ class PersonalKanbanJourneyTest {
             card("move", false)
             compose.onNodeWithText("Tarea nueva sesión").assertIsDisplayed()
             compose.onAllNodesWithText(literal).assertCountEquals(0)
-            compose.runOnUiThread { selected.value = other; queued() }
+            compose.runOnUiThread { selected.value = other; delayed(before, null, false) }
             ready(other); node("kanban-title").assertDoesNotExist()
             board(); count("pending", 0); count("completed", 1); card("other", true)
             assertEquals(0, rows.writes + nextRows.writes + otherRows.writes)
-            proof("kanban-stale-contract.json", """{"sameTurnStaleGenerationRejectsQueuedAction":true,"lastConfirmedTimestampRetained":true,"historicalBoardReadOnly":true,"historicalEmpty":true,"ownerLossClears":true,"oldObserverAndActionRejected":true,"sameUidNewLeaseResetsBoard":true,"coldUnavailableNotEmpty":true,"explicitRetryFreshOnly":true,"differentOwnerIsolated":true,"writes":0,"productionData":false}""")
+            proof("kanban-stale-contract.json", """{"sameTurnStaleGenerationRejectsQueuedAction":true,"lastConfirmedTimestampRetained":true,"historicalBoardReadOnly":true,"historicalEmpty":true,"ownerLossClears":true,"oldObserverRejected":true,"sameUidNewLeaseResetsBoard":true,"coldUnavailableNotEmpty":true,"explicitRetryFreshOnly":true,"differentOwnerIsolated":true,"writes":0,"productionData":false}""")
         } finally { compose.runOnUiThread { firstStore.clear(); nextStore.clear(); otherStore.clear() } }
     }
 
