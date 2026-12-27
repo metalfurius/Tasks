@@ -155,9 +155,9 @@ class PersonalLocaleJourneyTest {
         choice.performClick()
     }
     private fun evidence() = File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
-    private fun capture(name: String) {
+    private fun capture(name: String, target: SemanticsNodeInteraction = compose.onRoot()) {
         compose.waitForIdle()
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        val bitmap = target.captureToImage().asAndroidBitmap()
         File(evidence(), name).outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
         bitmap.recycle()
     }
@@ -269,8 +269,45 @@ class PersonalLocaleJourneyTest {
                 compose.onNodeWithText(copy.chooseDate).assertIsDisplayed()
                 val dayDescription = checkNotNull(DatePickerDefaults.dateFormatter().formatDate(
                     TaskDatePolicy.pickerDayMillis(dueDay), displayLocale, forContentDescription = true))
+                val inPicker = hasAnyAncestor(hasTestTag("calendar-picker"))
+                val selectedDay = SemanticsMatcher.expectValue(SemanticsProperties.Selected, true) and hasClickAction() and inPicker
+                // The picker has its own Android dialog/Compose root. Wait for
+                // the actual selected cell and settled geometry, not just the
+                // parent calendar tag while the dialog is being laid out.
+                var previousSelected: Rect? = null
+                try {
+                    compose.waitUntil(20_000) {
+                        try {
+                            val nodes = compose.onAllNodes(selectedDay).fetchSemanticsNodes()
+                            if (nodes.size != 1) { previousSelected = null; false }
+                            else {
+                                val current = compose.onNode(selectedDay).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+                                val stable = previousSelected == current
+                                previousSelected = current
+                                stable
+                            }
+                        } catch (_: AssertionError) { previousSelected = null; false }
+                    }
+                } finally {
+                    // No real-user data: archive actual picker semantic tree
+                    // and pixels even if the strict localized assertion fails.
+                    val picker = node("calendar-picker")
+                    val diagnostic = buildString {
+                        appendLine("Requested: ${copy.languageTag}; expected effective: ${displayLocale.toLanguageTag()}")
+                        appendLine("Expected selected civil day: $dueDay; full description: $dayDescription")
+                        for (unmerged in listOf(false, true)) {
+                            appendLine("unmerged=$unmerged")
+                            for (child in compose.onAllNodes(inPicker, useUnmergedTree = unmerged).fetchSemanticsNodes()) {
+                                appendLine("${child.boundsInRoot}: ${child.config}")
+                            }
+                        }
+                    }
+                    File(evidence(), "locale-picker-${copy.tag}-semantics.txt").writeText(diagnostic)
+                    capture("locale-picker-${copy.tag}.png", picker)
+                }
                 val selectedCell = (hasText(dayDescription, substring = true) or hasContentDescription(dayDescription, substring = true)) and
-                    hasClickAction() and hasAnyAncestor(hasTestTag("calendar-picker"))
+                    hasClickAction() and inPicker
+                compose.onAllNodes(selectedDay).assertCountEquals(1)
                 compose.onAllNodes(selectedCell).assertCountEquals(1)
                 compose.onNode(selectedCell).assertIsSelected().assertIsDisplayed()
                 target(node("date-next").assertTextEquals(copy.chooseTime), density)

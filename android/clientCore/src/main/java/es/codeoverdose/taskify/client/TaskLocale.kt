@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -26,8 +27,13 @@ private fun effectiveLocale(config: Configuration) =
  * guarantee all language resources are packaged together (no language splits). */
 typealias TaskLocaleContextFactory = (Context, Configuration, Locale) -> Context
 
+// A Material modal (e.g. an editor sheet) creates a separate Android
+// window/Compose owner. Keep the root app-selected formatting locale rather
+// than resolving a second, potentially different owner Configuration there.
+private val LocalTaskUiLocale = compositionLocalOf<Locale?> { null }
+
 @Composable
-internal fun taskUiLocale(): Locale = effectiveLocale(LocalConfiguration.current)
+internal fun taskUiLocale(): Locale = LocalTaskUiLocale.current ?: effectiveLocale(LocalConfiguration.current)
 
 /** Apply the same fallback to Compose/Material resource lookups, not merely our
  * own strings. For supported locales keep the real Activity context and config. */
@@ -45,6 +51,7 @@ internal fun TaskLocaleContent(factory: TaskLocaleContextFactory?, content: @Com
     val target = if (needsOverride) presentation.resources.configuration else config
     val resources = if (needsOverride) presentation.resources else LocalResources.current
     CompositionLocalProvider(
+        LocalTaskUiLocale provides locale,
         LocalContext provides presentation,
         LocalConfiguration provides target,
         LocalResources provides resources,
