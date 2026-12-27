@@ -4,6 +4,7 @@ import http from 'node:http';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright';
+import { createWebPhaseRunner } from './native-web-phase.mjs';
 import { Validator } from '../src/utils/validation.js';
 import { applySnapshotChanges, sortTaskList } from '../src/utils/taskState.js';
 
@@ -21,6 +22,11 @@ const originalOverdue = { seconds: 1577836800, nanoseconds: 123456000 };
 assert.notEqual(originalOverdue.nanoseconds % 1000000, 0);
 const evidence = 'android/firebaseSandbox/build/evidence';
 await fs.mkdir(evidence, { recursive: true });
+// Only this isolated runner's generated Web proof files, never remote CI
+// archives. A failed local/reused workspace cannot advertise an older pass.
+for (const name of ['firebase-roundtrip.json','web-history-paging-oracle.json','web-kanban-oracle.json','web-sdk-phase-progress.json']) {
+    await fs.rm(path.join(evidence,name),{force:true});
+}
 const server = http.createServer((req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     if (url.pathname === '/') {
@@ -30,21 +36,74 @@ const server = http.createServer((req, res) => {
 });
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 let browser;
-try {
-    browser = await chromium.launch({ headless: true });
-    const page = await browser.newPage();
-    await page.goto('http://127.0.0.1:' + server.address().port);
-    // Use the same pinned Web SDK version as the published client, not production configuration.
-    const owners = await page.evaluate(async ({ project, password }) => {
+let page;
+const phaseFile = path.join(evidence,'web-sdk-phase-progress.json');
+const phaseRunner = createWebPhaseRunner({persist: phases => fs.writeFile(phaseFile,JSON.stringify({
+    productionData:false, sourceSha:process.env.SOURCE_SHA, phases
+},null,2)+'\n')});
+const {phases, save:savePhases, run:phase} = phaseRunner;
+const evaluatePhase = (name, callback, arg) => phase(name, () => page.evaluate(callback,arg));
+
+async function openWebClient(label) {
+    assert.equal(browser, undefined, 'The previous synthetic browser must close before a new one is opened');
+    browser = await phase(label+' Chromium launch', () => chromium.launch({ headless:true }),60_000);
+    page = await phase(label+' create page', () => browser.newPage(),30_000);
+    // Permit only fixed synthetic progress messages, never arbitrary page log
+    // contents, auth parameters or IDs. A phase timeout remains a hard failure.
+    page.on('console', message => {
+        const line = message.text();
+        if (message.type() === 'log' && /^taskify-web-proof (?:[DEAB] (?:sign-in|raw|sign-out|tasks|history|foreign-read|order|readback) (?:start|done)|D page (?:50|250) (?:[0-9]|1[0-9]) (?:start|done))$/.test(line)) console.log(line);
+    });
+    await phase(label+' local page navigation', () => page.goto('http://127.0.0.1:'+server.address().port),30_000);
+    // Bootstrap uses the exact same pinned published SDK in BOTH fresh
+    // clients and only the local emulators. The post-native client must not reseed.
+    await evaluatePhase(label+' pinned SDK bootstrap', async ({project,password}) => {
         const appSdk = await import('https://www.gstatic.com/firebasejs/9.23.0/firebase-app.js');
         const authSdk = await import('https://www.gstatic.com/firebasejs/9.23.0/firebase-auth.js');
         const storeSdk = await import('https://www.gstatic.com/firebasejs/9.23.0/firebase-firestore.js');
-        const app = appSdk.initializeApp({ projectId: project, apiKey: 'fake-emulator-api-key', appId: '1:1234567890:web:emulator' });
+        const app = appSdk.initializeApp({projectId:project, apiKey:'fake-emulator-api-key', appId:'1:1234567890:web:emulator'});
         const auth = authSdk.getAuth(app);
-        authSdk.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+        authSdk.connectAuthEmulator(auth,'http://127.0.0.1:9099',{disableWarnings:true});
         const db = storeSdk.getFirestore(app);
-        storeSdk.connectFirestoreEmulator(db, '127.0.0.1', 8080);
-        window.testClient = { auth, db, authSdk, storeSdk, password };
+        storeSdk.connectFirestoreEmulator(db,'127.0.0.1',8080);
+        window.testClient = {auth,db,authSdk,storeSdk,password};
+    },{project,password});
+}
+
+async function closeWebClient(label) {
+    if (!browser) return;
+    const closing = browser;
+    try {
+        await phase(label+' browser close', () => closing.close(),20_000);
+    } catch(error) {
+        // A timed-out/unresponsive browser connection must not hang the
+        // release gate. Outer runner cleanup kills the isolated browser process.
+        console.error('Synthetic browser cleanup failed; terminating the test runner without a passing receipt.');
+        server.closeAllConnections();
+        await savePhases();
+        process.exit(1);
+    }
+    browser = undefined;
+    page = undefined;
+}
+async function closeLocalServer() {
+    if (!server.listening) return;
+    try {
+        await phase('local proof server close', () => new Promise((resolve,reject) => {
+            server.close(error => error ? reject(error) : resolve());
+            server.closeAllConnections();
+        }),10_000);
+    } catch(error) {
+        console.error('Synthetic local server cleanup failed; terminating the test runner without a passing receipt.');
+        await savePhases();
+        process.exit(1);
+    }
+}
+
+try {
+    await openWebClient('pre-native');
+    const owners = await evaluatePhase('pre-native seed synthetic owners', async () => {
+        const {auth,authSdk,password} = window.testClient;
         const ids = {};
         for (const account of ['A', 'B', 'C', 'D', 'E']) {
             const user = await authSdk.createUserWithEmailAndPassword(auth, 'taskify-test-' + account.toLowerCase() + '@example.invalid', password);
@@ -52,7 +111,7 @@ try {
             await authSdk.signOut(auth);
         }
         return ids;
-    }, { project, password });
+    });
     // Admin bypass is available only on this isolated local emulator; never issue this request elsewhere.
     const fields = data => Object.fromEntries(Object.entries(data).map(([key, value]) => {
         let encoded;
@@ -74,7 +133,7 @@ try {
         if (id === 'fixture-6') data.text = 'ÁRBOL 🐉 <b>literal</b>';
         if (id === 'fixture-3') data.text = 'Café FINAL ✨';
         const response = await fetch(documents + '/tasks/' + id, {
-            method: 'PATCH', headers: { authorization: 'Bearer owner', 'content-type': 'application/json' },
+            method: 'PATCH', signal: AbortSignal.timeout(30_000), headers: { authorization: 'Bearer owner', 'content-type': 'application/json' },
             body: JSON.stringify({ fields: fields(data) }),
         });
         assert.equal(response.status, 200, 'Local fixture seed failed');
@@ -91,13 +150,13 @@ try {
             dueDate: id === 'reorder-b-2' ? { seconds: 1798758900, nanoseconds: 123456000 } : null, priority: 'none' };
         if (id === 'reorder-b-2') data.extensionMarker = 'reorder-preserve';
         const response = await fetch(documents + '/tasks/' + id, {
-            method: 'PATCH', headers: { authorization: 'Bearer owner', 'content-type': 'application/json' },
+            method: 'PATCH', signal: AbortSignal.timeout(30_000), headers: { authorization: 'Bearer owner', 'content-type': 'application/json' },
             body: JSON.stringify({ fields: fields(data) }),
         });
         assert.equal(response.status, 200, 'Local order fixture seed failed');
     }
     // Web SDK reads and updates actual emulator documents before native login.
-    const overduePrecisionBefore = await page.evaluate(async () => {
+    const overduePrecisionBefore = await evaluatePhase('pre-native A and B fixture writes', async () => {
         const { auth, db, authSdk, storeSdk, password } = window.testClient;
         await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-a@example.invalid', password);
         await storeSdk.updateDoc(storeSdk.doc(db, 'tasks', 'fixture-1'), { text: 'Tarea web compatible' });
@@ -124,7 +183,7 @@ try {
     assert.deepEqual(overduePrecisionBefore, originalOverdue, 'Seed must retain supported sub-millisecond precision');
     // Web's actual order semantics are a field-only writeBatch with integer positions.
     // Execute that contract via the pinned Web SDK, not production-authenticated web service.
-    const orderBefore = await page.evaluate(async () => {
+    const orderBefore = await evaluatePhase('pre-native B order readback', async () => {
         const { auth, db, authSdk, storeSdk, password } = window.testClient;
         const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-b@example.invalid', password);
         const initial = ['fixture-foreign', 'reorder-b-2', 'reorder-b-1', 'reorder-b-3'];
@@ -143,6 +202,10 @@ try {
     assert.deepEqual(sortTaskList(orderBefore.filter(task => !task.completed)).map(task => task.id),
         ['fixture-foreign', 'reorder-b-2', 'reorder-b-1', 'reorder-b-3']);
     assert.equal(orderBefore.length, 5);
+    // The seeded emulator remains live; no idle browser, Web SDK transport or
+    // suspended Playwright connection survives the long blocking Android run.
+    await closeWebClient('pre-native');
+    console.log('Synthetic Android instrumentation started');
     const result = spawnSync('gradle', [
         '-p', 'android', '--no-daemon', ':firebaseSandbox:connectedDebugAndroidTest',
         '-Pandroid.injected.androidTest.leaveApksInstalledAfterRun=true',
@@ -157,6 +220,8 @@ try {
         if (nativePassed) assert.equal(pull.status, 0, 'Missing actual emulator evidence: ' + nativeEvidence);
     }
     assert.equal(result.status, 0, 'Actual Android Firebase UI/integration suite failed');
+    console.log('Synthetic Android instrumentation and required native evidence passed');
+    await openWebClient('post-native');
     const nativeHomeVisibleRows = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-native-home-density.json'), 'utf8')).fullyVisibleRows;
     assert.ok(Number.isInteger(nativeHomeVisibleRows) && nativeHomeVisibleRows >= 5 && nativeHomeVisibleRows <= 200, 'Actual home density must satisfy the API36 viewport gate');
     const nativeDate = JSON.parse(await fs.readFile(path.join(evidence, 'firebase-native-date-contract.json'), 'utf8'));
@@ -169,10 +234,13 @@ try {
     assert.deepEqual(finalRawRecords.map(row => row.id),finalIds,'Native exact raw SDK records and cursor must agree');
     // Independently traverse the exact same fixed owner/cutoff with the pinned Web SDK.
     // Only the synthetic local D owner is used; deployed PC runtime remains unchanged.
-    const webHistory = await page.evaluate(async () => {
+    const webHistory = await evaluatePhase('post-native D exact history oracle', async expectedOwner => {
         const { auth, db, authSdk, storeSdk, password } = window.testClient;
+        console.log('taskify-web-proof D sign-in start');
         const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-d@example.invalid', password);
         const owner = user.user.uid;
+        if(owner !== expectedOwner) throw Error('Unexpected synthetic D owner');
+        console.log('taskify-web-proof D sign-in done');
         const base = storeSdk.query(storeSdk.collection(db, 'history'), storeSdk.where('userId','==',owner),
             storeSdk.where('timestamp','>=',new storeSdk.Timestamp(1600000000,123456000)), storeSdk.orderBy('timestamp','desc'));
         const checkedRows = snapshot => {
@@ -186,13 +254,17 @@ try {
         try {
             // Unlimited query is a test-only oracle over owner D in the local
             // emulator, never a production query or pagination implementation.
+            console.log('taskify-web-proof D raw start');
             const raw = checkedRows(await storeSdk.getDocsFromServer(base));
+            console.log('taskify-web-proof D raw done');
             const traverse = async limit => {
                 const ids = []; let after = null;
                 for (let i=0;i<20;i++) {
                     const q = after === null ? storeSdk.query(base,storeSdk.limit(limit+1)) :
                         storeSdk.query(base,storeSdk.startAfter(after),storeSdk.limit(limit+1));
+                    console.log('taskify-web-proof D page '+limit+' '+i+' start');
                     const snapshot = await storeSdk.getDocsFromServer(q);
+                    console.log('taskify-web-proof D page '+limit+' '+i+' done');
                     const shown = checkedRows(snapshot).slice(0,limit);
                     ids.push(...shown.map(row => row.id));
                     if(snapshot.size<=limit) return ids;
@@ -201,8 +273,12 @@ try {
                 throw Error('Synthetic Web paging exceeded expected bound');
             };
             return { paged50:await traverse(50), paged250:await traverse(250), raw };
-        } finally { await authSdk.signOut(auth); }
-    });
+        } finally {
+            console.log('taskify-web-proof D sign-out start');
+            await authSdk.signOut(auth);
+            console.log('taskify-web-proof D sign-out done');
+        }
+    },owners.D);
     const webRawIds = webHistory.raw.map(row => row.id);
     assert.equal(webRawIds.length,571); assert.equal(new Set(webRawIds).size,571);
     assert.deepEqual(new Set(webRawIds),new Set(finalIds),'Both full raw SDK queries must observe the same complete ID set');
@@ -269,10 +345,13 @@ try {
     // Independent actual WebSDK read of the isolated E owner's final board
     // movement, without changing the unchanged desktop application or any
     // shared A/B/C/D fixture. All synthetic timestamps keep their full nanos.
-    const kanbanWeb = await page.evaluate(async () => {
+    const kanbanWeb = await evaluatePhase('post-native E exact Kanban oracle', async expectedOwner => {
         const {auth,db,authSdk,storeSdk,password} = window.testClient;
+        console.log('taskify-web-proof E sign-in start');
         const user = await authSdk.signInWithEmailAndPassword(auth,'taskify-test-e@example.invalid',password);
         const owner = user.user.uid;
+        if(owner !== expectedOwner) throw Error('Unexpected synthetic E owner');
+        console.log('taskify-web-proof E sign-in done');
         const stamp = value => {
             if(!(value instanceof storeSdk.Timestamp)) throw Error('Missing exact synthetic board timestamp');
             return {seconds:value.seconds,nanoseconds:value.nanoseconds};
@@ -283,21 +362,31 @@ try {
             return snap.docs;
         };
         try {
+            console.log('taskify-web-proof E tasks start');
             const tasks = (await owned('tasks')).map(doc => {
                 const data = doc.data();
                 return {id:doc.id,keys:Object.keys(data).sort(),text:data.text,completed:data.completed,order:data.order,
                     timestamp:stamp(data.timestamp),dueDate:data.dueDate === null ? null : stamp(data.dueDate),priority:data.priority};
             }).sort((a,b) => a.id.localeCompare(b.id));
+            console.log('taskify-web-proof E tasks done');
+            console.log('taskify-web-proof E history start');
             const history = (await owned('history')).map(doc => {
                 const data = doc.data();
                 return {id:doc.id,keys:Object.keys(data).sort(),action:data.action,taskText:data.taskText,timestamp:stamp(data.timestamp)};
             }).sort((a,b) => a.action.localeCompare(b.action));
+            console.log('taskify-web-proof E history done');
             let foreignReadDenied = false;
+            console.log('taskify-web-proof E foreign-read start');
             try { await storeSdk.getDocFromServer(storeSdk.doc(db,'tasks','fixture-2')); }
             catch(error) { if(error.code === 'permission-denied') foreignReadDenied = true; else throw error; }
+            console.log('taskify-web-proof E foreign-read done');
             return {tasks,history,foreignReadDenied};
-        } finally { await authSdk.signOut(auth); }
-    });
+        } finally {
+            console.log('taskify-web-proof E sign-out start');
+            await authSdk.signOut(auth);
+            console.log('taskify-web-proof E sign-out done');
+        }
+    },owners.E);
     const kanbanKeys = ['completed','dueDate','order','priority','text','timestamp','userId'];
     const kanbanStamp = {seconds:1798196400,nanoseconds:123456000};
     assert.deepEqual(kanbanWeb.tasks,[
@@ -333,9 +422,13 @@ try {
         await fs.readFile(path.join(evidence, 'firebase-native-entry.png')), 'Editor screenshot must be a different rendered frame');
     assert.notDeepEqual(await fs.readFile(path.join(evidence, 'firebase-native-feedback.png')),
         await fs.readFile(path.join(evidence, 'firebase-native-entry.png')), 'Feedback screenshot must be a different rendered frame');
-    const roundtrip = await page.evaluate(async () => {
+    const roundtrip = await evaluatePhase('post-native A exact task and history readback', async expectedOwner => {
         const { auth, db, authSdk, storeSdk, password } = window.testClient;
+        console.log('taskify-web-proof A sign-in start');
         const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-a@example.invalid', password);
+        if(user.user.uid !== expectedOwner) throw Error('Unexpected synthetic A owner');
+        console.log('taskify-web-proof A sign-in done');
+        console.log('taskify-web-proof A readback start');
         const q = storeSdk.query(storeSdk.collection(db, 'tasks'), storeSdk.where('userId', '==', user.user.uid));
         const snapshot = await storeSdk.getDocsFromServer(q);
         const records = snapshot.docs.map(doc => {
@@ -358,9 +451,12 @@ try {
         let foreignDenied = false;
         try { await storeSdk.getDocFromServer(storeSdk.doc(db, 'tasks', 'fixture-foreign')); }
         catch (error) { foreignDenied = error.code === 'permission-denied'; }
+        console.log('taskify-web-proof A readback done');
+        console.log('taskify-web-proof A sign-out start');
         await authSdk.signOut(auth);
+        console.log('taskify-web-proof A sign-out done');
         return { records, actions: history.docs.map(doc => doc.data().action), foreignDenied, recentFixtureIds, oldStillExists, liveProof, foreignHistoryDenied };
-    });
+    },owners.A);
     assert.equal(roundtrip.foreignDenied, true);
     assert.equal(roundtrip.foreignHistoryDenied, true);
     assert.equal(roundtrip.oldStillExists, true, 'Read-only history must not delete expired rows');
@@ -383,9 +479,13 @@ try {
     for (const action of ['Task created', 'Task edited', 'Task completed', 'Task marked incomplete', 'Task deleted']) {
         assert.ok(roundtrip.actions.includes(action), 'Compatible history action absent: ' + action);
     }
-    const orderAfter = await page.evaluate(async () => {
+    const orderAfter = await evaluatePhase('post-native B exact pending order readback', async expectedOwner => {
         const { auth, db, authSdk, storeSdk, password } = window.testClient;
+        console.log('taskify-web-proof B sign-in start');
         const user = await authSdk.signInWithEmailAndPassword(auth, 'taskify-test-b@example.invalid', password);
+        if(user.user.uid !== expectedOwner) throw Error('Unexpected synthetic B owner');
+        console.log('taskify-web-proof B sign-in done');
+        console.log('taskify-web-proof B readback start');
         const snapshot = await storeSdk.getDocsFromServer(storeSdk.query(storeSdk.collection(db, 'tasks'), storeSdk.where('userId', '==', user.user.uid)));
         const encode = value => value ? { seconds: value.seconds, nanoseconds: value.nanoseconds } : null;
         const records = snapshot.docs.map(doc => {
@@ -395,9 +495,12 @@ try {
         const pending = await storeSdk.getDocsFromServer(storeSdk.query(storeSdk.collection(db, 'tasks'),
             storeSdk.where('userId', '==', user.user.uid), storeSdk.where('completed', '==', false), storeSdk.orderBy('order', 'asc')));
         const history = await storeSdk.getDocsFromServer(storeSdk.query(storeSdk.collection(db, 'history'), storeSdk.where('userId', '==', user.user.uid)));
+        console.log('taskify-web-proof B readback done');
+        console.log('taskify-web-proof B sign-out start');
         await authSdk.signOut(auth);
+        console.log('taskify-web-proof B sign-out done');
         return { records, pending: pending.docs.map(doc => doc.id), historyIds: history.docs.map(doc => doc.id) };
-    });
+    },owners.B);
     const expectedOrder = ['reorder-b-1', 'fixture-foreign', 'reorder-b-2', 'reorder-b-3'];
     assert.deepEqual(orderAfter.pending, expectedOrder);
     assert.deepEqual(sortTaskList(orderAfter.records.filter(task => !task.completed)).map(task => task.id), expectedOrder);
@@ -423,7 +526,7 @@ try {
         status: 'passed', project, production: false, googleSignIn: false, physicalAndroid: false,
         androidRuntimeApi: 36, taskCount: roundtrip.records.length, nativeWebSdkRoundTrip: true, nativeHomeVisibleRows,
         nativeDatePickerCivil: true, nativeDatePickerDuePrecision: true, nativePersistedDateClear: true, nativeProvisionalDateRotation: true, nativeLocalThemes: nativeThemes.modes, nativeThemeRestored: nativeThemes.restored, nativeThemePrivateDiskPreference: true, nativeThemeRenderedBarContrast: true,
-        realWebRuntimeModified: false, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda, nativeKanban:kanbanContract, nativeKanbanExactWebSdkReadback:true, nativeCapacity: capacityContract, nativeHistoryPaging: historyProof, historyCrossClientFullRawRecordsVerified:true, historyAndroidRawCursorOrderVerified:true, historyAndroidStableSyntheticRows:finalIds.length, historyWeb923UnicodeCursorKnownDefect:knownWebUnicodeCursorDefect, historyWebUnicodePaginatedCompleteness:false, historyCanonicalAsciiOrderVerified:true,
+        realWebRuntimeModified: false, freshPostNativeWebClient:true, boundedWebPhases:true, existingWebValidatorAndStateHelpers: true, sameProcessReadContinuity: readContinuity, nativeCalendarAgenda: calendarAgenda, nativeKanban:kanbanContract, nativeKanbanExactWebSdkReadback:true, nativeCapacity: capacityContract, nativeHistoryPaging: historyProof, historyCrossClientFullRawRecordsVerified:true, historyAndroidRawCursorOrderVerified:true, historyAndroidStableSyntheticRows:finalIds.length, historyWeb923UnicodeCursorKnownDefect:knownWebUnicodeCursorDefect, historyWebUnicodePaginatedCompleteness:false, historyCanonicalAsciiOrderVerified:true,
         historyReadOnly30DayWindow: true, historyConfirmedLiveChange: true, historyExplicitRefresh: true, historyFixtureCount: roundtrip.recentFixtureIds.length,
         unicodeLiteralTaskSearch: true, historyForeignReadDenied: true,
         nativeWebSdkPendingOrder: true, orderFixtureCount: orderAfter.records.length, pendingOrderIds: expectedOrder,
@@ -431,9 +534,19 @@ try {
         foreignReadDeniedBothClients: true, accountSwitch: 'A to B to A', historyActions: [...new Set(roundtrip.actions)].sort(),
         sourceSha: process.env.SOURCE_SHA, workflowRunUrl: process.env.WORKFLOW_RUN_URL,
     };
+    await closeWebClient('post-native');
+    await closeLocalServer();
+    assert.ok(phases.length > 0 && phases.every(item => item.status === 'passed'), 'Every real Web proof phase must finish before the passing receipt');
     await fs.writeFile(path.join(evidence, 'firebase-roundtrip.json'), JSON.stringify(receipt, null, 2) + '\n');
     console.log('Native Firebase emulator and pinned Web SDK round trip passed; no real accounts or production data.');
 } finally {
-    await browser?.close();
-    await new Promise(resolve => server.close(resolve));
+    await closeWebClient('failure cleanup');
+    await closeLocalServer();
+    if (phaseRunner.timedOut) {
+        // A rejected deadline is not a Playwright cancellation primitive. Once
+        // the real browser/server have been closed, do not keep an unresolved
+        // driver promise or late launch alive in the job's Node process.
+        console.error('Synthetic WebSDK deadline failed; all available evidence retained, no passing receipt.');
+        process.exit(1);
+    }
 }

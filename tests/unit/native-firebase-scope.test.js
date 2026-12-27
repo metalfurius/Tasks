@@ -425,6 +425,15 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(sdkKanban, /clients.session.login\("E"\)/);
     assert.match(sdkKanban, /firebase-kanban-contract.json/);
     assert.match(gravityRoundtrip, /web-kanban-oracle.json/);
+    assert.match(gravityRoundtrip, /await closeWebClient\('pre-native'\)[\s\S]*?spawnSync\('gradle',/);
+    assert.match(gravityRoundtrip, /assert.equal\(result.status, 0,[\s\S]*?await openWebClient\('post-native'\)/);
+    assert.match(gravityRoundtrip, /createWebPhaseRunner/);
+    assert.deepEqual((gravityRoundtrip.match(/page.evaluate\(/g) ?? []).length,1);
+    assert.match(gravityRoundtrip, /AbortSignal.timeout\(30_000\)/);
+    assert.match(gravityRoundtrip, /await closeWebClient\('post-native'\)[\s\S]*?await closeLocalServer\(\)[\s\S]*?phases.every\(item => item.status === 'passed'\)[\s\S]*?firebase-roundtrip.json/);
+    assert.match(gravityRoundtrip, /if \(phaseRunner.timedOut\)[\s\S]*?process.exit\(1\)/);
+    assert.match(gravityRoundtrip, /await fs.rm\(path.join\(evidence,name\),\{force:true\}\)/);
+
 
 
     assert.match(create, /db\.batch\(\)/);
@@ -456,6 +465,11 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(pages, /- android/);
     assert.match(pages, /- contracts/);
     const workflow = await read('.github/workflows/android.yml');
+    const attemptNameSuffix = "${{ github.run_attempt != '1' && format('-attempt-{0}', github.run_attempt) || '' }}";
+    for (const prefix of ['taskify-native-demo','taskify-native-evidence','taskify-firebase-emulator','taskify-firebase-evidence','task0s-personal-template','taskify-unconfigured-candidate-evidence']) {
+        assert.ok(workflow.includes('name: '+prefix+'-${{ github.event.pull_request.head.sha || github.sha }}'+attemptNameSuffix));
+    }
+    assert.doesNotMatch(workflow, /overwrite:\s*true/);
     assert.match(workflow, /--project demo-taskify-native --only auth,firestore/);
     assert.doesNotMatch(workflow, /continue-on-error: true|secrets\./);
     assert.match(workflow, /firebaseSandbox:lintDebug/);

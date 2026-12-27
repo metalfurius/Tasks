@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "2026-12-27-sdk-web-phase-bounds",
+  "date": "2026-12-27",
+  "impact": "none",
+  "summary": "Close the synthetic seeded browser before native instrumentation, reconnect a fresh pinned Web SDK test client to the same emulator, bound and diagnose each actual read phase, and preserve immutable evidence across workflow retry attempts.",
+  "reason": "Test harness reliability only; all actual SDK/owner/raw/paging/data assertions, product runtime, desktop source, schema/rules, version, configuration, signing and roadmap remain unchanged.",
+  "documents": [],
+  "evidence": ["scripts/native-firebase-roundtrip.mjs", "scripts/native-web-phase.mjs", "tests/unit/native-web-phase.test.js", "tests/unit/native-firebase-scope.test.js", ".github/workflows/android.yml"]
+}
