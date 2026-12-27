@@ -3,6 +3,7 @@ package es.codeoverdose.taskify.personal
 import android.Manifest
 import android.app.KeyguardManager
 import android.app.LocaleManager
+import android.app.LocaleConfig
 import android.os.LocaleList
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.graphics.Rect
@@ -346,6 +347,12 @@ class PersonalFixtureJourneyTest {
         check(android.os.Build.VERSION.SDK_INT >= 33) { "The platform locale test requires Android 13+" }
         val manager = checkNotNull(context.getSystemService(LocaleManager::class.java))
         val initial = manager.applicationLocales
+        val packaged = LocaleConfig(context)
+        assertEquals(LocaleConfig.STATUS_SUCCESS, packaged.status)
+        val supported = checkNotNull(packaged.supportedLocales)
+        val declaredTags = List(supported.size()) { supported[it].toLanguageTag() }
+        assertEquals("Exactly the three supported locale choices", setOf("es", "en", "fr"), declaredTags.toSet())
+        assertEquals(3, declaredTags.size)
         val baseline = listOf(FixtureProof.opened, FixtureProof.chooserCalls, FixtureProof.taskFactories)
         val notifications = checkNotNull(context.getSystemService(NotificationManager::class.java))
         val channel = checkNotNull(notifications.getNotificationChannel(REMINDER_CHANNEL))
@@ -432,7 +439,7 @@ class PersonalFixtureJourneyTest {
             }
             File(context.getExternalFilesDir(null), "evidence").apply { mkdirs() }
                 .resolve("locale-platform-contract.json")
-                .writeText("""{"platformLocaleManager":true,"systemLanguageSettingsOpened":true,"languages":["es","en","fr","es"],"realActivityRecreated":true,"selectionSurvivedRecreate":true,"sameAcceptedAccount":true,"literalTaskRetained":true,"historyExactlyOneCreation":true,"existingReminderChannelLocalized":true,"reminderGrantAndChannelSettingsPreserved":true}""")
+                .writeText("""{"platformLocaleManager":true,"compiledLocaleConfigExact":["es","en","fr"],"declaredLocaleTags":"${declaredTags.sorted().joinToString(",")}","systemLanguageSettingsOpened":true,"languages":["es","en","fr","es"],"realActivityRecreated":true,"selectionSurvivedRecreate":true,"sameAcceptedAccount":true,"literalTaskRetained":true,"historyExactlyOneCreation":true,"existingReminderChannelLocalized":true,"reminderGrantAndChannelSettingsPreserved":true}""")
         } finally {
             if (manager.applicationLocales != initial) manager.applicationLocales = initial
         }

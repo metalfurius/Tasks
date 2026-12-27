@@ -55,8 +55,12 @@ for folder in FOLDERS:
                 assert actual.strip(), (folder, language, key, quantity)
                 assert formats(actual) == formats(text), (folder, language, key, quantity)
         total += len(translated)
-manifest = ET.parse(ROOT / "taskifyPersonal/src/main/AndroidManifest.xml").getroot()
-assert manifest.find("application").attrib[ANDROID + "localeConfig"] == "@xml/task0s_locales"
-config = ET.parse(ROOT / "taskifyPersonal/src/main/res/xml/task0s_locales.xml").getroot()
-assert [entry.attrib[ANDROID + "name"] for entry in config] == ["es", "en", "fr"]
-print(f"Validated {total} locale resource entries, Spanish base equivalence and exact localeConfig.")
+app = ROOT / "taskifyPersonal"
+manifest = ET.parse(app / "src/main/AndroidManifest.xml").getroot()
+assert ANDROID + "localeConfig" not in manifest.find("application").attrib
+assert not (app / "src/main/res/xml/task0s_locales.xml").exists()
+assert (app / "src/main/res/resources.properties").read_text().strip() == "unqualifiedResLocale=es"
+build = (app / "build.gradle.kts").read_text()
+assert re.search(r'androidResources \{\s*generateLocaleConfig = true\s*localeFilters \+= listOf\("es", "en", "fr"\)\s*\}', build)
+assert "resourceConfigurations" not in build
+print(f"Validated {total} locale resource entries, Spanish base equivalence and exact AGP locale generation settings.")

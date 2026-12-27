@@ -6,7 +6,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
     <application android:name="es.codeoverdose.taskify.personal.PersonalApplication" android:allowBackup="false" android:fullBackupContent="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
-        android:localeConfig="@xml/task0s_locales" android:label="@string/personal_app_name" android:icon="@drawable/ic_taskify_personal"
+        android:label="@string/personal_app_name" android:icon="@drawable/ic_taskify_personal"
         android:supportsRtl="true" android:usesCleartextTraffic="false"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
         <!-- Only the verified and explicitly requested named FirebaseApp may initialize. -->

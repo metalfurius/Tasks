@@ -1105,7 +1105,7 @@ signed release, physical device and actual Google consent remain separate accept
 ## TF-04c — Native Android localization
 
 The prerelease candidate versionCode 12 / 0.9.6-locales exposes Spanish, English and French
-on actual Android screens. The compiled manifest declares exactly es/en/fr; in the signed-out
+on actual Android screens. AGP generates the compiled locale config for exactly the es/en/fr choices (Spanish unqualified fallback); in the signed-out
 screen and the existing account menu, Language opens native Android Settings (per-app on
 API 33+, system on API 26–32). Android owns the preference and Activity recreation. Explicit
 Spanish resources equal the base/fallback copy; unsupported locale preferences fall back to

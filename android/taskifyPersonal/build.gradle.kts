@@ -56,6 +56,12 @@ android {
     }
     // Every supported language ships offline in this APK; no Play Core downloads.
     bundle { language { enableSplit = false } }
+    // AGP's supported locale generation owns the API-33 manifest attribute.
+    // Exclude unsupported language families inherited from SDK resources.
+    androidResources {
+        generateLocaleConfig = true
+        localeFilters += listOf("es", "en", "fr")
+    }
     sourceSets.getByName("main").kotlin.directories.add("../platformLocale/src/main/kotlin")
     buildFeatures { compose = true; buildConfig = true }
     compileOptions {

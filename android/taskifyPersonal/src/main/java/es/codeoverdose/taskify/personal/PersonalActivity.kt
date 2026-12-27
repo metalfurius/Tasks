@@ -3,7 +3,7 @@ package es.codeoverdose.taskify.personal
 import android.os.Bundle
 import android.Manifest
 import android.content.Intent
-import android.net.Uri
+import androidx.core.net.toUri
 import android.widget.Toast
 import android.content.ActivityNotFoundException
 import es.codeoverdose.taskify.platform.taskResourceContext
@@ -83,7 +83,7 @@ class PersonalActivity : ComponentActivity() {
         // Android owns the preference and Activity recreation. No custom
         // persisted state, permission, account or network operation is required.
         val intent = if (Build.VERSION.SDK_INT >= 33)
-            Intent(Settings.ACTION_APP_LOCALE_SETTINGS, Uri.parse("package:$packageName"))
+            Intent(Settings.ACTION_APP_LOCALE_SETTINGS, "package:$packageName".toUri())
         else Intent(Settings.ACTION_LOCALE_SETTINGS)
         try { startActivity(intent) }
         catch (_: ActivityNotFoundException) {
