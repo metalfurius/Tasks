@@ -195,6 +195,13 @@
     <string name="view_menu">Vistas</string>
     <string name="view_list">Lista</string>
     <string name="view_calendar">Calendario</string>
+    <string name="view_kanban">Kanban</string>
+    <string name="kanban_title">Tablero</string>
+    <string name="kanban_move_hint">Marca o desmarca para mover una tarea.</string>
+    <string name="kanban_unavailable">No hay una lista confirmada para mostrar el tablero.</string>
+    <string name="kanban_lane_empty">Sin tareas en esta columna.</string>
+    <string name="kanban_lane_no_matches">Ninguna tarea coincide en esta columna.</string>
+    <string name="kanban_lane_last_empty">No había coincidencias en esta columna en la última lectura confirmada.</string>
     <string name="calendar_previous">Mes anterior: %1$s</string>
     <string name="calendar_next">Mes siguiente: %1$s</string>
     <string name="calendar_today">Hoy</string>

@@ -28,6 +28,13 @@ data class GravityFocus(val next: TaskRecord?, val overdue: Int)
  * deliberately falls back to the complete canonical list; no subset may move. */
 data class GravityTaskLayout(val featured: TaskRecord?, val rows: List<TaskRecord>, val canonicalIds: List<String>)
 
+/** The board has exactly the two existing task states, never a third persisted
+ * status, a new query, or an optimistic copy of a card. Each lane preserves the
+ * canonical order of the same accepted owner projection. */
+data class TaskKanbanProjection(val pending: List<TaskRecord>, val completed: List<TaskRecord>) {
+    val matchingTotal: Int get() = pending.size + completed.size
+}
+
 /** Read-only agenda groups. Only dates with matching tasks appear in a projection. */
 data class CalendarAgendaDay(val date: LocalDate, val tasks: List<TaskRecord>)
 
@@ -73,6 +80,10 @@ object TaskifyViews {
         val normalized = term(search)
         return records.filter { it.userId == owner && it.completed == completed && matches(it.text, normalized) }
             .sortedWith(compareBy<TaskRecord> { it.order }.thenBy { it.id })
+    }
+    fun kanban(records: List<TaskRecord>, owner: String, search: String): TaskKanbanProjection {
+        require(records.size <= MAX_DEMO_TASKS) { "Task dataset exceeds supported limit" }
+        return TaskKanbanProjection(tasks(records, owner, false, search), tasks(records, owner, true, search))
     }
     fun calendar(
         records: List<TaskRecord>, owner: String, completed: Boolean, search: String,

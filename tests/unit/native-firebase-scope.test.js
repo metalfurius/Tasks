@@ -171,7 +171,11 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.deepEqual((screen.match(/performHapticFeedback\(/g) ?? []).length, 1);
     assert.match(screen, /Lifecycle.Event.ON_PAUSE[\s\S]*?hapticArm = null/);
     assert.match(screen, /consumedFeedback = displayedFeedback.operationId[\s\S]*?hapticArm = null[\s\S]*?armed != null[\s\S]*?model.currentFeedback\(displayedFeedback, armed.marker\)[\s\S]*?performHapticFeedback\(HapticFeedbackType.Confirm\)/);
-    assert.match(screen, /performTaskAction \{ model.setCompleted/);
+    assert.match(screen, /performTaskAction \{\s*if \(kanbanView\) model.moveBoardTask\(task, checked, state.sessionLease, state.readInvalidationEpoch\)\s*else model.setCompleted\(task.id, checked\)/);
+    assert.match(coreVm, /fun moveBoardTask\([\s\S]*?current.sessionLease != expectedLease[\s\S]*?current.readInvalidationEpoch != expectedReadEpoch[\s\S]*?current.tasksStale[\s\S]*?current.tasks.singleOrNull \{ it.id == visible.id \} != visible[\s\S]*?return setCompleted\(visible.id, completed\)/);
+    assert.match(focus, /fun kanban\([\s\S]*?require\(records.size <= MAX_DEMO_TASKS\)[\s\S]*?TaskKanbanProjection\(tasks\(records, owner, false, search\), tasks\(records, owner, true, search\)\)/);
+    assert.match(screen, /wideKanban = windowWidth >= 640.dp && fontScale < 1.3f/);
+    assert.match(screen, /testTag\("view-kanban"\)/);
     assert.match(screen, /if \(state.tasksStale \|\| state.error != null \|\| !touchFeedback\) hapticArm = null/);
     assert.doesNotMatch(screen + motion + gravity, /android\.os\.Vibrator|VibrationEffect|FLAG_IGNORE_GLOBAL_SETTING|FLAG_IGNORE_VIEW_SETTING/);
     const motionTest = await read('android/taskifyPersonal/src/androidTest/java/es/codeoverdose/taskify/personal/PersonalMotionTest.kt');
@@ -281,8 +285,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(personal, /!enableTemplate \|\| it.buildType != "release"/);
     assert.match(personal, /isDebuggable = false/);
     assert.match(personal, /signingConfig = null/);
-    assert.match(personal, /versionCode = if \(upgradeProbe == "11"\) 11 else 10/);
-    assert.match(personal, /upgradeProbe == "11" &&[\s\S]*?GITHUB_ACTIONS"\).orNull == "true"/);
+    assert.match(personal, /versionCode = if \(upgradeProbe == "12"\) 12 else 11/);
+    assert.match(personal, /upgradeProbe == "12" &&[\s\S]*?GITHUB_ACTIONS"\).orNull == "true"/);
     assert.match(personal, /withFlavor\("connection" to "fixture"\)\)[\s\S]*?if \(it.buildType != "debug"\) it.enable = false/);
     assert.match(personal, /implementation\(project\(":googleIdentity"\)\)/);
     assert.match(personal, /implementation\(project\(":firebaseClient"\)\)/);
@@ -417,6 +421,11 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     const sdkHistoryPaging = await read('android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseHistoryPagingTest.kt');
     assert.match(sdkHistoryPaging, /clients.session.login\("D"\)/);
     assert.match(sdkHistoryPaging, /firebase-history-paging-contract.json/);
+    const sdkKanban = await read('android/firebaseSandbox/src/androidTest/java/es/codeoverdose/taskify/emulator/FirebaseKanbanJourneyTest.kt');
+    assert.match(sdkKanban, /clients.session.login\("E"\)/);
+    assert.match(sdkKanban, /firebase-kanban-contract.json/);
+    assert.match(gravityRoundtrip, /web-kanban-oracle.json/);
+
 
     assert.match(create, /db\.batch\(\)/);
     assert.doesNotMatch(create, /transaction\.get\(ref\)/);
@@ -480,8 +489,8 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(templateProbe, /airplane-mode enable/);
     assert.match(templateProbe, /--v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true/);
     assert.match(templateProbe, /:taskifyPersonal:assemblePersonalRelease/);
-    assert.match(templateProbe, /-PtaskifyPersonalTemplateUpgradeProbe=11/);
-    assert.match(templateProbe, /adb install -r "\$work\/v11-signed.apk"/);
+    assert.match(templateProbe, /-PtaskifyPersonalTemplateUpgradeProbe=12/);
+    assert.match(templateProbe, /adb install -r "\$work\/v12-signed.apk"/);
     assert.match(templateProbe, /test "\$\(first_install\)" = "\$initial"/);
     assert.match(workflow, /:taskifyPersonal:tasks -PtaskifyPersonalEnable=true/);
     assert.match(personal, /androidx.work:work-runtime-ktx:2.12.0/);
