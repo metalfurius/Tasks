@@ -538,6 +538,7 @@ test('emulator SDK module is isolated from the local no-network demo and Pages',
     assert.match(templateProbe, /adb install -r "\$work\/v13-signed.apk"/);
     assert.match(templateProbe, /test "\$\(first_install\)" = "\$initial"/);
     assert.match(workflow, /:taskifyPersonal:tasks -PtaskifyPersonalEnable=true/);
+    assert.match(personal, /androidTestImplementation\("androidx.compose.material3:material3"\)/);
     assert.match(personal, /androidx.work:work-runtime-ktx:2.12.0/);
     assert.match(personal, /androidx.work:work-testing:2.12.0/);
     assert.match(personalManifest, /android.permission.POST_NOTIFICATIONS/);
