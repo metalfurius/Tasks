@@ -1109,7 +1109,12 @@ on actual Android screens. AGP generates the compiled locale config for exactly 
 screen and the existing account menu, Language opens native Android Settings (per-app on
 API 33+, system on API 26–32). Android owns the preference and Activity recreation. Explicit
 Spanish resources equal the base/fallback copy; unsupported locale preferences fall back to
-the first supported Android language or Spanish if none. The shared APK application context factory is compiled into each actual client application
+the first supported Android language or Spanish if none. AGP may omit the optional
+`defaultLocale` metadata in a versioned resource; the actual compiled locale-config
+values must each contain exactly es/en/fr, any declared default must be Spanish,
+and at least one value must declare it. This does not guarantee a non-null Android
+`LocaleConfig.getDefaultLocale()` on every API. The app's explicit effective-locale policy
+and Spanish base resources provide the app fallback independently. The shared APK application context factory is compiled into each actual client application
 with language splits disabled, so all locale copy is available offline without an on-demand download.
 The shared Compose resource context and date formatters use that effective locale without changing process-global Locale, owner,
 task/history content, canonical input, exact timestamp/nanosecond, search, timezone, order
